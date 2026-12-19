@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -134,11 +135,104 @@ void simulate(Options o, fs::path dir, bool batch)
     x.linear = o.integer("linear", 0, 0, 1);
     if (low && x.linear)
         throw std::invalid_argument("linear=1 applies to the virtual admittance profile only");
+    const auto method = o.get("method", "");
+    if (!method.empty())
+    {
+        if (low || x.linear)
+            throw std::invalid_argument("method selects the transfer, omit low=1 and linear=1");
+        if (method == "x") x.transfer = Transfer::reactance;
+        else if (method == "y") x.transfer = Transfer::blend;
+        else if (method == "gao") x.transfer = Transfer::match;
+        else if (method == "latch") x.transfer = Transfer::latch;
+        else if (method == "track") x.transfer = Transfer::track;
+        else throw std::invalid_argument("method=x|y|gao|latch|track");
+        if (edge_transfer(x.transfer) && b.mode == Mode::fixed)
+            throw std::invalid_argument("edge transfer needs timed or auto mode");
+        if (x.transfer == Transfer::track)
+            x.track_hz = o.num("track_hz", 50., .01, 5000.);
+    }
+    const bool lc = o.integer("lc", 0, 0, 1);
+    b.ratio=o.num("ratio",1.,.2,5.);
+    y.dc_h=o.num("hdc",0.,0.,1.);
+    y.dc_hz=o.num("fdc",15.,1.,100.);
+    if (y.dc_h>0. && y.dc_h<.005) throw std::invalid_argument("hdc must be zero or at least 5 ms");
+    const double dead=o.num("dead",0.,0.,5.)*1e-6;
+    const int bits=o.integer("bits",0,0,24);
+    if ((bits && bits<8) || (dead && !pwm) || (!lc && (b.ratio!=1. || y.dc_h)))
+        throw std::invalid_argument("check bits, dead with PWM and ratio/hdc with LC");
+    const double bc = lc ? o.num("bc", .03*(1.+b.ratio), .001, 1.) : 0.;
+    const double rc = lc ? o.num("rc", .20/(1.+b.ratio), 0., 2.) : 0.;
+    x.dual=o.integer("dual",0,0,2);
+    if (x.dual)
+    {
+        if (!lc || low || x.transfer!=Transfer::reactance || x.linear)
+            throw std::invalid_argument("dual requires lc=1 and method=x");
+        x.kv=o.num("kv",.5,.001,50);
+        x.kiv=o.num("kiv",754.,.001,50000);
+        x.fx=o.num("fx",3.,.01,200);
+        x.bc_rc=bc*rc;
+    }
+    if (lc && clamp)
+        throw std::invalid_argument("LC requires a nonzero grid impedance");
+    x.damp = o.integer("damp", 0, 0, 5);
+    x.protect = o.integer("protect",x.damp==5?2:0,0,2);
+    if (x.damp==5)
+    {
+        if (x.protect!=2) throw std::invalid_argument("damp=5 requires protect=2");
+        x.damp=3;
+    }
+    x.vtrip=o.num("vtrip",x.vtrip,.1,.99);
+    x.itrip=o.num("itrip",x.itrip,.1,5.);
+    x.recovery=o.num("rec",x.recovery,Ts,1.);
+    x.tvi_on=o.num("tvi",x.tvi_on,.1,3.);
+    x.kr=o.num("kr",x.kr,0.,5.);
+    x.emergency=o.num("ifault",x.emergency,.1,2.);
+    x.support=o.num("support",1.,0.,1.);
+    x.arrest=o.num("arrest",x.arrest,0.,1.);
+    x.align=o.num("align",x.align,0.,200.);
+    x.ramp=o.num("ramp",x.ramp,Ts,.2);
+    x.transient=o.num("transient",x.transient,0.,4.);
+    x.curtail=o.num("curtail",x.curtail,0.,1.);
+    x.qgain=o.num("qgain",x.qgain,0.,6.);
+    x.angle_error=o.num("angle",0.,-60.,60.)*twopi/360.;
+    x.emf_error=o.num("de",0.,-.2,.2);
+    b.floor=o.num("floor",1.8,.1,10.);
+    b.nlock=o.integer("nlock",12,1,10000);
+    b.xr=o.num("xr",10.,1.,100.);
+    b.repeat=int(std::llround(o.num("repeat",0.,0.,10.)/Ts));
+    const bool diag=o.integer("diag",0,0,1);
+    if (b.repeat && (mode!="timed" || b.repeat*Ts<=b.duration+Ts || b.trigger*Ts<event))
+        throw std::invalid_argument("repeat requires timed mode and separate events");
+    if (x.protect && (!lc || low))
+        throw std::invalid_argument("protection requires lc=1, low=0");
+    if (low && x.damp)
+        throw std::invalid_argument("filter damping path is for the virtual admittance profile only");
+    if (edge_transfer(x.transfer) && x.damp && !(x.transfer==Transfer::latch && x.damp==3))
+        throw std::invalid_argument("use damp=3 only for latch, no damping for gao or track");
+    x.kd = o.num("kd", x.kd, -50., 50.);
+    x.kqj = o.num("kqj", x.kqj, -50., 50.);
+    x.fd = o.num("fd", x.fd, 1., 9000.);
+    x.bw = o.num("bw", x.bw, 1., 10000.);
+    x.rise = o.num("rise", x.rise, .0001, 1.);
+    x.fall = o.num("fall", x.fall, 0., 1.);
+    x.stop = o.num("stop", x.stop, 0., 1.);
+    x.head = o.num("head", x.head, .00001, 2.);
+    x.dmax = o.num("dmax", x.dmax, .00001, 3.);
+    if (x.rise > x.fall || x.fall >= x.stop)
+        throw std::invalid_argument("expected rise <= fall < stop");
+    // Voltage disturbance applied to the Thevenin source, outside the control tasks.
+    const double sag = o.num("sag", 1., 0., 1.5), jump = o.num("jump", 0., -180., 180.) * twopi / 360.;
+    const double fault = o.num("fault", event + .05, 0., 61.), clear = o.num("clear", fault + .04, 0., 62.);
+    if (clear <= fault)
+        throw std::invalid_argument("expected fault < clear");
+    const double noise = o.num("noise", 0., 0., .1);
+    std::mt19937 rng(o.integer("seed", 42, 0, 2147483647));
+    std::normal_distribution<double> gaussian(0., 1.);
     x.imax = y.imax = o.num("imax", 1.35, .1, 3);
     const double dc = o.num("vdc", 800, 400, 1400) / (400. * std::sqrt(2. / 3));
     x.vmax = y.vmax = std::min(1.32, dc / std::sqrt(3.));
     const int steps = o.integer("steps", 8, 1, 256), skip = o.integer("stride", 1, 1, 20000);
-    auto xgrid = [&](double scr) {  return clamp  ?  0.  :  .5  /  scr  /  std::sqrt(1.01); };
+    auto xgrid = [&](double scr) {  return clamp  ?  0.  :  (1./(1.+b.ratio))  /  scr  /  std::sqrt(1.+1./(b.xr*b.xr)); };
     const double x0 = xgrid(o.num("base", post, .2, 100)), drop = x0 * (x.i0 + y.i0);
     const double mag = o.num("amp", 0, -.02, .02);
     const int axis = o.integer("axis", 0, 0, 1);
@@ -166,10 +260,10 @@ void simulate(Options o, fs::path dir, bool batch)
     Node<PV> pn;
     Node<ESS> bn;
 #ifdef _WIN32
-    Pipe bc, pc;
+    Pipe batteryPipe, pc;
     if (ipc)
     {
-        bc.init(dir / "pvess_ess_ctrl.exe", b);
+        batteryPipe.init(dir / "pvess_ess_ctrl.exe", b);
         pc.init(dir / "pvess_pv_ctrl.exe", p);
     }
 #else
@@ -178,7 +272,14 @@ void simulate(Options o, fs::path dir, bool batch)
 #endif
     bn.init(b);
     pn.init(p);
-    Circuit z(x, y);
+    Circuit z(x, y, bc, rc, b.ratio);
+    z.dead=dead;
+    double dcpu=1.;
+    z.rx=1./b.xr;
+    const DQ source = lc ? DQ{1 - x0 * (z.rx * z.grid.d - z.grid.q), -x0 * (z.grid.d + z.rx * z.grid.q)}
+                         : DQ{1 - drop * z.rx, -drop};
+    const DQ faultSource{sag * (source.d * std::cos(jump) - source.q * std::sin(jump)),
+                         sag * (source.d * std::sin(jump) + source.q * std::cos(jump))};
     DQ ub{1 + x.r * x.i0, x.x * x.i0}, up{1 + y.r * y.i0, y.x * y.i0};
     auto f = output(filename);
     std::fputs("t,scr,estimate,excitation,fire,a,vd,vq,bd,bq,pd,pq,eg_d,eg_q,peak_b,peak_p,bmd,bmq,pmd,pmq", f.get());
@@ -187,6 +288,11 @@ void simulate(Options o, fs::path dir, bool batch)
             for (auto signal :
                 {"ud", "uq", "angle", "pll", "speed", "emf", "hd", "hq", "rd", "rq", "zd", "zq", "P", "Q", "limit"})
                 std::fprintf(f.get(), ",%s_%s", role, signal);
+    if (lc || x.damp)
+        std::fputs(",gd,gq,gmd,gmq,vcd,vcq,add_d,add_q,gate,window", f.get());
+    if (!method.empty())
+        std::fputs(",a_sync,raw_d,raw_q,corr_d,corr_q", f.get());
+    if (diag) std::fputs(",block,frozen,tvi,b_pre,p_pre,bp,rev,vdc_p,dc_power",f.get());
     std::fputs("\n", f.get());
     File g(nullptr, &std::fclose);
     if (!raw.empty())
@@ -201,18 +307,33 @@ void simulate(Options o, fs::path dir, bool batch)
         Sample vs{}, ps{};
         vs.k = ps.k = k;
         vs.u = {z.v.d, z.v.q, z.b.d, z.b.q, 0};
-        ps.u = {z.v.d, z.v.q, z.p.d, z.p.q, 0};
-        vs.gd = z.b.d + z.p.d;
-        vs.gq = z.b.q + z.p.q;
-        vs.md = z.mean.d;
-        vs.mq = z.mean.q;
+        ps.u = {z.v.d, z.v.q, z.p.d/b.ratio, z.p.q/b.ratio, 0};
+        ps.u.dc=dcpu;
+        if (noise > 0.)
+        {
+            vs.u.vd += noise * gaussian(rng);
+            vs.u.vq += noise * gaussian(rng);
+        }
+        if (bits)
+        {
+            const double lsb=4./(1<<bits);
+            for (auto* u:{&vs.u,&ps.u})
+                for (auto* v:{&u->id,&u->iq,&u->vd,&u->vq})
+                    *v=lsb*std::round(std::clamp(*v,-2.,2.-lsb)/lsb);
+        }
+        vs.u.vcd=z.cap.d;
+        vs.u.vcq=z.cap.q;
+        vs.gd = z.grid.d;
+        vs.gq = z.grid.q;
+        vs.md = z.meanGrid.d;
+        vs.mq = z.meanGrid.q;
         Reply rb, rp;
 #ifdef _WIN32
         if (ipc)
         {
-            bc.send(vs);
+            batteryPipe.send(vs);
             pc.send(ps);
-            rb = bc.read();
+            rb = batteryPipe.read();
             rp = pc.read();
         }
         else
@@ -221,8 +342,8 @@ void simulate(Options o, fs::path dir, bool batch)
             rb = bn.step(vs);
             rp = pn.step(ps);
         }
-        const double grid = k < trip ? pre : post;
-        DQ eg{1 - drop * .1, -drop};
+        const double grid = k < trip || (b.repeat && k>=trip+b.repeat && k<trip+2*b.repeat) ? pre : post;
+        DQ eg = (t >= fault && t < clear) ? faultSource : source;
         for (size_t j = 0; j < tones.size(); ++j)
             (axis ? eg.q : eg.d) += mag * std::sin(twopi * (t * tones[j] - .5 * j * (j + 1) / tones.size()));
         if (!std::isfinite(z.b.d + z.p.d + z.v.d) || std::abs(z.b.d) + std::abs(z.p.d) > 100.)
@@ -246,16 +367,31 @@ void simulate(Options o, fs::path dir, bool batch)
                 eg.d,
                 eg.q,
                 z.peakB,
-                z.peakP);
+                z.peakP/b.ratio);
             std::fprintf(f.get(), ",%.12g,%.12g,%.12g,%.12g", z.meanB.d, z.meanB.q, z.meanP.d, z.meanP.q);
             if (!compact)
             {
                 log_controller(f.get(), rb.y);
                 log_controller(f.get(), rp.y);
             }
+            if (lc || x.damp)
+                std::fprintf(f.get(), ",%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g",
+                             z.grid.d, z.grid.q, z.meanGrid.d, z.meanGrid.q, z.cap.d, z.cap.q,
+                             rb.y.add_d, rb.y.add_q, rb.y.gate, rb.y.window);
+            if (!method.empty())
+                std::fprintf(f.get(), ",%.12g,%.12g,%.12g,%.12g,%.12g",
+                             rb.y.sync, rb.y.raw_d, rb.y.raw_q, rb.y.corr_d, rb.y.corr_q);
+            if (diag) std::fprintf(f.get(),",%d,%.10g,%.10g,%.10g,%.10g,%.10g,%d,%.12g,%.12g",rb.blocked,rb.y.fault,rb.y.tvi,
+                rb.y.before,rp.y.before,rb.y.bp,rb.reverse,dcpu,z.powerP);
             std::fputs("\n", f.get());
         }
         z.advance(t, ub, up, eg, xgrid(grid), steps, pwm, dc, (t >= rawstart && t < rawend) ? g.get() : nullptr);
+        if (y.dc_h>0.)
+        {
+            const double e=dcpu*dcpu+(y.i0+y.r*y.i0*y.i0-z.powerP)*Ts/y.dc_h;
+            if (!(e>0.)) throw std::runtime_error("PV dc link collapsed");
+            dcpu=z.dc_pu=std::sqrt(e);
+        }
         ub = {rb.y.ud, rb.y.uq};
         up = {rp.y.ud, rp.y.uq};
     }
@@ -264,7 +400,7 @@ void simulate(Options o, fs::path dir, bool batch)
 #ifdef _WIN32
     if (ipc)
     {
-        bc.finish();
+        batteryPipe.finish();
         pc.finish();
     }
 #endif

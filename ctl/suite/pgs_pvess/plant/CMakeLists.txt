@@ -10,3 +10,8 @@ if(BUILD_TESTING)
   add_test(NAME pvess_plant COMMAND pvess_plant_test)
 endif()
 
+add_executable(pvess_lc_test test_lc.cpp)
+target_compile_features(pvess_lc_test PRIVATE cxx_std_17)
+if(BUILD_TESTING)
+  add_test(NAME pvess_lc_plant COMMAND pvess_lc_test)
+endif()

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cmath>
+#include <ctl/component/intrinsic/discrete/biquad_filter.h>
 #include <stdexcept>
 #include "control.hpp"
+#include "dual_loop.hpp"
 #include <ctl/component/digital_power/inv/inv_gfm_transition.h>
 #include <ctl/component/digital_power/inv/inv_gfm_vsm_ctrl.h>
 
@@ -25,7 +27,33 @@ inline void init(State& s, const Params& p)
         !(p.kv > 0 && p.kiv >= 0 && p.fx >= 0 && two_pi * dt * p.fx < 1))
         throw std::invalid_argument("Invalid low-band voltage PI parameters");
 
+    if (storage && !p.low && p.damp &&
+        !(p.damp >= 1 && p.damp <= 4 &&
+          std::isfinite(p.kd) && std::isfinite(p.kqj) &&
+          p.fd > 0 && p.fd*dt < .5 && p.bw > 0 && std::isfinite(p.bw) &&
+          p.dmax >= 0 && std::isfinite(p.dmax) &&
+          (p.damp < 3 || (p.rise > 0 && p.rise <= p.fall && p.fall < p.stop && p.stop <= 1)) &&
+          (p.damp != 3 || (p.head > 0 && std::isfinite(p.head)))))
+        throw std::invalid_argument("Invalid transition damping parameters");
+
+    if (storage && ((p.transfer != Transfer::reactance && (p.linear || p.low)) ||
+                    (edge_transfer(p.transfer) && p.damp && !(p.transfer==Transfer::latch && p.damp==3)) ||
+                    (p.transfer == Transfer::track && !(p.track_hz > 0 && std::isfinite(p.track_hz)))))
+        throw std::invalid_argument("Incompatible handover parameters");
+    if (p.protect && (!storage || p.low || p.protect<1 || p.protect>2 ||
+                      !(p.vtrip>0 && p.vtrip<1 && p.itrip>0 && p.tvi_on>0 && p.kr>=0 &&
+                        p.recovery>0 && p.recovery<=1 && p.emergency>0)))
+        throw std::invalid_argument("Invalid protection configuration");
+    if (storage && (p.dual<0 || p.dual>2 || (p.dual && (p.low || p.transfer!=Transfer::reactance ||
+                      !(p.kv>0. && p.kiv>=0. && p.fx>0.))) || (p.emf_error!=0 && !(p.kq>0.)) ||
+                    (p.protect && !(p.ramp>=dt && p.arrest>=0. && p.arrest<=1. &&
+                                    p.support>=0. && p.support<=1.))))
+        throw std::invalid_argument("Invalid handover or fault recovery parameters");
     s = State{};
+    const ctl_vector2_t initial{{p.i0, 0}};
+    ctl_reset_inv_gfm_handover(&s.handover, &initial);
+    if (storage && p.transfer == Transfer::track)
+        s.track_gain = -std::expm1(-two_pi * p.track_hz * dt);
     s.p = p;
     s.zd = p.i0 * p.r;
     s.pole = std::exp(-dt / p.tau);
@@ -34,6 +62,19 @@ inline void init(State& s, const Params& p)
     const double wn = two_pi * p.fn;
     s.pll_kp = (p.low ? 2 * .707 : std::sqrt(2.0)) * wn;
     s.pll_ki = wn * wn;
+
+    if (storage && !p.low && p.damp)
+    {
+        // Prewarp the centre only. Divide the Tustin polynomials by (2 fs)^2.
+        const double t = std::tan(.5 * two_pi * p.fd * dt);
+        const double b = .5 * two_pi * p.bw * dt;
+        const double den = 1 + b + t*t;
+        s.b0 = b/den;
+        s.a1 = 2*(t*t-1)/den;
+        s.a2 = (1-b+t*t)/den;
+        if (!(std::abs(s.a2) < 1 && std::abs(s.a1) < 1+s.a2))
+            throw std::invalid_argument("Damping poles too close to unit circle");
+    }
 }
 
 inline double lowpass(double v, double old, double pole)
@@ -64,6 +105,143 @@ inline void reference(const Params& p, double a, double ed, double eq, double& r
     const double scale = a / (r*r + p.xv*p.xv);
     rd = p.i0 + scale * (r*ed + p.xv*eq);
     rq = scale * (r*eq - p.xv*ed);
+}
+
+// All candidates use the same *local* dq coordinates and the same current PI.
+// Input a is scheduled in the GFM direction. Edge transfers use it only to
+// release a stored value, not to interpolate PLL / VSM rates.
+inline void transfer_reference(State& s, const Input& x, const ctl_vector2_t& v,
+                               const ctl_vector2_t& i, Output& o)
+{
+    const auto& p = s.p;
+    const ctl_vector2_t following{{p.i0, 0}};
+    ctl_vector2_t forming{};
+    reference(p, 1., s.emf - v.dat[0], -v.dat[1], forming.dat[0], forming.dat[1]);
+    ctl_vector2_t cmd{};
+    if (p.transfer == Transfer::blend)
+        ctl_mix_inv_gfm_reference(&following, &forming, o.sync, &cmd);
+    else
+    {
+        const auto& active = x.reverse ? forming : following;
+        const auto& target = x.reverse ? following : forming;
+        if (!x.fired)
+        {
+            cmd = active;
+            // Standby follows the limited reference of the active controller.
+            ctl_vector2_t applied = active;
+            limit_vector(applied.dat[0], applied.dat[1], p.imax);
+            ctl_track_inv_gfm_reference(&s.handover, &applied, &target, s.track_gain);
+        }
+        else
+        {
+            const double w = x.reverse ? 1. - x.a : x.a;
+            if (p.transfer == Transfer::match && !x.reverse)
+            {
+                const ctl_vector2_t measured{{v.dat[0], 0}}, live{{s.emf, 0}};
+                ctl_vector2_t held{};
+                ctl_match_inv_gfm_reference(&s.handover, &measured, &live, w, &held);
+                reference(p, 1., held.dat[0] - v.dat[0], -v.dat[1], cmd.dat[0], cmd.dat[1]);
+            }
+            else if (p.transfer == Transfer::match)
+                // Inverting the measured P,Q at the same nonzero v gives i.
+                ctl_match_inv_gfm_reference(&s.handover, &i, &target, w, &cmd);
+            else
+                ctl_release_inv_gfm_reference(&s.handover, &target, w,
+                                              p.transfer == Transfer::latch, &cmd);
+            o.corr_d = cmd.dat[0] - target.dat[0];
+            o.corr_q = cmd.dat[1] - target.dat[1];
+        }
+    }
+    o.rd = cmd.dat[0];
+    o.rq = cmd.dat[1];
+}
+
+inline double smooth(double t)
+{
+    t = ctl_sat(t, 1., 0.);
+    return t*t*(3-2*t);
+}
+
+inline double bandpass(const State& s, State::Biquad& memory, double v)
+{
+    ctl_biquad_filter_t f{};
+    f.a[0]=s.a1;
+    f.a[1]=s.a2;
+    f.b[0]=s.b0;
+    f.b[2]=-s.b0;
+    f.x[0]=memory.x1;
+    f.x[1]=memory.x2;
+    f.y[0]=memory.y1;
+    f.y[1]=memory.y2;
+    const double y=ctl_step_biquad_filter(&f, v);
+    memory={f.x[0], f.x[1], f.y[0], f.y[1]};
+    return y;
+}
+
+// The inputs and the injected current are LOCAL dq. Filtering runs before
+// scheduling, never freezes at a closed window and never receives clamp error.
+inline void damping(State& s, double a, const ctl_vector2_t& vloc, Output& o)
+{
+    const auto& p=s.p;
+    const double d=bandpass(s, s.bpd, vloc.dat[0]-1.);
+    const double q=bandpass(s, s.bpq, vloc.dat[1]);
+    o.bp=std::hypot(d,q);
+    if (p.damp==1)
+        o.window=1.;
+    else if (p.damp==2)
+        o.window=4*a*(1-a);
+    else
+        o.window=smooth(a/p.rise)*smooth((p.stop-a)/(p.stop-p.fall));
+
+    o.gate=1.;
+    double cap=p.dmax;
+    if (p.damp==3)
+    {
+        const double reserve=p.imax-std::hypot(o.rd, o.rq);
+        o.gate=smooth(reserve/p.head);
+        if (reserve<cap) cap=reserve;
+    }
+    o.gate*=s.enable;
+    const double weight=o.window*o.gate;
+    // Skip even addition of signed zero, preserving endpoint bits.
+    if (weight==0 || cap<=0) return;
+    o.add_d=-weight*(p.kd*d-p.kqj*q);
+    o.add_q=-weight*(p.kd*q+p.kqj*d);
+    limit_vector(o.add_d, o.add_q, cap);
+    o.rd+=o.add_d;
+    o.rq+=o.add_q;
+}
+
+// The detector sees the last period mean voltage and the boundary current,
+// never the experiment's event clock, future samples or true grid strength.
+inline void fault_update(State& s, const Input& x, Output& o)
+{
+    const auto& p=s.p;
+    const double cur=std::hypot(x.id,x.iq);
+    if (std::hypot(x.vd,x.vq)<p.vtrip || cur>p.itrip)
+        s.hold=int(std::ceil(p.recovery/dt));
+    if (s.hold>0) { --s.hold; s.enable=0.; }
+    else if (s.enable<1.) s.enable=std::fmin(1.,s.enable+dt/p.ramp);
+    o.fault=1.-s.enable;
+    if (p.protect==2 && cur>p.tvi_on)
+        o.tvi=std::fmin(.55,p.kr*(cur-p.tvi_on));
+}
+
+inline void reactive_priority(const State& s, const Input& x, const ctl_vector2_t& ph, Output& o)
+{
+    const auto& p=s.p;
+    const double weight=p.support*o.fault;
+    if (weight<=0) return;
+    const double bound=std::fmin(p.imax,p.emergency);
+    const double sag=std::fmax(0.,1.-std::hypot(s.hd,s.hq));
+    // Transient conductance applied only while substituting a fault reference.
+    // At constant PCC voltage this innovation decays identically to zero.
+    const double d=p.transient*(s.hd-x.vd), q=p.transient*(s.hq-x.vq);
+    const double iq=ctl_sat(-p.qgain*sag+q*ph.dat[1]-d*ph.dat[0],bound,-bound);
+    const double head=std::sqrt(std::fmax(0.,bound*bound-iq*iq));
+    const double id=ctl_sat(p.i0*(1.-p.curtail*sag)+d*ph.dat[1]+q*ph.dat[0],head,-head);
+    o.rd+=weight*(id-o.rd);
+    o.rq+=weight*(iq-o.rq);
 }
 
 // GMP VSM uses Hz, the paper uses pu speed. P is unfiltered; the Q filter
@@ -145,6 +323,17 @@ inline Output step(State& s, const Input& x)
 {
     const auto& p = s.p;
     const double a = storage ? ctl_sat(x.a, 1., 0.) : 0.;
+    if constexpr (storage)
+    {
+        if (!x.fired && s.edge)
+            ctl_reset_inv_gfm_handover(&s.handover, &s.handover.last);
+        if (x.fired && !s.edge)
+        {
+            if (p.angle_error!=0.) s.theta=ctl_takeover_inv_gfm_angle(s.theta,p.angle_error);
+            if (p.emf_error!=0.) { s.emf+=p.emf_error; s.qf-=p.emf_error/p.kq; }
+        }
+        s.edge=x.fired;
+    }
     s.hd = lowpass(x.vd, s.hd, s.pole);
     s.hq = lowpass(x.vq, s.hq, s.pole);
     ctl_vector2_t h{{s.hd, s.hq}}, i{{x.id, x.iq}};
@@ -154,6 +343,7 @@ inline Output step(State& s, const Input& x)
     ctl_ct_park2(&i, &ph, &iloc);
 
     Output o{};
+    o.sync = storage && edge_transfer(p.transfer) ? double(x.fired != x.reverse) : a;
     o.hd = s.hd;
     o.hq = s.hq;
     o.zd = s.zd;
@@ -170,7 +360,30 @@ inline Output step(State& s, const Input& x)
     {
         o.rd = p.i0;
         if constexpr (storage)
-            reference(p, a, s.emf - vloc.dat[0], -vloc.dat[1], o.rd, o.rq);
+        {
+            if (p.dual) dual_reference(s,x,a,ph,iloc,o);
+            else if (p.transfer == Transfer::reactance)
+                reference(p, a, s.emf - vloc.dat[0], -vloc.dat[1], o.rd, o.rq);
+            else
+                transfer_reference(s, x, vloc, iloc, o);
+            o.raw_d = o.rd - o.corr_d;
+            o.raw_q = o.rq - o.corr_q;
+            if (p.protect) fault_update(s,x,o);
+            if (p.damp && s.enable>0.)
+                damping(s, a, vloc, o);
+            else if (p.damp)
+                s.bpd=s.bpq=State::Biquad{};
+            if (p.protect==2) reactive_priority(s,x,ph,o);
+        }
+        else if (p.dc_h>0.)
+        {
+            const double wn=two_pi*p.dc_hz;
+            const double gain=2*p.dc_h*wn;
+            const double err=x.dc-1.;
+            o.rd+=1.414213562373095*gain*err+s.dc_int;
+            s.dc_int+=dt*(gain*wn*err+wn*(ctl_sat(o.rd,p.imax,-p.imax)-o.rd));
+        }
+        o.before=std::hypot(o.rd,o.rq);
         if (limit_vector(o.rd, o.rq, p.imax))
             o.limit |= 1;
 
@@ -183,6 +396,7 @@ inline Output step(State& s, const Input& x)
         const double uq = s.hq + p.x*x.id + corr.dat[1];
         o.ud = ud;
         o.uq = uq;
+        if (o.tvi>0.) { o.ud-=o.tvi*x.id; o.uq-=o.tvi*x.iq; }
         if (limit_vector(o.ud, o.uq, p.vmax))
             o.limit |= 2;
 
@@ -198,7 +412,7 @@ inline Output step(State& s, const Input& x)
     if constexpr (storage)
     {
         inv_gfm_transition_t tr{};
-        tr.blend = a;
+        tr.blend = o.sync;
         const ctl_vector2_t tracking_rate{{o.pll, s.pll_ki * vloc.dat[1]}};
         const ctl_vector2_t forming_rate{{two_pi * fbase * s.omega, -two_pi * p.fleak * s.pll_int}};
         ctl_vector2_t mixed{};
@@ -206,6 +420,15 @@ inline Output step(State& s, const Input& x)
         rate = mixed.dat[0];
         s.pll_int += dt * mixed.dat[1];
         vsm_step(s, h, i);
+        // A current-limited converter cannot supply the VSM torque request.
+        // Reduce windup and align against measured local q voltage on hold.
+        if (p.protect==2 && o.fault>0. && p.arrest>0.)
+        {
+            const double weight=o.fault*p.arrest;
+            rate+=weight*(p.align*vloc.dat[1]-rate);
+            s.omega+=weight*((o.omega-s.omega)-dt*200.*o.omega);
+            s.pll_int+=weight*(-dt*100.*s.pll_int);
+        }
     }
     else
         s.pll_int += dt * s.pll_ki * vloc.dat[1];

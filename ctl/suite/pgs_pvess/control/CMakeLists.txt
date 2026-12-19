@@ -8,8 +8,8 @@ get_filename_component(PVESS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSO
 foreach(unit IN ITEMS pv ess)
   add_library(pvess_${unit} STATIC ${unit}.cpp)
   target_compile_features(pvess_${unit} PUBLIC cxx_std_17)
-  target_compile_definitions(pvess_${unit} PRIVATE GMP_CTL_PORTABLE)
-  target_include_directories(pvess_${unit} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${PVESS_ROOT}")
+  target_compile_definitions(pvess_${unit} PUBLIC GMP_CTL_PORTABLE)
+  target_include_directories(pvess_${unit} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PVESS_ROOT}")
 endforeach()
 
 if(BUILD_TESTING)
@@ -23,6 +23,10 @@ if(BUILD_TESTING)
   target_link_libraries(pvess_control_test PRIVATE pvess_pv pvess_ess)
   add_test(NAME pvess_control_individual COMMAND pvess_control_test)
   add_test(NAME pvess_control_low COMMAND pvess_control_test --low)
+  add_executable(pvess_control_damping test_damping.cpp)
+  target_link_libraries(pvess_control_damping PRIVATE pvess_pv pvess_ess)
+  add_test(NAME pvess_damping_individual COMMAND pvess_control_damping)
+  add_test(NAME pvess_damping_frf COMMAND pvess_control_damping --frequency)
 endif()
 
 
