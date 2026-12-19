@@ -20,13 +20,15 @@ $(error Select an external build directory with gmake -C)
 endif
 
 .PHONY: all
-all:
+all: $(EXTRA_OBJECTS)
+ifneq ($(AM243X_SYSCFG_STAGED),1)
 	$(SYSCFG_NODE) $(SYSCFG_CLI_PATH)/dist/cli.js --product $(SYSCFG_SDKPRODUCT) \
 	    --context r5fss0-0 --part ALX --package ALX --output generated/ $(PROJECT)/example.syscfg
+endif
 	$(MAKE) -B -f $(PROJECT)/ti-arm-clang/makefile SYSTEM_FLAG=true SYSCFG_GEN_FILES= \
 	    MCU_PLUS_SDK_PATH=$(MCU_PLUS_SDK_PATH) CCS_PATH=$(CCS_PATH) PROFILE=$(PROFILE) \
 	    "FILES_common=$(SOURCES)" \
 	    "FILES_PATH_common=$(NET_DIR) $(PROJECT) generated $(EXTRA_SOURCE_DIRS)" \
 	    "INCLUDE_$(PROFILE)=-I$(NET_DIR) $(addprefix -I,$(EXTRA_INCLUDES))" \
 	    "DEFINES_$(PROFILE)=$(EXTRA_DEFINES)" \
-	    OUTNAME=$(OUTNAME) $(OUTNAME)
+	    "LNKOPTFLAGS_$(PROFILE)=$(EXTRA_OBJECTS)" OUTNAME=$(OUTNAME) $(OUTNAME)

@@ -1,4 +1,10 @@
-# 光储双变流器三进程 SIL
+# 光储双变流器 LC 开关仿真与非实时 PIL
+
+新实验从 [CCTL 主机工程](project/cctl/README_CN.md) 进入。`pvess_cctl` 默认 LC、20 kHz 控制及 PWM、23 路 ADC16、六路中心对齐 PWM。可本机运行，或通过 [AM2434 三核工程](project/am243x/README_CN.md) 逐拍联调。参见 [ADC 与 PWM 时序](hw/sim/README_CN.md) 和 [独立 PWM 边沿调度](../../../cctl/tb/pwm_edge_schedule_test/README_CN.md)。
+
+## 原三进程 SIL 回归入口
+
+以下默认值仅适用于 `pvess_sil`。
 
 [五种切换方法与对照试验](COMPARE_CN.md) · [故障保护、回切闭锁和扩展参数](PROTECTION_CN.md)
 

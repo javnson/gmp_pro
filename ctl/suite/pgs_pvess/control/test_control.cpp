@@ -3,7 +3,6 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
-#include <stdexcept>
 #include <string_view>
 #include "detail.hpp"
 
@@ -215,9 +214,8 @@ void sample_sequence()
     separation=std::max(separation,error(left.step(u),right.step(u)));
     check("instance_isolation_reset",5001,separation,1e-14);
 
-    bool rejected=false;
     p.xv=0.;
-    try {left.init(p);} catch(const std::invalid_argument&) {rejected=true;}
+    const bool rejected = !left.init(p);
     check("invalid_impedance_rejected",1,rejected?0.:1.,0.);
 }
 Params low_case(bool storage)

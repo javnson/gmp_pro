@@ -105,7 +105,7 @@ static void echo(void *arg, struct udp_pcb *pcb, struct pbuf *rx, const ip_addr_
     }
 }
 
-static void bind_echo(void *arg)
+static void bind_interface(void *arg)
 {
     udp_setup_t *setup = (udp_setup_t *)arg;
     LwipifEnetApp_Handle handle = LwipifEnetApp_getHandle();
@@ -119,6 +119,12 @@ static void bind_echo(void *arg)
         link_changed(iface);
         LwipifEnetApp_startSchedule(handle, iface);
 
+        if (setup->port == 0U)
+        {
+            setup->status = ERR_OK;
+            sys_sem_signal(&setup->ready);
+            return;
+        }
         struct udp_pcb *pcb = udp_new_ip_type(IPADDR_TYPE_V4);
         if (pcb != NULL)
         {
@@ -136,11 +142,11 @@ static void bind_echo(void *arg)
     sys_sem_signal(&setup->ready);
 }
 
-int32_t am243x_udp_start(const char *address, const char *netmask, uint16_t port)
+static int32_t start_interface(const char *address, const char *netmask, uint16_t port)
 {
     static bool started;
     udp_setup_t setup = {0};
-    if (started || address == NULL || netmask == NULL || port == 0U ||
+    if (started || address == NULL || netmask == NULL ||
         !ip4addr_aton(address, &setup.address) || !ip4addr_aton(netmask, &setup.mask) ||
         ip4_addr_isany_val(setup.address) || ip4_addr_isany_val(setup.mask) ||
         !ip4_addr_netmask_valid(setup.mask.addr))
@@ -169,8 +175,18 @@ int32_t am243x_udp_start(const char *address, const char *netmask, uint16_t port
     {
         return ERR_MEM;
     }
-    tcpip_init(bind_echo, &setup);
+    tcpip_init(bind_interface, &setup);
     sys_sem_wait(&setup.ready);
     sys_sem_free(&setup.ready);
     return setup.status;
+}
+
+int32_t am243x_udp_start(const char *address, const char *netmask, uint16_t port)
+{
+    return port == 0U ? ERR_ARG : start_interface(address, netmask, port);
+}
+
+int32_t am243x_netif_start(const char *address, const char *netmask)
+{
+    return start_interface(address, netmask, 0U);
 }

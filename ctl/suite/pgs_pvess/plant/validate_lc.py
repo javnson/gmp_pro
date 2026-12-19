@@ -105,7 +105,7 @@ def resonances(out):
         writer.writerows(rows)
 
 
-def frequency(exe, out):
+def frequency(exe, out, fine=False):
     lines, stats = [], []
     # Dense near the LC peak even when the resistor is absent.
     freq = np.unique(np.r_[np.geomspace(1, 5000, 241), np.arange(970, 1310.01, .25),
@@ -122,7 +122,7 @@ def frequency(exe, out):
         separate = np.max(abs(physical_branches(args, freq) / truth - 1))
         if max(rel, separate) > 1e-8:
             raise ArithmeticError(f"MNA, double shunts and KVL disagree: {rel:.2e}, {separate:.2e}")
-        for n in (1, 8, 16, 40):
+        for n in (1, 8, 16, 40) + ((50, 100) if fine else ()):
             h = TS / n
             m = basis(exe, args, h)
             f, g = m[:4, :4], m[:4, 4:]
@@ -295,6 +295,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--exe", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--fine", action="store_true",
+                    help="Also check 1 us and 0.5 us substeps against exact MNA and PWM trajectories")
     options = ap.parse_args()
     exe = options.exe.resolve()
     out = options.out.resolve()
@@ -302,9 +304,9 @@ def main():
     subprocess.run([sys.executable, HERE / "generate_lc.py", "--check"], check=True)
     subprocess.run([exe], check=True)
     resonances(out)
-    tests = {"frequency": frequency(exe, out), "multisine": multisine(exe, out),
+    tests = {"frequency": frequency(exe, out, options.fine), "multisine": multisine(exe, out),
              "waveform": [transient(exe, out, rc, n)
-                          for rc in (0., .1) for n in (1, 4, 8, 16, 40)]}
+                          for rc in (0., .1) for n in (1, 4, 8, 16, 40) + ((50, 100) if options.fine else ())]}
     (out / "lc_validation.json").write_text(json.dumps(tests, indent=2), encoding="utf-8")
     for category, rows in tests.items():
         print(category)

@@ -238,8 +238,8 @@ void invalid()
         if (flag==5) p.head=0;
         if (flag==6) p.dmax=-1;
         if (flag==7) p.kqj=INFINITY;
-        try { ESS b; b.init(p); ++accepted; }
-        catch (const std::invalid_argument&) {}
+        ESS b;
+        accepted += b.init(p);
     }
     check("invalid_parameters",8,accepted,0.);
 }

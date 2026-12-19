@@ -55,3 +55,5 @@ if(BUILD_TESTING)
     add_test(NAME pvess_transfer_event COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/transfer_regression.py" $<TARGET_FILE:pvess_sil>)
   endif()
 endif()
+
+add_subdirectory(project/cctl)

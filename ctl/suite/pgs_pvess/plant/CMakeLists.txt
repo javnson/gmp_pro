@@ -15,3 +15,16 @@ target_compile_features(pvess_lc_test PRIVATE cxx_std_17)
 if(BUILD_TESTING)
   add_test(NAME pvess_lc_plant COMMAND pvess_lc_test)
 endif()
+
+if(BUILD_TESTING)
+  add_executable(pvess_adc_pwm_test test_adc_pwm.cpp)
+  add_executable(pvess_pwm_benchmark EXCLUDE_FROM_ALL benchmark_pwm.cpp)
+  foreach(target IN ITEMS pvess_adc_pwm_test pvess_pwm_benchmark)
+    target_compile_features(${target} PRIVATE cxx_std_17)
+    target_compile_definitions(${target} PRIVATE GMP_CTL_PORTABLE)
+    target_include_directories(${target} PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../control"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+  endforeach()
+  add_test(NAME pvess_adc_pwm COMMAND pvess_adc_pwm_test)
+endif()

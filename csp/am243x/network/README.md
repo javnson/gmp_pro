@@ -77,3 +77,13 @@ a TX buffer and releases the RX buffer immediately after the send call.
 Future lockstep PIL logic should use bounded queues and a separate task.
 Waiting for PC input or executing a controller inside this callback would
 hold up the entire network stack.
+
+## Applications with their own UDP service
+
+Call `am243x_netif_start(address, netmask)` instead of `am243x_udp_start` to
+initialize the same Ethernet interface without the echo listener. Bind a
+socket from an application task and use its own counters. The shared stats
+in this mode only report the link. The [PVESS firmware](../../../ctl/suite/pgs_pvess/project/am243x/README_CN.md)
+uses this entry. Its build passes `EXTRA_OBJECTS` for C++ objects and, when
+using a joint multi-core SysConfig invocation, `AM243X_SYSCFG_STAGED=1` to
+reuse the generated board files in the build directory.

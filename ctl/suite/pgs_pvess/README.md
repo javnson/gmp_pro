@@ -1,4 +1,10 @@
-# PV + ESS three-phase SIL
+# PV + ESS three-phase LC switching simulation and processor-in-the-loop tests
+
+Start with the [CCTL host](project/cctl/README_CN.md). `pvess_cctl` runs the LC circuit with 20 kHz control and PWM, 23 virtual ADC channels and six center-aligned PWM commands. Use a local controller service or [AM2434 lockstep firmware](project/am243x/README_CN.md). See [sampling and modulation](hw/sim/README_CN.md) and the [standalone PWM event schedule](../../../cctl/tb/pwm_edge_schedule_test/README_CN.md).
+
+## Legacy three-process SIL regression
+
+The defaults below apply only to `pvess_sil`.
 
 [Five transfer paths and comparison campaign](COMPARE_CN.md) · [Fault response, reverse interlock and extended cases (Chinese)](PROTECTION_CN.md)
 

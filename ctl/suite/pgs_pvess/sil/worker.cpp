@@ -20,7 +20,7 @@ int main()
     Setup init{};
     if (fread(&init, sizeof init, 1, stdin) != 1 || init.version != Setup{}.version)
         return 2;
-    ctrl.init(init);
+    if (!ctrl.init(init)) return 2;
     Sample v{};
     while (fread(&v, sizeof v, 1, stdin) == 1)
     {

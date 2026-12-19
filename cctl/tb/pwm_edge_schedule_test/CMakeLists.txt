@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(cctl_pwm_edge_schedule_test LANGUAGES CXX)
+enable_testing()
+add_executable(cctl_pwm_edge_schedule_test test.cpp)
+target_compile_features(cctl_pwm_edge_schedule_test PRIVATE cxx_std_17)
+target_include_directories(cctl_pwm_edge_schedule_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../..")
+add_test(NAME cctl_pwm_edge_schedule COMMAND cctl_pwm_edge_schedule_test)
