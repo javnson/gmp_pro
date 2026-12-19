@@ -1,0 +1,14 @@
+* Identical phase cell of the three-wire PV + ESS system.
+* Norton currents through LB, LP, LG are positive into the PCC.
+* Independent sources are pole-to-floating-neutral PWM or interval voltages.
+VB eb 0 0
+VP ep 0 0
+VG eg 0 0
+RB eb rb_n Symbolic
+RP ep rp_n Symbolic
+RG eg rg_n Symbolic
+LB rb_n pcc Symbolic
+LP rp_n pcc Symbolic
+LG rg_n pcc Symbolic
+.PROBE I(LB) I(LP) I(LG) V(pcc)
+.END

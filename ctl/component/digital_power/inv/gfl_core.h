@@ -37,6 +37,20 @@ extern "C"
 
 
 // --- Compilation-time Configuration Macros ---
+// These choices affect only the positive-sequence current controller below.
+// Define consistently in each target. Defaults preserve existing calibrations.
+// They do not reconfigure negative-sequence control, ADC/PWM polarity, or P/Q.
+// With Ki = Kp * 2*pi*f_zero from ctl_update_gfl_inv_coeff, parallel form
+// integrates Ki * error, while the legacy series form integrates Kp * Ki * error.
+#ifndef GFL_CURRENT_PI_PARALLEL
+#define GFL_CURRENT_PI_PARALLEL (0)
+#endif
+// For a positive rotating frame and bridge-to-PCC current, feed forward
+// omega*L*J*i = (-X*iq, X*id). Check the plant sign before enabling.
+#ifndef GFL_DECOUPLE_INJECTION_POSITIVE
+#define GFL_DECOUPLE_INJECTION_POSITIVE (0)
+#endif
+
 #ifndef GFL_CURRENT_SAMPLE_PHASE_MODE
 /**
  * @brief Configures the current sampling method.
@@ -396,16 +410,28 @@ GMP_STATIC_INLINE void ctl_step_gfl_inv_ctrl(gfl_inv_ctrl_t* gfl)
         // if current controller is disabled the vdq_out would output directly.
         if (gfl->flag_enable_current_ctrl)
         {
+#if GFL_CURRENT_PI_PARALLEL
+            gfl->vdq_out.dat[phase_d] =
+                ctl_step_pid_par(&gfl->pid_idq[phase_d], gfl->idq_set.dat[phase_d] - gfl->idq.dat[phase_d]);
+            gfl->vdq_out.dat[phase_q] =
+                ctl_step_pid_par(&gfl->pid_idq[phase_q], gfl->idq_set.dat[phase_q] - gfl->idq.dat[phase_q]);
+#else
             gfl->vdq_out.dat[phase_d] =
                 ctl_step_pid_ser(&gfl->pid_idq[phase_d], gfl->idq_set.dat[phase_d] - gfl->idq.dat[phase_d]);
             gfl->vdq_out.dat[phase_q] =
                 ctl_step_pid_ser(&gfl->pid_idq[phase_q], gfl->idq_set.dat[phase_q] - gfl->idq.dat[phase_q]);
+#endif
 
             // decouple
             if (gfl->flag_enable_decouple)
             {
+#if GFL_DECOUPLE_INJECTION_POSITIVE
+                gfl->vdq_ff_decouple.dat[phase_d] = -gfl->coef_ff_decouple * gfl->idq.dat[phase_q];
+                gfl->vdq_ff_decouple.dat[phase_q] = gfl->coef_ff_decouple * gfl->idq.dat[phase_d];
+#else
                 gfl->vdq_ff_decouple.dat[phase_d] = gfl->coef_ff_decouple * gfl->idq.dat[phase_q];
                 gfl->vdq_ff_decouple.dat[phase_q] = -gfl->coef_ff_decouple * gfl->idq.dat[phase_d];
+#endif
             }
             else
             {
