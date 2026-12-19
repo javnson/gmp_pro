@@ -16,3 +16,5 @@ Runtime hooks are declared in `core/rt/csp_port.h`; peripheral contracts are dec
 Applications include the repository-root `<gmp_core.h>` for the full runtime or `<gmp_core.hpp>` for the C++ wrapper. Code that only consumes portable CTL algorithms may define `GMP_CTL_PORTABLE` before including `<gmp_core.h>`.
 
 See the [CSP guide](CSP_GUIDE.md) for the current platform inventory and porting checklist.
+
+The [AM243x CSP](am243x/README.md) targets the Cortex-R5F on TI LP-AM243 with MCU+ SDK. Select `csp|am243x` in the GMP source manager. The project supplies the SDK and SysConfig outputs.

@@ -15,4 +15,6 @@ CSP 还必须实现 `core` 声明的 `gmp_hal_*` 平台接口。芯片外设、�
 
 支持平台和新增 CSP 的完整流程见 [CSP 使用与扩展指南](CSP_GUIDE.md)。
 
+[AM243x 支持包](am243x/README_CN.md) 面向 TI LP-AM243 的 Cortex-R5F。源码管理器选择 `csp|am243x`，工程另行提供 MCU+ SDK 与 SysConfig 生成文件。
+
 Nations N32H47x/N32H48x 的 SysTick、GPIO、PWM、ADC、DAC、QEP、UART、I2C、SPI 和 FDCAN 用法见 [N32H47x/N32H48x CSP 与常用外设快速指南](nation32_h47x/README_CN.md)。

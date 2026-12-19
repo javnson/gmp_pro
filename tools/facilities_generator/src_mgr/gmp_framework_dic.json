@@ -7153,6 +7153,50 @@
                     }
                 ]
             },
+            "am243x": {
+                "type": "module",
+                "description": "TI AM243x Cortex-R5F chip support package for MCU+ SDK",
+                "src_patterns": [
+                    "${GMP_PRO_LOCATION}/csp/am243x/src/am243x*.c"
+                ],
+                "inc_patterns": [
+                    "${GMP_PRO_LOCATION}/csp/am243x/csp.*.h",
+                    "${GMP_PRO_LOCATION}/csp/am243x/csp.general.hpp"
+                ],
+                "inc_dirs": [
+                    "${GMP_PRO_LOCATION}/csp/am243x/"
+                ],
+                "help_docs": [
+                    "${GMP_PRO_LOCATION}/csp/am243x/README.md",
+                    "${GMP_PRO_LOCATION}/csp/am243x/README_CN.md"
+                ],
+                "depends_on": [
+                    "core|rt"
+                ],
+                "tasks": [
+                    {
+                        "id": "sys_compile",
+                        "summary": "Compilation Passed",
+                        "completed": true,
+                        "date": "2026-12-19",
+                        "reply": "Source-manager mirror compiled for R5F with TI Arm Clang 4.0.1 and 5.1.1, MCU+ SDK 10.01.00.32. C11, C++17 entry and all I2C/MCSPI build combinations checked."
+                    },
+                    {
+                        "id": "sys_sim",
+                        "summary": "Simulation / Principle Verified",
+                        "completed": false,
+                        "date": "",
+                        "reply": "Not applicable to the hardware CSP"
+                    },
+                    {
+                        "id": "sys_hw",
+                        "summary": "Physical Hardware Verified",
+                        "completed": true,
+                        "date": "2026-12-19",
+                        "reply": "LP-AM243 R5FSS0-0 RAM checks passed for UART, GPIO output latch and P19 UDP echo (16000 requests). Optional I2C and MCSPI have no board-level coverage."
+                    }
+                ]
+            },
             "c28x_syscfg": {
                 "type": "module",
                 "description": "TI C28x Chip Support package",

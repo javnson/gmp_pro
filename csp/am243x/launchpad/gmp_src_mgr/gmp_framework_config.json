@@ -1,0 +1,14 @@
+{
+  "sync_mode": "all",
+  "emit_external_include_paths": false,
+  "local_include_dirs": [
+    "gmp_inc",
+    "gmp_inc/csp/am243x"
+  ],
+  "selected_modules": [
+    {
+      "root": "csp",
+      "module": "am243x"
+    }
+  ]
+}

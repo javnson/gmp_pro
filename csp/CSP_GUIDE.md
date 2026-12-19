@@ -12,7 +12,7 @@ CSP（Chip Support Package）把 `core` 和 `ctl` 的平台无关代码连接到
 
 仓库当前包含：
 
-- MCU/DSP：`at32`、`c28x_pinmux`、`c28x_syscfg`、`c29x_syscfg`、`hc32`、`nation32_h47x`、`nxp_imxrt`、`rpi_pico`、`silan_spc6l64`、`stm32`；
+- MCU/DSP：[am243x](am243x/README_CN.md)（TI AM2434 Cortex-R5F）、`at32`、`c28x_pinmux`、`c28x_syscfg`、`c29x_syscfg`、`hc32`、`nation32_h47x`、`nxp_imxrt`、`rpi_pico`、`silan_spc6l64`、`stm32`；
 - SoC：`zynq7`、`zynq_ultrascale`；
 - 主机/仿真：`windows_simulink`、`linux_simulink`、`matlab_simulink_level2`；
 - 最小模板：`null`。

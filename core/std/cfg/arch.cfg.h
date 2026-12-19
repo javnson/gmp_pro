@@ -19,12 +19,15 @@
 #define GMP_ARCH_X86_64   (4)
 #define GMP_ARCH_RISCV_32 (5)
 #define GMP_ARCH_C29X     (6)
+#define GMP_ARCH_ARM_R    (7)
 
 #ifndef GMP_ARCH_TYPE
 #if defined(__TMS320C28XX__) || defined(__TMS320C28XX_CLA__)
 #define GMP_ARCH_TYPE GMP_ARCH_C28X
 #elif defined(__C29__) || defined(__c29__)
 #define GMP_ARCH_TYPE GMP_ARCH_C29X
+#elif defined(__ARM_ARCH_7R__) || (defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'R') && defined(__arm__))
+#define GMP_ARCH_TYPE GMP_ARCH_ARM_R
 #elif defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
 #define GMP_ARCH_TYPE GMP_ARCH_ARM_M
 #elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) ||                         \
@@ -43,6 +46,8 @@
 
 #if GMP_ARCH_TYPE == GMP_ARCH_ARM_M
 #include <core/std/arch/arm_m_general.h>
+#elif GMP_ARCH_TYPE == GMP_ARCH_ARM_R
+#include <core/std/arch/arm_r.h>
 #elif GMP_ARCH_TYPE == GMP_ARCH_C28X
 #include <core/std/arch/c28x.h>
 #elif GMP_ARCH_TYPE == GMP_ARCH_C29X
