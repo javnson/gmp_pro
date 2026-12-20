@@ -2,6 +2,8 @@
 
 [English](README.md) | **简体中文**
 
+[FPGA 矩阵回放工具](fpga/README_CN.md)提供双精度对照、自动标幺、定点 RTL 验证、Vivado 工程生成和 PCIe 主机程序。
+
 已审定的目标数据结构、`mcs_pmsm_nt` 自动生成边界与分阶段验收门槛见
 [架构与执行计划](ARCHITECTURE_CN.md)。
 

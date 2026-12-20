@@ -2,6 +2,8 @@
 
 **English** | [简体中文](README_CN.md)
 
+The [FPGA matrix replay tools](fpga/README.md) provide double reference checks, scaling, fixed-point RTL validation, Vivado project generation and a PCIe host utility.
+
 See [architecture and generation plan](ARCHITECTURE.md) for the reviewed target
 data model, the `mcs_pmsm_nt` generation boundary, and phased acceptance gates.
 

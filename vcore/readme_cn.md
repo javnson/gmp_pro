@@ -10,6 +10,8 @@
 | `components` | CORDIC、DDS、ePWM、FIR、PID 实验 RTL |
 | `math_blocks` | 饱和运算和厂商生成的 DSP 宏包装 |
 | `riscv` | RISC-V 相关实验和集成说明 |
+| [TPU](TPU/README_CN.md) | 定点矩阵内核及自检测试台 |
+| [FINC_KU5P](vctl/hardware/FINC_KU5P/README_CN.md) | PCIe、DDR4 与 Vivado 板级工程 |
 | `utilities` | 小型可复用 RTL 辅助模块 |
 | `vctl` | Verilog 控制运行时实验 |
 

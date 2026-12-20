@@ -11,6 +11,8 @@ implementations.
 | `components` | CORDIC, DDS, ePWM, FIR, and PID RTL experiments |
 | `math_blocks` | Saturating arithmetic and vendor-generated DSP macro wrappers |
 | `riscv` | RISC-V-related experiments and integration notes |
+| [TPU](TPU/README.md) | Fixed-point matrix core and self-checking testbench |
+| [FINC_KU5P](vctl/hardware/FINC_KU5P/README.md) | PCIe, DDR4 and Vivado board integration |
 | `utilities` | Small reusable RTL helpers |
 | `vctl` | Verilog control-runtime experiments |
 

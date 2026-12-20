@@ -1,0 +1,86 @@
+/** @file tb_hil.sv
+ * @brief PCIe user BAR master and a backpressured, word-addressed DDR model.
+ * Input and oracle files are runtime test fixtures and never synthesis sources.
+ */
+`timescale 1ns/1ps
+module tb_hil;
+    localparam N=@ROWS@, M=@INPUTS@, K=@STEPS@, WORDS=@WORDS@;
+    reg clk=0, rstn=0;
+    always #4 clk=~clk;
+    reg [31:0] wa=0,wd=0,ra=0;
+    reg wav=0,wv=0,br=0,rav=0,rr=0;
+    wire war,wr,bv,rar,rv;
+    wire [31:0] rd, addr;
+    wire [1:0] bresp,rresp;
+    wire av,ready;
+    reg [31:0] payload[0:WORDS-1], oracle[0:K*N-1];
+    reg [31:0] data=0;
+    reg valid=0;
+    integer t=0, read_count=0, n, elapsed, worst;
+    wire ardy=!valid && (t%3!=0);
+    gmp_hil_axi dut(
+        .aclk(clk),.aresetn(rstn),.ddr_ready(1'b1),
+        .s_axi_awaddr(wa),.s_axi_awvalid(wav),.s_axi_awready(war),
+        .s_axi_wdata(wd),.s_axi_wvalid(wv),.s_axi_wready(wr),.s_axi_wstrb(4'hf),
+        .s_axi_bvalid(bv),.s_axi_bready(br),.s_axi_bresp(bresp),
+        .s_axi_araddr(ra),.s_axi_arvalid(rav),.s_axi_arready(rar),
+        .s_axi_rdata(rd),.s_axi_rvalid(rv),.s_axi_rready(rr),.s_axi_rresp(rresp),
+        .m_axi_araddr(addr),.m_axi_arvalid(av),.m_axi_arready(ardy),
+        .m_axi_rdata(data),.m_axi_rvalid(valid),.m_axi_rready(ready),.m_axi_rresp(2'b0)
+    );
+    always @(posedge clk) begin
+        t<=t+1;
+        if (t>WORDS*10+K*N*500+10000) $fatal(1,"timeout");
+        if (valid && ready) valid<=0;
+        if (av && ardy) begin
+            if (addr!==4*read_count || read_count>=WORDS) $fatal(1,"DDR address %h",addr);
+            data<=payload[read_count]; valid<=1; read_count<=read_count+1;
+        end
+    end
+    task automatic put(input [31:0] a, input [31:0] d, input bit reject);
+        begin
+            @(negedge clk); wa=a;wd=d;
+            if (a[2]) wav=1; else wv=1;
+            @(negedge clk);wav=!a[2];wv=a[2];
+            @(negedge clk);wav=0;wv=0;
+            while(!bv) @(negedge clk);
+            if(bresp!==(reject ? 2 : 0)) $fatal(1,"write response %h",a);
+            br=1; @(negedge clk); br=0;
+        end
+    endtask
+    task automatic get(input [31:0] a, output [31:0] z);
+        begin
+            @(negedge clk);ra=a;rav=1;
+            @(negedge clk);rav=0;
+            while(!rv) @(negedge clk);
+            z=rd;
+            @(negedge clk);
+            if(rresp!==0 || !rv || z!==rd) $fatal(1,"read handshake");
+            rr=1; @(negedge clk);rr=0;
+        end
+    endtask
+    reg [31:0] q;
+    initial begin
+        $readmemh("payload.hex",payload);
+        $readmemh("expected.hex",oracle);
+        repeat(6) @(negedge clk);rstn=1;
+        get(0,q);if(q!==32'h474d5001) $fatal(1,"ABI");
+        put(8,2,1); put(12,K,0); put(16,2,0); put(20,@BUDGET@,0); put(8,1,0);
+        put(12,1,1);
+        wait(dut.loaded || dut.failed);
+        get(4,q); if(q!==18 || read_count!=WORDS) $fatal(1,"preload");
+        put(8,2,0);
+        wait(dut.complete || dut.failed);
+        get(4,q); if(q!==22) $fatal(1,"execution");
+        get(80,q);if(q!==2) $fatal(1,"repeat");
+        get(40,q);if(q!==0) $fatal(1,"saturated");
+        get(24,q);elapsed=q;
+        get(32,q);worst=q;
+        get(36,q);$display("PERF %0d %0d %0d %0d %0d",elapsed,worst,q,dut.fetch_ticks,dut.mac_ticks);
+        for(n=0;n<K*N;n=n+1) begin
+            get(32'h40000+4*n,q);
+            if(q!==oracle[n]) $fatal(1,"trace word %0d got %h expected %h",n,q,oracle[n]);
+        end
+        $display("PASS %0d trace words",K*N);$finish;
+    end
+endmodule

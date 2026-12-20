@@ -1,0 +1,218 @@
+/**
+ * @file gmp_hil_axi.sv
+ * @brief AXI-Lite control, DDR prefetch and feedback replay with a full state trace.
+ * The host owns DDR writes. One aligned read may be outstanding at a time.
+ * Payload order is bank-major A, initial state, then (bank, external inputs) records.
+ * All storage except the small initial-state register file is synchronous.
+ */
+`timescale 1ns/1ps
+`default_nettype none
+module gmp_hil_axi #(
+    parameter integer N = @ROWS@, M = @INPUTS@, B = @BANKS@,
+    parameter integer F = @FRAC@, L = @LANES@, DEPTH = @DEPTH@,
+    parameter integer CLOCK_HZ = @CLOCK@
+)(
+    input wire aclk, aresetn, ddr_ready,
+    input wire [31:0] s_axi_awaddr, s_axi_wdata, s_axi_araddr,
+    input wire [3:0] s_axi_wstrb,
+    input wire s_axi_awvalid, s_axi_wvalid, s_axi_bready, s_axi_arvalid, s_axi_rready,
+    output wire s_axi_awready, s_axi_wready, s_axi_arready,
+    output reg [1:0] s_axi_bresp, s_axi_rresp,
+    output reg s_axi_bvalid, s_axi_rvalid,
+    output reg [31:0] s_axi_rdata,
+    output wire [31:0] m_axi_araddr,
+    output wire m_axi_arvalid,
+    input wire m_axi_arready,
+    input wire [31:0] m_axi_rdata,
+    input wire [1:0] m_axi_rresp,
+    input wire m_axi_rvalid,
+    output wire m_axi_rready
+);
+    localparam integer C=N+M, AWORDS=N*C, HEAD=B*AWORDS+N;
+    localparam integer IW=$clog2(DEPTH*(M+1)), OW=$clog2(DEPTH*N);
+    localparam [3:0] IDLE=0, ADDR=1, DATA=2, INIT=3, SELECT_BANK=4, INPUTS=5,
+                     LAUNCH=6, WAIT_Y=7, SAVE=8, PRIME=9, CLEAR=10;
+    reg [3:0] state;
+    reg [31:0] steps, repeats, deadline, rd_word, bank_load, idx, active_bank;
+    reg [31:0] round_no, step_no, peak_ticks, late_count, ticks, sat_count, fetch_ticks;
+    reg [63:0] elapsed;
+    reg [31:0] x0[0:N-1];
+    (* ram_style="block" *) reg [31:0] tape[0:DEPTH*(M+1)-1];
+    (* ram_style="block" *) reg [31:0] history[0:DEPTH*N-1];
+    reg [IW-1:0] ip;
+    reg [OW-1:0] op;
+    reg [31:0] tape_q, history_q;
+    reg loaded, complete, failed;
+    reg [31:0] wa, wd;
+    reg [3:0] ws;
+    reg have_a, have_d, read_pending;
+    wire wr=have_a && have_d && !s_axi_bvalid;
+    wire accept_read=s_axi_arvalid && s_axi_arready;
+    wire [31:0] ra=s_axi_araddr;
+    wire [31:0] offset=(ra-32'h40000)>>2;
+    assign s_axi_awready=aresetn && !have_a && !s_axi_bvalid;
+    assign s_axi_wready=aresetn && !have_d && !s_axi_bvalid;
+    assign s_axi_arready=aresetn && !s_axi_rvalid && !read_pending;
+    assign m_axi_araddr=rd_word<<2;
+    assign m_axi_arvalid=(state==ADDR);
+    assign m_axi_rready=(state==DATA);
+    wire take=m_axi_rready && m_axi_rvalid && (m_axi_rresp==0);
+    wire cfg_a=take && rd_word<B*AWORDS;
+    wire cfg_x=(state==INPUTS || state==INIT);
+    wire [31:0] mac_ticks, y;
+    wire mac_done, mac_bad, clipped;
+    wire [31:0] initial_word=x0[idx];
+    gmp_tpu_matvec #(.ROWS(N),.COLS(C),.BANKS(B),.LANES(L),.WIDTH(32),.FRAC(F)) core(
+        .clk(aclk), .rst(!aresetn || state==CLEAR),
+        .cfg_we(cfg_a || cfg_x), .cfg_vector(cfg_x), .cfg_bank(bank_load),
+        .cfg_index(state==INPUTS ? N+idx : idx),
+        .cfg_data(state==INIT ? initial_word : state==INPUTS ? tape_q : m_axi_rdata),
+        .start(state==LAUNCH), .bank(active_bank), .feedback(1'b1),
+        .busy(), .done(mac_done), .saturated(clipped), .fault(mac_bad),
+        .cycles(mac_ticks), .result_index(idx), .result_data(y)
+    );
+
+    // Keep these memory ports outside the synchronous control reset.
+    wire [31:0] load_address=rd_word-HEAD;
+    always @(posedge aclk) begin
+        if (take && rd_word>=HEAD)
+            tape[load_address[IW-1:0]]<=m_axi_rdata;
+        tape_q<=tape[ip];
+        if (state==SAVE) history[op]<=y;
+        if (accept_read) history_q<=history[offset[OW-1:0]];
+    end
+
+    // Address and data channels can arrive independently. One response per write.
+    always @(posedge aclk) begin
+        if (!aresetn) begin
+            have_a<=0; have_d<=0; s_axi_bvalid<=0; s_axi_bresp<=0;
+            steps<=0; repeats<=1; deadline<=0;
+            state<=IDLE; loaded<=0; complete<=0; failed<=0;
+            elapsed<=0; fetch_ticks<=0; step_no<=0; round_no<=0;
+            late_count<=0; sat_count<=0; peak_ticks<=0; ticks<=0;
+            bank_load<=0; idx<=0; rd_word<=0; active_bank<=0; op<=0; ip<=0;
+        end else begin
+            if (s_axi_awvalid && s_axi_awready) begin wa<=s_axi_awaddr; have_a<=1; end
+            if (s_axi_wvalid && s_axi_wready) begin wd<=s_axi_wdata; ws<=s_axi_wstrb; have_d<=1; end
+            if (s_axi_bvalid && s_axi_bready) s_axi_bvalid<=0;
+            if (wr) begin
+                s_axi_bvalid<=1; s_axi_bresp<=0; have_a<=0; have_d<=0;
+                if (state!=IDLE || ws!=4'hf) s_axi_bresp<=2;
+                else case (wa)
+                    32'h08: begin
+                        if (wd==1 && ddr_ready && steps!=0 && steps<=DEPTH) begin
+                            state<=CLEAR; loaded<=0; complete<=0; failed<=0;
+                            rd_word<=0; bank_load<=0; idx<=0; fetch_ticks<=0;
+                        end else if (wd==2 && loaded && !failed && repeats!=0) begin
+                            state<=INIT; complete<=0; step_no<=0; round_no<=0;
+                            ip<=0; op<=0; idx<=0; elapsed<=0; ticks<=0;
+                            sat_count<=0; peak_ticks<=0; late_count<=0;
+                        end else s_axi_bresp<=2;
+                    end
+                    32'h0c: begin steps<=wd; loaded<=0; complete<=0; end
+                    32'h10: repeats<=wd;
+                    32'h14: deadline<=wd;
+                    default: s_axi_bresp<=2;
+                endcase
+            end
+            if (state==ADDR || state==DATA) fetch_ticks<=fetch_ticks+1;
+            if (state>=INIT && state<=PRIME) begin
+                elapsed<=elapsed+1;
+                ticks<=ticks+1;
+            end
+            case(state)
+                CLEAR: state<=ADDR;
+                ADDR: if (m_axi_arready) state<=DATA;
+                DATA: if (m_axi_rvalid) begin
+                    if (!take || mac_bad) begin failed<=1; state<=IDLE; end
+                    else begin
+                        if (rd_word<B*AWORDS) begin
+                            if (idx==AWORDS-1) begin bank_load<=bank_load+1; idx<=0; end
+                            else idx<=idx+1;
+                        end else if (rd_word<HEAD) x0[rd_word-B*AWORDS]<=m_axi_rdata;
+                        if (rd_word+1==HEAD+steps*(M+1)) begin
+                            loaded<=1; state<=IDLE;
+                        end else begin rd_word<=rd_word+1; state<=ADDR; end
+                    end
+                end
+                INIT: begin
+                    if (idx==N-1) begin idx<=0; state<=PRIME; end
+                    else idx<=idx+1;
+                end
+                PRIME: begin ip<=ip+1; state<=SELECT_BANK; end
+                SELECT_BANK: begin
+                    active_bank<=tape_q;
+                    if (tape_q>=B || mac_bad) begin failed<=1; state<=IDLE; end
+                    else begin ip<=ip+1; idx<=0; state<=INPUTS; end
+                end
+                INPUTS: begin
+                    if (idx==M-1) begin idx<=0; state<=LAUNCH; end
+                    else begin idx<=idx+1; ip<=ip+1; end
+                end
+                LAUNCH: state<=WAIT_Y;
+                WAIT_Y: begin
+                    if (mac_bad) begin failed<=1; state<=IDLE; end
+                    else if (mac_done) begin
+                        if (clipped && !(&sat_count)) sat_count<=sat_count+1;
+                        idx<=0; state<=SAVE;
+                    end
+                end
+                SAVE: begin
+                    op<=op+1;
+                    if (idx==N-1) begin
+                        idx<=0; ticks<=0;
+                        if (ticks+1>peak_ticks) peak_ticks<=ticks+1;
+                        if (deadline!=0 && ticks+1>deadline && !(&late_count)) late_count<=late_count+1;
+                        if (step_no+1==steps) begin
+                            round_no<=round_no+1;
+                            if (round_no+1==repeats) begin complete<=1; state<=IDLE; end
+                            else begin state<=INIT; step_no<=0; ip<=0; op<=0; end
+                        end else begin state<=PRIME; step_no<=step_no+1; end
+                    end else idx<=idx+1;
+                end
+                default: ;
+            endcase
+        end
+    end
+
+    always @(posedge aclk) begin
+        if (!aresetn) begin s_axi_rvalid<=0; s_axi_rresp<=0; read_pending<=0; s_axi_rdata<=0; end
+        else begin
+            if (s_axi_rvalid && s_axi_rready) s_axi_rvalid<=0;
+            if (read_pending) begin
+                read_pending<=0; s_axi_rvalid<=1; s_axi_rdata<=history_q;
+            end
+            if (accept_read) begin
+                s_axi_rvalid<=1; s_axi_rresp<=0;
+                case (ra)
+                    0: s_axi_rdata<=32'h474d5001;
+                    4: s_axi_rdata<={27'd0,ddr_ready,failed,complete,loaded,(state!=IDLE)};
+                    12: s_axi_rdata<=steps;
+                    16: s_axi_rdata<=repeats;
+                    20: s_axi_rdata<=deadline;
+                    24: s_axi_rdata<=elapsed[31:0];
+                    28: s_axi_rdata<=elapsed[63:32];
+                    32: s_axi_rdata<=peak_ticks;
+                    36: s_axi_rdata<=late_count;
+                    40: s_axi_rdata<=sat_count;
+                    44: s_axi_rdata<=fetch_ticks;
+                    48: s_axi_rdata<=mac_ticks;
+                    52: s_axi_rdata<=N;
+                    56: s_axi_rdata<=M;
+                    60: s_axi_rdata<=B;
+                    64: s_axi_rdata<=F;
+                    68: s_axi_rdata<=DEPTH;
+                    72: s_axi_rdata<=CLOCK_HZ;
+                    76: s_axi_rdata<=L;
+                    80: s_axi_rdata<=round_no;
+                    default: begin
+                        if (ra>=32'h40000 && !(|ra[1:0]) && offset<steps*N && complete) begin
+                            read_pending<=1; s_axi_rvalid<=0;
+                        end else begin s_axi_rresp<=2; s_axi_rdata<=0; end
+                    end
+                endcase
+            end
+        end
+    end
+endmodule
+`default_nettype wire
