@@ -57,4 +57,3 @@ if ($Test -eq 'udp') {
 }
 if ($LASTEXITCODE -ne 0) { throw "Verification failed. See $csv for preceding successful responses." }
 Write-Host "Verified. Raw timings in $csv"
-

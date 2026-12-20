@@ -17,7 +17,7 @@
 extern void gmp_connection_start(void);
 #endif
 
-void appMain(void *args)
+void appMain(void* args)
 {
     (void)args;
     DebugP_log("[GMP] AM243x R5FSS0-0 CPSW startup\r\n");

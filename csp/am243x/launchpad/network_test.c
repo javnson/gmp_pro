@@ -1,9 +1,9 @@
 /* Runs after lwIP has bound the socket. The SDK startup task owns GMP.
  * Sleep between iterations to allow the Ethernet and TCP/IP tasks to run. */
+#include "am243x_udp.h"
 #include <gmp_core.h>
 #include <kernel/dpl/ClockP.h>
 #include <kernel/dpl/DebugP.h>
-#include "am243x_udp.h"
 
 volatile uint32_t g_gmp_tick_ms;
 

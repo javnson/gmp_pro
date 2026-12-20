@@ -18,6 +18,7 @@ cross-suite generators and validation tools belong under `tools`.
 | [`mcs_pmsm_id`](mcs_pmsm_id) | PMSM parameter identification | Active |
 | [`pgs_inv_GFL_inverter`](pgs_inv_GFL_inverter) | Three-phase grid-following inverter | Active |
 | [`pgs_inv_GFM_inverter`](pgs_inv_GFM_inverter) | Three-phase grid-forming inverter | Active |
+| [`pgs_pvess`](pgs_pvess) | Three-phase PV and storage with GFL/GFM transfer | CCTL, SIL and AM243x PVS1 PIL |
 | [`pgs_sinv_2stage`](pgs_sinv_2stage) | Two-stage single-phase plant models | Three SDPE-bound models under `project/simulate`; no native controller build |
 | [`pgs_sinv_rc`](pgs_sinv_rc) | Single-phase converter with repetitive control | Active |
 
@@ -60,6 +61,12 @@ regenerates its build directory and linker input list.
 Generated SDPE outputs are disposable build inputs. Remove stale `.h` and `.m`
 outputs before regeneration, then generate `sdpe_general` first and every target
 `sdpe_mgr` second. Do not hand-edit generated files.
+
+### Native C++ lockstep projects
+
+[PGS PVESS](pgs_pvess/README.md) uses this layout. Keep portable control and the wire contract in `src`, the circuit and simulated peripherals in `project/cctl`, and board bindings in the target project. A native SIL target may share the host circuit and SDPE inputs. State the protocol, sample order, latching, precision, physical output state and any full-checkout requirement.
+
+Generate common SDPE settings before target settings into the build tree. Ship a specialized MNA header with its netlist, generator and a consistency check. Validate exported modules against generated source mirrors. Keep regression tests in `ctl/tb/<suite>` or `cctl/tb` and separate paper-specific experiments from the build. Report compilation, simulation and hardware evidence separately.
 
 ## Processor-in-the-loop deployment
 

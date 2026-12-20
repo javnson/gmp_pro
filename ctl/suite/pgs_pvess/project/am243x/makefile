@@ -10,8 +10,12 @@ ifneq ($(filter $(PIL_DIR) $(SUITE) $(GMP),$(CURDIR)),)
 $(error Use an external output directory)
 endif
 
+ifndef SDPE_DIR
+$(error Use build.ps1 or specify SDPE_DIR with generated AM243x headers)
+endif
 AM243X_USER_APP := pil_main.c
 EXTRA_SOURCE_DIRS := $(PIL_DIR)
+EXTRA_INCLUDES := $(SDPE_DIR)
 OUTNAME := pvess_$(PRECISION).out
 ROLE ?= single
 ifeq ($(ROLE),single)
@@ -50,13 +54,13 @@ endif
 CTRL_FLAGS := -mcpu=cortex-r5 -mfloat-abi=hard -mfpu=vfpv3-d16 -mthumb -O2 -g \
     -std=c++17 -fno-exceptions -fno-rtti -ffp-contract=off \
     -DSOC_AM243X $(ROLE_FLAGS) -DGMP_CTL_PORTABLE -DPVESS_TARGET=1 \
-    -I$(SUITE)/control -I$(SUITE)/src -I$(GMP) -I$(MCU_PLUS_SDK_PATH)/source
+    -I$(SDPE_DIR) -I$(SUITE)/src -I$(PIL_DIR)/xplt -I$(GMP) -I$(MCU_PLUS_SDK_PATH)/source
 
 # The SDK rebuilds C objects and the linker script for every invocation.
 # Rebuild the controller objects too when changing precision or include files.
 .PHONY: force
 force:
-vpath %.cpp $(SUITE)/control $(SUITE)/src
+vpath %.cpp $(SUITE)/src $(SUITE)/src/pil $(PIL_DIR)/xplt
 %.obj: %.cpp force
 	$(CGT_TI_ARM_CLANG_PATH)/bin/tiarmclang -c $(CTRL_FLAGS) $< -o $@
 

@@ -13,7 +13,7 @@
 3. 关闭占用 XDS110 的 CCS 调试会话和串口终端。第一次连接前核对 CCS 与探针固件版本，工具可能更新板载 XDS110。下列示例中的 COM20 和接口号 26 来自一次测试，复测时以本机枚举为准。
 
 ```powershell
-Set-Location E:\lib\gmp_pro\csp\am243x\launchpad
+Set-Location (Join-Path $env:GMP_PRO_LOCATION 'csp/am243x/launchpad')
 Get-CimInstance Win32_SerialPort | Format-Table DeviceID,Name
 Get-NetAdapter -Physical | Format-Table Name,ifIndex,Status,LinkSpeed
 Get-NetIPAddress -InterfaceIndex 26 -AddressFamily IPv4

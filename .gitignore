@@ -524,6 +524,11 @@ tools/facilities_generator/gmp_make_tool.cmake
 !tools/SDPE_v2/sdpe_mgr/sdpe_settings.bat
 !tools/SDPE_v2/sdpe_mgr/sdpe_validate.bat
 
+# PVESS regenerates SDPE headers in each build tree. Ignore local GUI exports too.
+/ctl/suite/pgs_pvess/src/sdpe_pgs_pvess_common_settings.h
+/ctl/suite/pgs_pvess/sdpe_general/sdpe_pgs_pvess_common_settings.h
+/ctl/suite/pgs_pvess/project/*/sdpe_mgr/ctrl_settings.h
+
 # Nucleo-64 SDPE entity headers are regenerated from sdpe_src JSON.
 ctl/hardware_preset/mcu_board/nucleo_g431rb.h
 ctl/hardware_preset/mcu_board/nucleo_g474re.h

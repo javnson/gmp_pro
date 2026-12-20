@@ -1,5 +1,5 @@
 /**
- * @file ctl_dp_three_phase.c
+ * @file ctl_dp_gfl_core.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implementation for three-phase digital power controller modules.
  * @version 1.05
@@ -90,17 +90,17 @@ void ctl_auto_tuning_gfl_inv(gfl_inv_ctrl_init_t* init)
     init->pll_bw = init->freq_base / 3;
     init->k_pll_sogi = 1.414f;
 
-    //// 1. 定义物理常数
-    //// 系统固有的环路增益：2 * PI * f_base (约 314.159)
+    //// 1. Define physical constants.
+    //// Intrinsic loop gain is 2 * PI * f_base (about 314.159 at 50 Hz).
     //parameter_gt system_gain = CTL_PARAM_CONST_2PI * init->freq_base;
 
-    //// 2. 定义设计目标
-    //// 设定带宽为基频的 1/3 (约 16.7Hz)
+    //// 2. Set design targets.
+    //// Set bandwidth to one third of the base frequency (about 16.7 Hz).
     //parameter_gt bandwidth_hz = init->freq_base / 3.0f;
     //parameter_gt omega_n = bandwidth_hz * CTL_PARAM_CONST_2PI;
     //parameter_gt damping = 0.707f;
 
-    //// 3. 计算修正后的 PI 参数 (除以 system_gain)
+    //// 3. Scale the PI gains by the inverse system gain.
     //// Kp = (2 * zeta * wn) / system_gain
     //init->kp_pll = (2.0f * damping * omega_n) / system_gain;
 
@@ -112,10 +112,11 @@ void ctl_auto_tuning_gfl_inv(gfl_inv_ctrl_init_t* init)
 }
 
 /**
- * @brief update GFL inverter controller parameters by init structure.
+ * @brief Configure the grid-following inverter before periodic operation.
  * @ingroup CTL_TOPOLOGY_GFL_INV_H_API
- * @param[out] inv Pointer to the gfl_inv_ctrl_t structure.
- * @param[in] init Pointer to the `gfl_inv_ctrl_init_t` structure.
+ * @param[in,out] inv Controller instance receiving the real-time coefficients.
+ * @param[in] init Parameters with frequencies in Hz, inductance in H and bases in V and A.
+ * @return Nothing. Reconfigure only while the control loop is stopped.
  */
 void ctl_update_gfl_inv_coeff(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
 {
@@ -172,7 +173,8 @@ void ctl_update_gfl_inv_coeff(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
     }
 
     // decoupling feed-forward
-    inv->coef_ff_decouple = CTL_PARAM_CONST_2PI * init->grid_filter_L * init->freq_base * init->i_base / init->v_base;
+    inv->coef_ff_decouple =
+        param2ctrl(CTL_PARAM_CONST_2PI * init->grid_filter_L * init->freq_base * init->i_base / init->v_base);
 }
 
 /**

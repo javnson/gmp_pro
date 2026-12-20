@@ -125,6 +125,7 @@
 | basic | `basic/*.h`, `basic/src/ctl_dp_basic.c` | `component|digital_power|_internal` | partial | 保护策略、SIL 接口、虚拟阻抗等基础设施。 |
 | dcdc | `dcdc/*.h`, `dcdc/src/*.c` | `component|digital_power|dcdc` | partial | Buck、Boost、FSBB、DCDC core。 |
 | inv GFL/PQ/PLL | `inv/*.h`, `inv/src/*.c` | `component|digital_power|inv|...` | partial | 三相逆变器、PLL、PQ、HCM、负序控制。 |
+| GFL/GFM 交接 | [inv_gfm_handover.h](digital_power/inv/inv_gfm_handover.h) | `ctl\|component\|digital_power\|inv\|gfm_handover` | done | 纯头文件。由 [PVESS 回归](../tb/pgs_pvess/README_CN.md)验证浮点接口与切换时序，硬件功率级未验证。 |
 | mppt | `mppt/INC_algorithm.h`, `PnO_algorithm.h` | `component|digital_power|mppt|inc`, `po` | partial | INC 和 P&O MPPT。 |
 | sinv | `sinv/*.h`, `sinv/src/*.c` | `component|digital_power|sinv|...` | partial | 单相逆变、RC、保护、参考生成、SPFC、SPLL、SMS PQ。`sinv_proctect` 注册拼写需修正。 |
 

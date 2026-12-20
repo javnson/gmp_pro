@@ -9,12 +9,19 @@ namespace
 using Grid = cctl::pwm_edge_schedule<12>;
 void check(bool ok, const char* text)
 {
-    if (!ok) throw std::runtime_error(text);
+    if (!ok)
+        throw std::runtime_error(text);
 }
 template <typename Fn> void invalid(Fn fn)
 {
-    try { fn(); }
-    catch (const std::invalid_argument&) { return; }
+    try
+    {
+        fn();
+    }
+    catch (const std::invalid_argument&)
+    {
+        return;
+    }
     throw std::runtime_error("expected invalid parameter");
 }
 
@@ -40,8 +47,7 @@ void run()
     g.add_edge(.5);
     g.add_edge(.5 + Grid::tolerance * .25);
     g.add_edge(.5);
-    check(mesh(g, 4, 2) == std::vector<double>{0., .25, .375, .5, .625, .75, 1.},
-          "on-grid coincident edges");
+    check(mesh(g, 4, 2) == std::vector<double>{0., .25, .375, .5, .625, .75, 1.}, "on-grid coincident edges");
 
     g.clear();
     g.add_edge(.20);
@@ -52,7 +58,7 @@ void run()
     {
         const auto v = mesh(g, 2, m);
         check(v.size() == 3 * m + 2 && v[m] == .15 && v[2 * m] == .20 && v[3 * m] == .5,
-              "interval touching two edges refined more than once");
+            "interval touching two edges refined more than once");
     }
     g.clear();
     g.add_edge(0.);
@@ -65,15 +71,28 @@ void run()
     g.clear();
     for (int i = 0; i < 6; ++i)
         g.add_pulse(.2, .8);
-    try { g.add_edge(.5); throw std::runtime_error("capacity"); }
-    catch (const std::length_error&) {}
+    try
+    {
+        g.add_edge(.5);
+        throw std::runtime_error("capacity");
+    }
+    catch (const std::length_error&)
+    {
+    }
     check(mesh(g, 1, 1).size() == 4, "simultaneous switching");
 }
 } // namespace
 
 int main()
 {
-    try { run(); }
-    catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }
+    try
+    {
+        run();
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
     return 0;
 }

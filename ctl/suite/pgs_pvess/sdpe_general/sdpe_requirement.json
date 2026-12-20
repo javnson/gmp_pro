@@ -1,0 +1,46 @@
+{
+  "id": "pgs_pvess_common",
+  "macro_prefix": "PGS_PVESS_COMMON",
+  "display_name": "PVESS Common Settings",
+  "description": "Shared timing and direct PVS1 datagram endpoint for the PV and storage controllers.",
+  "suite": "pgs_pvess",
+  "version": "1.0.0",
+  "updated_at": "2026-12-20",
+  "output_header": "sdpe_pgs_pvess_common_settings.h",
+  "hardware": [],
+  "requirements": [
+    {
+      "role": "Control Frequency",
+      "macro": "PVESS_CONTROL_HZ",
+      "enabled": true,
+      "weak": true,
+      "binding": {
+        "number": "20000"
+      },
+      "description": "Controller and center-aligned PWM frequency in Hz."
+    },
+    {
+      "role": "Grid Frequency",
+      "macro": "PVESS_GRID_HZ",
+      "enabled": true,
+      "weak": true,
+      "binding": {
+        "number": "50"
+      },
+      "description": "Nominal grid frequency in Hz."
+    },
+    {
+      "role": "PIL UDP Port",
+      "macro": "PVESS_PIL_PORT",
+      "enabled": true,
+      "weak": true,
+      "binding": {
+        "number": "5001"
+      },
+      "description": "PVS1 target port for the direct non-real-time UDP link."
+    }
+  ],
+  "code_sections": {
+    "before_footer": "#if PVESS_CONTROL_HZ != 20000 || PVESS_GRID_HZ != 50\n#error \"PVESS requires a 20 kHz control frequency and a 50 Hz grid.\"\n#endif\n#if PVESS_PIL_PORT < 1 || PVESS_PIL_PORT > 65535\n#error \"PVESS_PIL_PORT must be a valid UDP port.\"\n#endif"
+  }
+}

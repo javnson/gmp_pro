@@ -9,10 +9,10 @@
  * from the open parameters, overwriting any per-transaction timeout. */
 extern MCSPI_OpenParams gMcspiOpenParams[];
 
-ec_gt gmp_hal_spi_bus_transfer(spi_halt bus, const byte_gt *tx, byte_gt *rx, size_gt length, time_gt timeout)
+ec_gt gmp_hal_spi_bus_transfer(spi_halt bus, const byte_gt* tx, byte_gt* rx, size_gt length, time_gt timeout)
 {
-    MCSPI_Config *cfg = (MCSPI_Config *)bus;
-    const MCSPI_OpenParams *params;
+    MCSPI_Config* cfg = (MCSPI_Config*)bus;
+    const MCSPI_OpenParams* params;
     MCSPI_Transaction txn;
     uint32_t index;
     int32_t status;
@@ -36,7 +36,7 @@ ec_gt gmp_hal_spi_bus_transfer(spi_halt bus, const byte_gt *tx, byte_gt *rx, siz
     /* Channel 0, 8-bit frames. Any software chip select is owned by the
      * device-level functions in peripheral_port.h. */
     MCSPI_Transaction_init(&txn);
-    txn.txBuf = (void *)tx;
+    txn.txBuf = (void*)tx;
     txn.rxBuf = rx;
     txn.count = length;
     status = MCSPI_transfer(bus, &txn);
@@ -47,12 +47,12 @@ ec_gt gmp_hal_spi_bus_transfer(spi_halt bus, const byte_gt *tx, byte_gt *rx, siz
     return txn.status == MCSPI_TRANSFER_CANCELLED ? GMP_EC_BUSY : GMP_EC_GENERAL_ERROR;
 }
 
-ec_gt gmp_hal_spi_bus_write(spi_halt bus, const byte_gt *tx, size_gt length, time_gt timeout)
+ec_gt gmp_hal_spi_bus_write(spi_halt bus, const byte_gt* tx, size_gt length, time_gt timeout)
 {
     return gmp_hal_spi_bus_transfer(bus, tx, NULL, length, timeout);
 }
 
-ec_gt gmp_hal_spi_bus_read(spi_halt bus, byte_gt *rx, size_gt length, time_gt timeout)
+ec_gt gmp_hal_spi_bus_read(spi_halt bus, byte_gt* rx, size_gt length, time_gt timeout)
 {
     return gmp_hal_spi_bus_transfer(bus, NULL, rx, length, timeout);
 }
@@ -67,8 +67,13 @@ ec_gt gmp_hal_spi_bus_read(spi_halt bus, byte_gt *rx, size_gt length, time_gt ti
 extern uint32_t gI2cConfigNum;
 extern I2C_Params gI2cParams[];
 
-static ec_gt i2c_transfer(I2C_Handle bus, addr16_gt device, byte_gt *tx, size_gt tx_len, byte_gt *rx,
-                          size_gt rx_len, time_gt timeout)
+static ec_gt i2c_transfer(I2C_Handle bus,
+    addr16_gt device,
+    byte_gt* tx,
+    size_gt tx_len,
+    byte_gt* rx,
+    size_gt rx_len,
+    time_gt timeout)
 {
     I2C_Transaction txn;
     uint32_t index;
@@ -110,7 +115,7 @@ static ec_gt i2c_transfer(I2C_Handle bus, addr16_gt device, byte_gt *tx, size_gt
     return GMP_EC_GENERAL_ERROR;
 }
 
-static void pack_be(byte_gt *dst, uint32_t value, size_gt length)
+static void pack_be(byte_gt* dst, uint32_t value, size_gt length)
 {
     while (length)
     {
@@ -128,8 +133,13 @@ ec_gt gmp_hal_iic_write_cmd(iic_halt bus, addr16_gt device, uint32_t cmd, size_g
     return i2c_transfer(bus, device, tx, length, NULL, 0, timeout);
 }
 
-ec_gt gmp_hal_iic_write_reg(iic_halt bus, addr16_gt device, addr32_gt addr, size_gt addr_len,
-                            uint32_t value, size_gt length, time_gt timeout)
+ec_gt gmp_hal_iic_write_reg(iic_halt bus,
+    addr16_gt device,
+    addr32_gt addr,
+    size_gt addr_len,
+    uint32_t value,
+    size_gt length,
+    time_gt timeout)
 {
     byte_gt tx[8];
     if (!addr_len || addr_len > 4U || !length || length > 4U)
@@ -139,8 +149,13 @@ ec_gt gmp_hal_iic_write_reg(iic_halt bus, addr16_gt device, addr32_gt addr, size
     return i2c_transfer(bus, device, tx, addr_len + length, NULL, 0, timeout);
 }
 
-ec_gt gmp_hal_iic_write_mem(iic_halt bus, addr16_gt device, addr32_gt addr, size_gt addr_len,
-                            const byte_gt *mem, size_gt length, time_gt timeout)
+ec_gt gmp_hal_iic_write_mem(iic_halt bus,
+    addr16_gt device,
+    addr32_gt addr,
+    size_gt addr_len,
+    const byte_gt* mem,
+    size_gt length,
+    time_gt timeout)
 {
     /* One transaction preserves device page boundaries and STOP behavior.
      * Do not split or silently truncate longer writes. */
@@ -154,8 +169,13 @@ ec_gt gmp_hal_iic_write_mem(iic_halt bus, addr16_gt device, addr32_gt addr, size
     return i2c_transfer(bus, device, tx, addr_len + length, NULL, 0, timeout);
 }
 
-ec_gt gmp_hal_iic_read_mem(iic_halt bus, addr16_gt device, addr32_gt addr, size_gt addr_len,
-                           byte_gt *mem, size_gt length, time_gt timeout)
+ec_gt gmp_hal_iic_read_mem(iic_halt bus,
+    addr16_gt device,
+    addr32_gt addr,
+    size_gt addr_len,
+    byte_gt* mem,
+    size_gt length,
+    time_gt timeout)
 {
     byte_gt tx[4];
     if (!mem || !length || length > UINT16_MAX || addr_len > sizeof(tx))
@@ -164,8 +184,13 @@ ec_gt gmp_hal_iic_read_mem(iic_halt bus, addr16_gt device, addr32_gt addr, size_
     return i2c_transfer(bus, device, addr_len ? tx : NULL, addr_len, mem, length, timeout);
 }
 
-ec_gt gmp_hal_iic_read_reg(iic_halt bus, addr16_gt device, addr32_gt addr, size_gt addr_len,
-                           uint32_t *value, size_gt length, time_gt timeout)
+ec_gt gmp_hal_iic_read_reg(iic_halt bus,
+    addr16_gt device,
+    addr32_gt addr,
+    size_gt addr_len,
+    uint32_t* value,
+    size_gt length,
+    time_gt timeout)
 {
     byte_gt rx[4];
     size_gt i;

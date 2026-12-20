@@ -5,17 +5,18 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /* Call once from a FreeRTOS task after Drivers_open and Board_driversOpen.
  * Zero means the IPv4 echo endpoint is bound. PHY negotiation is asynchronous.
  * There is no default gateway and no DHCP client. Reset after setup failure. */
-int32_t am243x_udp_start(const char *address, const char *netmask, uint16_t port);
+int32_t am243x_udp_start(const char* address, const char* netmask, uint16_t port);
 
 /* Start the same CPSW/lwIP interface without reserving a UDP port. Use this
  * instead of am243x_udp_start for applications with their own sockets. */
-int32_t am243x_netif_start(const char *address, const char *netmask);
+int32_t am243x_netif_start(const char* address, const char* netmask);
 
 /* Debugger telemetry. Packet counters wrap modulo 2^32.
  * link_up describes the lwIP interface, not end-to-end reachability. */

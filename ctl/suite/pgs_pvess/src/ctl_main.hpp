@@ -1,5 +1,5 @@
 #pragma once
-#include "../control/control.hpp"
+#include "control.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,7 +7,7 @@
 #include <type_traits>
 namespace pvess
 {
-constexpr double twopi = 6.2831853071795864769, wb = 50 * twopi, Ts = 1. / 20000;
+constexpr double twopi = 6.2831853071795864769, wb = PVESS_GRID_HZ * twopi, Ts = 1. / PVESS_CONTROL_HZ;
 enum class Mode : int
 {
     fixed,
@@ -20,8 +20,8 @@ struct Setup
     Mode mode = Mode::fixed;
     double start = 0, duration = .2, threshold = 1.85, hysteresis = .10;
     int arm = 0, direction = 1, trigger = 0, dwell = 12;
-    double floor=1.80, xr=10., ratio=1.;
-    int nlock=12, repeat=0;
+    double floor = 1.80, xr = 10., ratio = 1.;
+    int nlock = 12, repeat = 0;
     std::uint32_t version = 0x50560106;
 };
 struct Sample
@@ -34,7 +34,7 @@ struct Reply
 {
     Output y;
     double a = 0, scr = 0, excitation = 0;
-    int triggered = 0, blocked=0, reverse=0;
+    int triggered = 0, blocked = 0, reverse = 0;
 };
 static_assert(
     std::is_trivially_copyable_v<Setup> && std::is_trivially_copyable_v<Sample> && std::is_trivially_copyable_v<Reply>);
@@ -50,7 +50,7 @@ class Schedule
     static constexpr int window = 60;
     std::array<Point, window> history{};
     double sd = 0, sq = 0, sv = 0, sw = 0, ss = 0, sy = 0, id = 0, iq = 0, estimate = 0;
-    int count = 0, valid = 0, fire = -1, qualified=0, cycle=0;
+    int count = 0, valid = 0, fire = -1, qualified = 0, cycle = 0;
     void add(const Point& r, double f)
     {
         sd += f * r.d;
@@ -64,16 +64,16 @@ class Schedule
   public:
     void update(const Setup& cfg, const Sample& s, Reply& y)
     {
-        if (cfg.repeat && cycle<2 && s.k>=cfg.trigger+cycle*cfg.repeat+int(std::ceil(cfg.duration/Ts))+1)
+        if (cfg.repeat && cycle < 2 && s.k >= cfg.trigger + cycle * cfg.repeat + int(std::ceil(cfg.duration / Ts)) + 1)
         {
             ++cycle;
-            valid=0;
-            fire=-1;
+            valid = 0;
+            fire = -1;
         }
-        const int direction=(cycle%2 ? -1:1)*cfg.direction;
-        y.reverse=direction<0;
-        bool safe=false;
-        const double rx=1./cfg.xr;
+        const int direction = (cycle % 2 ? -1 : 1) * cfg.direction;
+        y.reverse = direction < 0;
+        bool safe = false;
+        const double rx = 1. / cfg.xr;
         const auto& u = s.u;
         if (count)
         {
@@ -92,8 +92,8 @@ class Schedule
             const double x = (sy - (sd * sv + sq * sw) / window) / var;
             if (x > .025 && x < 1.)
             {
-                estimate = (1./(1.+cfg.ratio)) / (x * std::sqrt(1.+rx*rx));
-                safe=estimate>cfg.floor;
+                estimate = (1. / (1. + cfg.ratio)) / (x * std::sqrt(1. + rx * rx));
+                safe = estimate > cfg.floor;
                 double margin = direction * (cfg.threshold - estimate);
                 if (margin > cfg.hysteresis)
                     ++valid;
@@ -105,7 +105,7 @@ class Schedule
         }
         else
             valid = 0;
-        qualified=safe ? std::min(cfg.nlock,qualified+1) : 0;
+        qualified = safe ? std::min(cfg.nlock, qualified + 1) : 0;
         ++count;
         y.scr = estimate;
         if (cfg.mode == Mode::fixed)
@@ -113,11 +113,12 @@ class Schedule
             y.a = cfg.start;
             return;
         }
-        if (fire < 0 && ((cfg.mode == Mode::timed && s.k >= cfg.trigger+cfg.repeat*cycle) ||
+        if (fire < 0 && ((cfg.mode == Mode::timed && s.k >= cfg.trigger + cfg.repeat * cycle) ||
                             (cfg.mode == Mode::automatic && s.k >= cfg.arm && valid >= cfg.dwell)))
         {
-            y.blocked=direction<0 && cfg.p.protect==2 && qualified<cfg.nlock;
-            if (!y.blocked) fire=s.k;
+            y.blocked = direction < 0 && cfg.p.protect == 2 && qualified < cfg.nlock;
+            if (!y.blocked)
+                fire = s.k;
         }
         double x = fire < 0 ? 0 : std::min(1., (s.k - fire) * Ts / cfg.duration);
         double w = x * x * (3 - 2 * x);
@@ -132,7 +133,8 @@ template <class Ctrl> struct Node
     Setup cfg{};
     bool init(const Setup& c)
     {
-        if (!ctl.init(c.p)) return false;
+        if (!ctl.init(c.p))
+            return false;
         law = Schedule{};
         cfg = c;
         return true;
@@ -144,7 +146,7 @@ template <class Ctrl> struct Node
             law.update(cfg, s, r);
         s.u.a = r.a;
         s.u.fired = r.triggered != 0;
-        s.u.reverse = r.reverse!=0;
+        s.u.reverse = r.reverse != 0;
         r.y = ctl.step(s.u);
         return r;
     }

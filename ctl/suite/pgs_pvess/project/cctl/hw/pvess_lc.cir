@@ -1,0 +1,15 @@
+* Per-phase LC grid interface, equal shunt branches in parallel.
+* IB, IP flow into PCC; IG flows from PCC towards the grid.
+VB eb 0 0
+VP ep 0 0
+VG eg 0 0
+RB eb rb_n Symbolic
+RP ep rp_n Symbolic
+RG eg rg_n Symbolic
+LB rb_n pcc Symbolic
+LP rp_n pcc Symbolic
+LG pcc rg_n Symbolic
+RC pcc cap Symbolic
+CF cap 0 Symbolic
+.PROBE I(LB) I(LP) I(LG) V(cap) V(pcc)
+.END

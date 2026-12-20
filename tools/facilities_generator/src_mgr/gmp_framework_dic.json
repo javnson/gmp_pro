@@ -5812,6 +5812,46 @@
                     }
                 ]
             },
+            "component|digital_power|inv|gfm_handover": {
+                "type": "module",
+                "description": "GFL/GFM reference handover with tracking and event capture in a shared dq frame.",
+                "src_patterns": [],
+                "inc_patterns": [
+                    "${GMP_PRO_LOCATION}/ctl/component/digital_power/inv/inv_gfm_handover.h"
+                ],
+                "inc_dirs": [],
+                "help_docs": [
+                    "${GMP_PRO_LOCATION}/ctl/component/digital_power/inv/HANDOVER_CN.md"
+                ],
+                "depends_on": [
+                    "ctl|math_block|_internal",
+                    "ctl|math_block|coordinate",
+                    "ctl|component|intrinsic|_internal"
+                ],
+                "tasks": [
+                    {
+                        "id": "sys_compile",
+                        "summary": "Compilation Passed",
+                        "completed": true,
+                        "date": "2026-12-20",
+                        "reply": "Generated mirror verified with MSVC x64 Release, C11 and C++17. Both double and float controller interfaces compiled."
+                    },
+                    {
+                        "id": "sys_sim",
+                        "summary": "Simulation / Principle Verified",
+                        "completed": true,
+                        "date": "2026-12-20",
+                        "reply": "C handover tests passed in both precisions. PVESS host loopback and three-process SIL passed using the generated module mirror."
+                    },
+                    {
+                        "id": "sys_hw",
+                        "summary": "Physical Hardware Verified",
+                        "completed": false,
+                        "date": "",
+                        "reply": ""
+                    }
+                ]
+            },
             "component|digital_power|inv|gfm_transition": {
                 "type": "module",
                 "description": "Generic bumpless PLL-to-grid-forming phasor transition.",

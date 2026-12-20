@@ -1,0 +1,36 @@
+{
+  "id": "pgs_pvess_cctl",
+  "macro_prefix": "PGS_PVESS_CCTL",
+  "display_name": "PVESS CCTL Simulation",
+  "description": "Host defaults for the event-aligned switching solver.",
+  "suite": "pgs_pvess",
+  "version": "1.0.0",
+  "updated_at": "2026-12-20",
+  "output_header": "ctrl_settings.h",
+  "common_requirements": [
+    "../../../sdpe_general/sdpe_requirement.json"
+  ],
+  "hardware": [],
+  "requirements": [
+    {
+      "role": "Base Intervals Per Period",
+      "macro": "PVESS_MNA_STEPS",
+      "enabled": true,
+      "weak": false,
+      "binding": {
+        "number": "50"
+      },
+      "description": "Base integration intervals per control period before inserting PWM edges."
+    },
+    {
+      "role": "Intervals At Switching Edges",
+      "macro": "PVESS_EDGE_STEPS",
+      "enabled": true,
+      "weak": false,
+      "binding": {
+        "number": "1"
+      },
+      "description": "Subdivisions of each interval adjacent to a switching edge."
+    }
+  ]
+}

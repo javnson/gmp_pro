@@ -1,37 +1,39 @@
 /** @file Blocking UART and bounded logging for MCU+ SDK 10.01. */
-#include <gmp_core.h>
-#include <drivers/uart.h>
 #include <drivers/hw_include/hw_types.h>
+#include <drivers/uart.h>
 #include <drivers/uart/v0/hw_uart.h>
+#include <gmp_core.h>
 #include <stdarg.h>
 #include <stdio.h>
 
 static uart_halt console_uart;
 
-static UART_Object *uart_object(uart_halt uart)
+static UART_Object* uart_object(uart_halt uart)
 {
-    UART_Config *cfg = (UART_Config *)uart;
+    UART_Config* cfg = (UART_Config*)uart;
     return cfg && cfg->object && cfg->object->isOpen && cfg->object->uartLld_handle ? cfg->object : NULL;
 }
 
 /* A callback could outlive our stack transaction. DMA also requires extra
  * cache maintenance and alignment not provided by a generic byte buffer. */
-static ec_gt check_uart(UART_Object *obj, int writing)
+static ec_gt check_uart(UART_Object* obj, int writing)
 {
     if (!obj)
         return GMP_EC_NOT_READY;
-    if ((writing ? obj->prms.writeMode : obj->prms.readMode) != UART_TRANSFER_MODE_BLOCKING ||
-        obj->prms.skipIntrReg ||
-        (obj->prms.transferMode != UART_CONFIG_MODE_POLLED &&
-         obj->prms.transferMode != UART_CONFIG_MODE_INTERRUPT))
+    if ((writing ? obj->prms.writeMode : obj->prms.readMode) != UART_TRANSFER_MODE_BLOCKING || obj->prms.skipIntrReg ||
+        (obj->prms.transferMode != UART_CONFIG_MODE_POLLED && obj->prms.transferMode != UART_CONFIG_MODE_INTERRUPT))
         return GMP_EC_NOT_IMPL;
     return GMP_EC_OK;
 }
 
-static ec_gt uart_transfer(uart_halt uart, void *data, size_gt length, uint32_t timeout,
-                           int writing, size_gt *bytes_read)
+static ec_gt uart_transfer(uart_halt uart,
+    void* data,
+    size_gt length,
+    uint32_t timeout,
+    int writing,
+    size_gt* bytes_read)
 {
-    UART_Object *obj = uart_object(uart);
+    UART_Object* obj = uart_object(uart);
     UART_Transaction txn;
     int32_t status;
     ec_gt result = check_uart(obj, writing);
@@ -68,21 +70,21 @@ static ec_gt uart_transfer(uart_halt uart, void *data, size_gt length, uint32_t 
     return status == UART_TRANSFER_BUSY ? GMP_EC_BUSY : GMP_EC_GENERAL_ERROR;
 }
 
-ec_gt gmp_hal_uart_write(uart_halt uart, const byte_gt *data, size_gt length, uint32_t timeout)
+ec_gt gmp_hal_uart_write(uart_halt uart, const byte_gt* data, size_gt length, uint32_t timeout)
 {
     /* TI shares a mutable transaction buffer field between RX and TX.
      * UART_write only reads the TX buffer. */
-    return uart_transfer(uart, (void *)data, length, timeout, 1, NULL);
+    return uart_transfer(uart, (void*)data, length, timeout, 1, NULL);
 }
 
-ec_gt gmp_hal_uart_read(uart_halt uart, byte_gt *data, size_gt length, uint32_t timeout, size_gt *bytes_read)
+ec_gt gmp_hal_uart_read(uart_halt uart, byte_gt* data, size_gt length, uint32_t timeout, size_gt* bytes_read)
 {
     return uart_transfer(uart, data, length, timeout, 0, bytes_read);
 }
 
 fast_gt gmp_hal_uart_is_tx_busy(uart_halt uart)
 {
-    UART_Object *obj = uart_object(uart);
+    UART_Object* obj = uart_object(uart);
     return obj && (obj->uartLld_handle->writeTrans.buf != NULL || !UART_spaceAvail(UART_getBaseAddr(uart)));
 }
 
@@ -95,11 +97,11 @@ size_gt gmp_hal_uart_get_rx_available(uart_halt uart)
 
 fast_gt gmp_hal_uart_is_busy(uart_halt uart)
 {
-    UART_Object *obj = uart_object(uart);
+    UART_Object* obj = uart_object(uart);
     /* In interrupt mode the LLD moves back to READY once it has armed
      * the interrupt. The transaction remains live until completion. */
-    return obj && (obj->uartLld_handle->readTrans.buf != NULL ||
-                   obj->uartLld_handle->state == UART_STATE_BUSY || gmp_hal_uart_is_tx_busy(uart));
+    return obj && (obj->uartLld_handle->readTrans.buf != NULL || obj->uartLld_handle->state == UART_STATE_BUSY ||
+                      gmp_hal_uart_is_tx_busy(uart));
 }
 
 ec_gt gmp_am243x_set_console(uart_halt uart)
@@ -114,14 +116,14 @@ ec_gt gmp_am243x_set_console(uart_halt uart)
     return GMP_EC_OK;
 }
 
-ec_gt gmp_hal_uart_send(GMP_BASE_PRINT_DEFAULT_HANDLE_TYPE handle, gmp_print_buffer_t *buffer)
+ec_gt gmp_hal_uart_send(GMP_BASE_PRINT_DEFAULT_HANDLE_TYPE handle, gmp_print_buffer_t* buffer)
 {
     if (!buffer || buffer->length > buffer->capacity)
         return GMP_EC_INVALID_PARAM;
     return gmp_hal_uart_write(handle, buffer->buf, buffer->length, GMP_AM243X_CONSOLE_TIMEOUT_MS);
 }
 
-size_gt gmp_am243x_print(const char *format, ...)
+size_gt gmp_am243x_print(const char* format, ...)
 {
     char buffer[GMP_BASE_PRINT_CHAR_EXT];
     va_list args;
@@ -137,7 +139,7 @@ size_gt gmp_am243x_print(const char *format, ...)
         return 0;
 
     length = (size_t)count < sizeof(buffer) ? (size_gt)count : (size_gt)(sizeof(buffer) - 1U);
-    if (gmp_hal_uart_write(console_uart, (const byte_gt *)buffer, length, GMP_AM243X_CONSOLE_TIMEOUT_MS) != GMP_EC_OK)
+    if (gmp_hal_uart_write(console_uart, (const byte_gt*)buffer, length, GMP_AM243X_CONSOLE_TIMEOUT_MS) != GMP_EC_OK)
         return 0;
     return length;
 }

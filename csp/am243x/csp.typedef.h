@@ -12,7 +12,7 @@ typedef struct
 } gmp_am243x_gpio_t;
 
 #ifndef GMP_PORT_GPIO_T
-#define GMP_PORT_GPIO_T const gmp_am243x_gpio_t *
+#define GMP_PORT_GPIO_T const gmp_am243x_gpio_t*
 #endif
 
 /* UART_Handle and I2C_Handle fit GMP's default opaque pointer types. */

@@ -31,6 +31,7 @@ Suite 名称通常使用应用类别前缀：
 | [`mcs_pmsm_id`](mcs_pmsm_id/README_CN.md) | Motor Control Suite, PMSM identification | 正式工程 | PMSM 参数识别工程，用于识别电机参数。 |
 | [`pgs_inv_GFL_inverter`](pgs_inv_GFL_inverter/README_CN.md) | Power Grid Suite, grid-following inverter | 正式工程 | GFL 跟网型变流器/逆变器控制。 |
 | [`pgs_inv_GFM_inverter`](pgs_inv_GFM_inverter/README.md) | Power Grid Suite, grid-forming inverter | 正式工程 | GFM 构网型变流器/逆变器控制。 |
+| [`pgs_pvess`](pgs_pvess/README_CN.md) | Power Grid Suite, PV and storage | 仿真与 PIL 工程 | 三相光储 LC 并网、跟网与构网切换和 AM243x 逐拍验证。 |
 | [`pgs_sinv_2stage`](pgs_sinv_2stage/README.md) | Power Grid Suite, two-stage single-phase models | 模型资源 | `project/simulate` 下有三个已绑定 SDPE 的 SLX 模型；没有原生控制器构建工程。 |
 | [`pgs_sinv_rc`](pgs_sinv_rc/readme_cn.md) | Power Grid Suite, single-phase inverter with repetitive control | 正式工程 | SINV 单相变流器/逆变器控制。 |
 
@@ -195,6 +196,7 @@ python tools/SDPE_v2/audit_suite_models.py --matlab-release R2024b
 | `mcs_pmsm_nt` | `f280039c_Iris_node`, `f280049c`, `f29h85x_lp_3phgan`, `simulate`, `stm32f405`, `stm32g431`, `stm32g474_hrtim` |
 | `pgs_inv_GFL_inverter` | `f280039c_Iris_node`, `f280049c`, `simulate`, `stm32g431` |
 | `pgs_inv_GFM_inverter` | `f280039c_Iris_node`, `f280049c`, `simulate`, `stm32g431` |
+| `pgs_pvess` | `cctl`, `simulate`, `am243x` |
 | `pgs_sinv_2stage` | `simulate`（三个 SLX 模型和独立 SDPE 配置） |
 | `pgs_sinv_rc` | `f280039c_Iris_node`, `simulate` |
 
@@ -481,6 +483,7 @@ tunable、memory perspective、曲线观察等页面或功能。
 | 异步电动机控制 | `mcs_acm_nt` |
 | 四开关全桥 | `dps_fsbb` |
 | 跟网型三相变流器 | `pgs_inv_GFL_inverter` |
+| 光储双机并网与逐拍 PIL | `pgs_pvess` |
 | 单相变流器 | `pgs_sinv_rc` |
 
 ## 14. 开发约束
@@ -494,6 +497,16 @@ tunable、memory perspective、曲线观察等页面或功能。
 - 所有控制周期计算遵守 component 开发规范，使用 `ctrl_gt` 和标幺值系统。
 - 修改依赖后必须重新生成 GMP 头文件和源文件。
 - 文档、平台支持表和工程状态应随代码同步更新。
+
+### 14.1 原生 C++ 逐拍仿真工程
+
+以下约定用于 [pgs_pvess](pgs_pvess/README_CN.md) 这一类直接连接本仓库源码的原生主机与处理器工程。C2000、Simulink 和通用 DL PIL 的现有约定继续适用于各自的工程。
+
+- `src` 只承担控制、逐拍调度及跨端共享数据契约。原生 C++ 可以使用 `ctl_main.hpp`。复用的 CTL 组件仍按[组件开发规范](../component/COMPONENT_DEVELOPMENT_SPEC.md)登记和验证。记录接口必须说明标幺基准、浮点精度和量化边界。
+- `project/cctl` 管理主机电路、仿真外设和时钟。`project/simulate` 可复用同一电路及仿真参数层。处理器项目按芯片命名，保留对应工具链的构建、加载和 `xplt` 适配。工程使用原生协议时，应列出报文顺序、控制时钟、失序处理、输出锁存和物理输出使能状态。只有实现通用 DL 契约的工程才声明该能力。
+- 参数输入是公共及平台层的 SDPE JSON。构建必须能在无本机生成头的源码快照中按此顺序生成、检查并编译。中间产物放在构建目录。随源码交付的专用 MNA 内核须同时提供网表、生成器和一致性检查。
+- 直接依赖源码树的工程应标明这一前提。宣称可独立导出的模块需在生成镜像中编译，检查依赖和扁平化文件名冲突。无需为没有对应依赖的工程创建空管理目录。
+- 独立测试放入 `ctl/tb/<suite>`，通用 CCTL 测试放入 `cctl/tb`。论文专用批次和原始波形不参与例程构建。新增工程应给出可重复的本机测试与板端离线构建命令，分别记录编译、仿真和实板验证范围。
 
 ## 15. 版本记录
 

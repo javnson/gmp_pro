@@ -1,6 +1,6 @@
 /** @file AM243x GPIO adapter. Pin multiplexing belongs to SysConfig. */
-#include <gmp_core.h>
 #include <drivers/gpio.h>
+#include <gmp_core.h>
 #include <kernel/dpl/AddrTranslateP.h>
 
 static int gpio_valid(gpio_halt pin)
@@ -19,8 +19,9 @@ ec_gt gmp_hal_gpio_set_dir(gpio_halt pin, gpio_dir_et dir)
         return GMP_EC_INVALID_PARAM;
 
     /* The TI and GMP direction constants use opposite encodings. */
-    GPIO_setDirMode(gpio_base(pin), pin->pin,
-                    dir == GMP_HAL_GPIO_DIR_OUT ? GPIO_DIRECTION_OUTPUT : GPIO_DIRECTION_INPUT);
+    GPIO_setDirMode(gpio_base(pin),
+        pin->pin,
+        dir == GMP_HAL_GPIO_DIR_OUT ? GPIO_DIRECTION_OUTPUT : GPIO_DIRECTION_INPUT);
     return GMP_EC_OK;
 }
 

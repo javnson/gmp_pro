@@ -18,6 +18,9 @@ if ("$build$makefile$CcsPath$SdkPath" -match '\s') {
     throw 'TI make requires absolute paths without spaces.'
 }
 [IO.Directory]::CreateDirectory($build) | Out-Null
+$settings = (Join-Path $build 'sdpe_mgr').Replace('\','/')
+& python -B "$PSScriptRoot/../../sdpe_general/generate.py" am243x $settings
+if ($LASTEXITCODE) { throw 'AM243x SDPE generation failed' }
 if ($MultiCore) {
     Push-Location $build
     try {
@@ -27,7 +30,7 @@ if ($MultiCore) {
         Pop-Location
     }
     foreach ($role in 'coordinator','pv','ess') {
-        & "$CcsPath/utils/bin/gmake.exe" -C "$build/$role" -j4 -f $makefile "PRECISION=$Precision" "CCS_PATH=$CcsPath" "MCU_PLUS_SDK_PATH=$SdkPath" "ROLE=$role"
+        & "$CcsPath/utils/bin/gmake.exe" -C "$build/$role" -j4 -f $makefile "SDPE_DIR=$settings" "PRECISION=$Precision" "CCS_PATH=$CcsPath" "MCU_PLUS_SDK_PATH=$SdkPath" "ROLE=$role"
         if ($LASTEXITCODE) { throw "PVESS $role build failed" }
     }
     & "$CcsPath/tools/node/node.exe" "$PSScriptRoot/load_multi.cjs" --check $build
@@ -35,10 +38,9 @@ if ($MultiCore) {
     Get-FileHash -Algorithm SHA256 "$build/*/pvess_$Precision.out"
     return
 }
-& "$CcsPath/utils/bin/gmake.exe" -C $build -j4 -f $makefile "PRECISION=$Precision" "CCS_PATH=$CcsPath" "MCU_PLUS_SDK_PATH=$SdkPath" "SYSCFG_PATH=$SysConfig"
+& "$CcsPath/utils/bin/gmake.exe" -C $build -j4 -f $makefile "SDPE_DIR=$settings" "PRECISION=$Precision" "CCS_PATH=$CcsPath" "MCU_PLUS_SDK_PATH=$SdkPath" "SYSCFG_PATH=$SysConfig"
 if ($LASTEXITCODE) { throw 'PVESS firmware build failed' }
 $image = Join-Path $build "pvess_$Precision.out"
 & "$CcsPath/tools/node/node.exe" "$PSScriptRoot/load_ram.cjs" --check $image
 if ($LASTEXITCODE) { throw 'RAM image check failed' }
 Get-FileHash -Algorithm SHA256 $image
-

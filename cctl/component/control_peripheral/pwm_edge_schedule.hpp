@@ -29,7 +29,10 @@ template <std::size_t MaxEdges> class pwm_edge_schedule
     // Fraction of the carrier. Coalesce numerical duplicates at grid lines.
     static constexpr double tolerance = 1.e-13;
 
-    void clear() noexcept { used_ = 0; }
+    void clear() noexcept
+    {
+        used_ = 0;
+    }
 
     void add_edge(double phase)
     {
@@ -53,8 +56,7 @@ template <std::size_t MaxEdges> class pwm_edge_schedule
         add_edge(fall);
     }
 
-    template <class Step>
-    std::size_t for_each_interval(unsigned base_steps, unsigned edge_steps, Step&& step)
+    template <class Step> std::size_t for_each_interval(unsigned base_steps, unsigned edge_steps, Step&& step)
     {
         if (!base_steps || !edge_steps)
             throw std::invalid_argument("PWM step counts must be positive");
@@ -85,8 +87,7 @@ template <std::size_t MaxEdges> class pwm_edge_schedule
             {
                 // Keep the final endpoint exact. Very short intervals can
                 // exhaust the precision of double before all parts fit.
-                const double end = part + 1U == parts ? right :
-                    left + (right - left) * (double(part + 1U) / parts);
+                const double end = part + 1U == parts ? right : left + (right - left) * (double(part + 1U) / parts);
                 if (end > begin)
                 {
                     step(begin, end);

@@ -1,0 +1,26 @@
+{
+  "id": "pgs_pvess_am243x",
+  "macro_prefix": "PGS_PVESS_AM243X",
+  "display_name": "PVESS AM243x PIL",
+  "description": "R5F coordinator settings for non-real-time PIL.",
+  "suite": "pgs_pvess",
+  "version": "1.0.0",
+  "updated_at": "2026-12-20",
+  "output_header": "ctrl_settings.h",
+  "common_requirements": [
+    "../../../sdpe_general/sdpe_requirement.json"
+  ],
+  "hardware": [],
+  "requirements": [
+    {
+      "role": "PIL Task Stack Size",
+      "macro": "PVESS_PIL_STACK_BYTES",
+      "enabled": true,
+      "weak": false,
+      "binding": {
+        "number": "32768"
+      },
+      "description": "FreeRTOS stack storage in bytes for the UDP coordinator task."
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 /* LP-AM243, R5FSS0-0, no-RTOS. SysConfig provides UART0 on the XDS110 VCOM. */
-#include <gmp_core.h>
-#include <string.h>
-#include <kernel/dpl/AddrTranslateP.h>
 #include "ti_board_config.h"
 #include "ti_board_open_close.h"
 #include "ti_drivers_config.h"
 #include "ti_drivers_open_close.h"
+#include <gmp_core.h>
+#include <kernel/dpl/AddrTranslateP.h>
+#include <string.h>
 
 static uart_halt console;
 static uint32_t replies;
@@ -22,9 +22,9 @@ void init(void)
     const gmp_am243x_gpio_t led = {GPIO_LED_BASE_ADDR, GPIO_LED_PIN};
     uint32_t base = (uint32_t)AddrTranslateP_getLocalAddr(led.base);
     /* Check the output latch on the SDK user LED, not the external voltage. */
-    if (gmp_hal_gpio_set_dir(&led, GMP_HAL_GPIO_DIR_OUT) != GMP_EC_OK ||
-        gmp_hal_gpio_write(&led, 1) != GMP_EC_OK || !GPIO_pinOutValueRead(base, led.pin) ||
-        gmp_hal_gpio_write(&led, 0) != GMP_EC_OK || GPIO_pinOutValueRead(base, led.pin))
+    if (gmp_hal_gpio_set_dir(&led, GMP_HAL_GPIO_DIR_OUT) != GMP_EC_OK || gmp_hal_gpio_write(&led, 1) != GMP_EC_OK ||
+        !GPIO_pinOutValueRead(base, led.pin) || gmp_hal_gpio_write(&led, 0) != GMP_EC_OK ||
+        GPIO_pinOutValueRead(base, led.pin))
     {
         gmp_am243x_print("GMP GPIO latch ERROR\r\n");
         gmp_csp_stuck_routine();
@@ -52,8 +52,10 @@ void mainloop(void)
     {
         line[used] = '\0';
         if (strspn(line + 5, "0123456789abcdefABCDEF") == 8U)
-            gmp_am243x_print("GMP! %s %lu %lu\r\n", line + 5,
-                             (unsigned long)++replies, (unsigned long)gmp_base_get_system_tick());
+            gmp_am243x_print("GMP! %s %lu %lu\r\n",
+                line + 5,
+                (unsigned long)++replies,
+                (unsigned long)gmp_base_get_system_tick());
     }
     used = 0U;
 }

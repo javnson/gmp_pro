@@ -1,6 +1,10 @@
-
-
-
+/**
+ * @file gfl_core.h
+ * @brief Three-phase grid-following inverter controller.
+ * @details Use consistent positive-sequence PI and decoupling settings in all
+ * translation units. The switches do not select ADC polarity or change P/Q
+ * metering, the negative-sequence controller or PWM polarity.
+ */
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/math_block/coordinate/coord_trans.h>
 
@@ -36,18 +40,23 @@ extern "C"
 
 
 
-// --- Compilation-time Configuration Macros ---
-// These choices affect only the positive-sequence current controller below.
-// Define consistently in each target. Defaults preserve existing calibrations.
-// They do not reconfigure negative-sequence control, ADC/PWM polarity, or P/Q.
-// With Ki = Kp * 2*pi*f_zero from ctl_update_gfl_inv_coeff, parallel form
-// integrates Ki * error, while the legacy series form integrates Kp * Ki * error.
 #ifndef GFL_CURRENT_PI_PARALLEL
+/**
+ * @brief Choose the positive-sequence current PI realization.
+ * @details With Ki = Kp * 2*pi*f_zero from ctl_update_gfl_inv_coeff(), the
+ * default series form (0) integrates Kp * Ki * error. The parallel form (1)
+ * integrates Ki * error. The sample rate and zero frequency are in Hz.
+ */
 #define GFL_CURRENT_PI_PARALLEL (0)
 #endif
-// For a positive rotating frame and bridge-to-PCC current, feed forward
-// omega*L*J*i = (-X*iq, X*id). Check the plant sign before enabling.
+
 #ifndef GFL_DECOUPLE_INJECTION_POSITIVE
+/**
+ * @brief Select the positive-sequence inductive voltage feedforward sign.
+ * @details The default (0) adds (X*iq, -X*id) in p.u. Select 1 to add
+ * (-X*iq, X*id) for positive frame rotation and bridge-to-PCC current.
+ * Check the plant convention before enabling this option.
+ */
 #define GFL_DECOUPLE_INJECTION_POSITIVE (0)
 #endif
 
@@ -147,7 +156,7 @@ typedef struct _tag_gfl_inv_ctrl_type
 
     // current controller
     ctl_pid_t pid_idq[2];     //!< CTRL: idq PID controller
-    ctrl_gt coef_ff_decouple; //!< CTRL: current feed-foreword
+    ctrl_gt coef_ff_decouple; /**< Nominal filter reactance X in p.u. */
 
     // active damping
     ctl_filter_IIR2_t filter_damping[2]; //!< CTRL: active capacitor damping
@@ -305,14 +314,18 @@ void ctl_attach_gfl_inv(gfl_inv_ctrl_t* inv, adc_ift* adc_idc, adc_ift* adc_udc,
                         tri_adc_ift* adc_vabc);
 
 /**
- * @brief Executes one step of the  GFL three-phase inverter control algorithm.
+ * @brief Execute one sample of the three-phase grid-following controller.
  * @ingroup CTL_TOPOLOGY_GFL_INV_H_API
- * @param[out] ctrl Pointer to the `inv_ctrl_t` structure.
+ * @param[in,out] gfl Initialized instance with four attached ADC interfaces.
+ * @return Nothing. The instance stores the output voltage vector in p.u.
+ * @pre Call once per control period at the configured sampling rate in Hz.
+ * Provide the external phasor when external synchronization is selected.
  */
 GMP_STATIC_INLINE void ctl_step_gfl_inv_ctrl(gfl_inv_ctrl_t* gfl)
 {
     // assert critical pointer
     gmp_ctl_assert(gfl);
+    gmp_ctl_assert(gfl->adc_idc && gfl->adc_udc);
     gmp_ctl_assert(gfl->adc_iabc);
     gmp_ctl_assert(gfl->adc_vabc);
 
@@ -426,11 +439,11 @@ GMP_STATIC_INLINE void ctl_step_gfl_inv_ctrl(gfl_inv_ctrl_t* gfl)
             if (gfl->flag_enable_decouple)
             {
 #if GFL_DECOUPLE_INJECTION_POSITIVE
-                gfl->vdq_ff_decouple.dat[phase_d] = -gfl->coef_ff_decouple * gfl->idq.dat[phase_q];
-                gfl->vdq_ff_decouple.dat[phase_q] = gfl->coef_ff_decouple * gfl->idq.dat[phase_d];
+                gfl->vdq_ff_decouple.dat[phase_d] = -ctl_mul(gfl->coef_ff_decouple, gfl->idq.dat[phase_q]);
+                gfl->vdq_ff_decouple.dat[phase_q] = ctl_mul(gfl->coef_ff_decouple, gfl->idq.dat[phase_d]);
 #else
-                gfl->vdq_ff_decouple.dat[phase_d] = gfl->coef_ff_decouple * gfl->idq.dat[phase_q];
-                gfl->vdq_ff_decouple.dat[phase_q] = -gfl->coef_ff_decouple * gfl->idq.dat[phase_d];
+                gfl->vdq_ff_decouple.dat[phase_d] = ctl_mul(gfl->coef_ff_decouple, gfl->idq.dat[phase_q]);
+                gfl->vdq_ff_decouple.dat[phase_q] = -ctl_mul(gfl->coef_ff_decouple, gfl->idq.dat[phase_d]);
 #endif
             }
             else
@@ -442,7 +455,7 @@ GMP_STATIC_INLINE void ctl_step_gfl_inv_ctrl(gfl_inv_ctrl_t* gfl)
             // active damping
             if (gfl->flag_enable_active_damping)
             {
-                // 计算微分量 (代表电容电流 trend)
+                // Voltage increments track capacitive current.
                 ctrl_gt diff_d = gfl->vdq.dat[phase_d] - gfl->vdq_last.dat[phase_d];
                 ctrl_gt diff_q = gfl->vdq.dat[phase_q] - gfl->vdq_last.dat[phase_q];
 
