@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from framework_registry import FLOAT_CONFIG, RegistrySelectionError, portable_float, resolve_selected_modules
+from framework_registry import SDPE_CPP, SDPE_PREFIXES, load_registry, FLOAT_CONFIG, RegistrySelectionError, portable_float, resolve_selected_modules
 
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".s", ".S"}
@@ -98,16 +98,14 @@ def _collect_registered_include_dirs(
     that derived summary file.
     """
     config_path = manager_dir / "gmp_framework_config.json"
-    registry_path = dictionary_path or Path(__file__).resolve().with_name(
-        "gmp_framework_dic.json"
-    )
+    registry_path = dictionary_path or gmp_root / "tools/facilities_generator/src_mgr/gmp_framework_dic.json"
     if not config_path.is_file():
         raise FileNotFoundError(f"Source-manager configuration not found: {config_path}")
     if not registry_path.is_file():
         raise FileNotFoundError(f"GMP facility registry not found: {registry_path}")
 
     config = json.loads(config_path.read_text(encoding="utf-8-sig"))
-    registry = json.loads(registry_path.read_text(encoding="utf-8-sig"))
+    registry = load_registry(registry_path, gmp_root)
     try:
         selected_modules = resolve_selected_modules(registry, config)
     except RegistrySelectionError as error:
@@ -133,7 +131,7 @@ def _collect_registered_include_dirs(
     sync_mode = config.get("sync_mode", "all")
     if sync_mode in {"all", "inc_only"}:
         has_variants = any(
-            (root == "ctl" and name.startswith("component_f|"))
+            (root == "ctl" and name.startswith(("component_f|", *SDPE_PREFIXES)))
             or (root == "cctl" and name.startswith("ctl_component|"))
             for root, name in selected_modules
         )
@@ -181,12 +179,12 @@ def _render_include_path(
         return absolute.as_posix()
 
 
-def _target_requirements(manager_dir: Path):
+def _target_requirements(manager_dir: Path, gmp_root: Path):
     """Collect link libraries, selected implementations and source requirements."""
     config_path = manager_dir / "gmp_framework_config.json"
-    dictionary_path = Path(__file__).resolve().with_name("gmp_framework_dic.json")
+    dictionary_path = gmp_root / "tools/facilities_generator/src_mgr/gmp_framework_dic.json"
     config = json.loads(config_path.read_text(encoding="utf-8-sig"))
-    dictionary = json.loads(dictionary_path.read_text(encoding="utf-8-sig"))
+    dictionary = load_registry(dictionary_path, gmp_root)
     libraries: set[str] = set()
     try:
         selected_modules = resolve_selected_modules(dictionary, config)
@@ -209,9 +207,11 @@ def generate_cmake(workspace: Path, output: Path | None = None) -> Path:
 
     gmp_root = Path(gmp_location).resolve()
     sources = _collect_sources(manager_dir, project_root)
-    libraries, selected, requires_sources = _target_requirements(manager_dir)
-    cpp = any(root == "cctl" and name.startswith("ctl_component|") for root, name in selected)
-    typed_headers_only = (cpp or FLOAT_CONFIG in selected) and not requires_sources
+    libraries, selected, requires_sources = _target_requirements(manager_dir, gmp_root)
+    cpp = any((root == "cctl" and name.startswith("ctl_component|"))
+              or (root == "ctl" and name.startswith(SDPE_CPP + "|")) for root, name in selected)
+    presets = any(root == "ctl" and name.startswith(SDPE_PREFIXES) for root, name in selected)
+    typed_headers_only = (cpp or presets or FLOAT_CONFIG in selected) and not requires_sources
     if typed_headers_only:
         # Header synchronization can leave old generated C files on disk.
         # Keep project-local sources when switching to a header-only profile.

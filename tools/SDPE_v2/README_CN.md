@@ -97,6 +97,54 @@ ADC/PWM/DAC 通道。
 通过 `GMP_SDPE_*_TYPE` 与转换器句柄覆盖仿真类型。C 侧转换宏不会创建显式
 `real_gt` 临时量，以便嵌入式编译器直接把常量折叠到目标类型。
 
+## 用 SDPE 生成共享硬件预设
+
+硬件参数的维护入口是 [实体](../../ctl/hardware_preset/sdpe_src) 和 [模板](../../ctl/hardware_preset/sdpe_schemas)。C2000 开发板还使用 [CSP 的板卡模型](../../csp/c28x_syscfg/sdpe_component)。实体和模板同时服务控制器、仿真模型与其他应用。全局输出保持在 `ctl/hardware_preset/<category>/<id>.h` 和同目录的 `<id>.hpp`。请修改 JSON 或 SDPE 生成逻辑，禁止手改生成文件。
+
+在 GMP 仓库根目录打开 PowerShell，并使用已配置的 `GMP_PRO_LOCATION`。新检出的仓库可以只生成 C++ 预设，随后重新打开资源管理器。
+
+```powershell
+$sdpe = "tools/SDPE_v2/sdpe.py"
+python -B $sdpe validate
+python -B $sdpe generate-global-hardware --language cpp
+python -B $sdpe generate-global-hardware --language cpp --check
+```
+
+`ctl/hardware_preset/gmp_sdpe_generate_all.bat` 使用 `sdpe_settings.json` 中的 `global_generation.language`，仓库配置为 `both`。它会刷新全局 C 和 C++ 文件。单独调用 `generate-entity` 或 `generate-all` 默认生成 C，支持 `--language c`、`cpp`、`both`。`--out` 指定包含 `hardware_preset` 的根目录，包含系统子件在内的所有实体都写入该目录。`--check` 仅读取预期输出，遇到缺失或内容不符时返回 1。它不会删除多余的旧文件。
+
+```powershell
+$work = Join-Path $env:TEMP "gmp-sdpe-hardware"
+python -B $sdpe generate-entity gmp_harmonia_3ph_lc_filter --language both --out "$work/ctl"
+python -B $sdpe generate-global-hardware --language both --out "$work/ctl"
+python -B $sdpe generate-global-hardware --language both --out "$work/ctl" --check
+```
+
+实体页的 `Header` 可选 C、C++ 或同时输出。预览读取当前编辑内容，生成读取已保存实体。`Header Output` 决定整棵实体树的输出位置。工程页仍生成 `ctrl_settings.h` 和 MATLAB 初始化脚本。
+
+### 在 C++17 中使用
+
+```cpp
+#include <ctl/hardware_preset/grid_lc_filter/gmp_harmonia_3ph_lc_filter.hpp>
+
+using ControllerBoard = gmp::hardware_preset::gmp_harmonia_3ph_lc_filter<>;
+using PlantBoard = gmp::hardware_preset::gmp_harmonia_3ph_lc_filter<double>;
+static_assert(ControllerBoard::inductance_h == 0.0015f);
+static_assert(PlantBoard::capacitance_f == 5.0e-6);
+static_assert(PlantBoard::current_max_peak_a > 56.56);
+```
+
+- 一个头文件可独立包含。`Scalar` 默认是 `float`，也可以选择 `double`。实数按模板精度转换，双精度不先经过单精度。原始整数计数、布尔派生量和字符串保留相应类型。C++ 接口只提供浮点参数，定点配置沿用 C 接口。
+- 成员名来自去除前缀的 `c_name` 或派生宏名，统一小写。数字开头和关键字增加 `sdpe_` 前缀。成员重名、类型重名或参数循环引用会在写文件前报错。关联子件的取值直接解析进父头。槽位覆盖只作用于当前实体。修改共享子件后请重新生成所有引用它的父件。
+- C++ 使用生成时的选项和弱默认值，C 宏运行环境无法再次修改生成的常量。`tmcs1133` 的默认 B5A 档位为 10.3 A、150 mV/A。`range_a` 和 `sensitivity_mv_per_a` 设置为弱默认值，以免回退参数覆盖已选档位。
+- GPIO、外部宏、句柄和依赖目标库的公式以 `*_expression` 字符串保留，不能直接作为数值。`includes` 和 `code_sections` 中的目标端 C 代码只进入 C 输出。项目使用板卡 SDK 时仍通过 C 接口完成实际绑定。
+- 在[资源管理器](../facilities_generator/src_mgr/README_CN.md)中选择 `ctl|hardware_preset_cpp|grid_lc_filter|gmp_harmonia_3ph_lc_filter` 仅导出一个独立 C++ 头。主仓库忽略可再生成的全局 `.hpp`。独立项目应随项目交付所选生成物。
+
+### 兼容和测试
+
+`ctl/component`、`ctl/component_f`、`cctl/ctl_component` 下的 `hardware_preset` 保留既有标定和接口。控制模板生成器已排除这些历史目录。旧文件头的生成说明仅记录来源。迁移前应逐项核对物理量、单位、量程和客户工程的约定。Harmonia 旧预设的峰值为 25 A，当前 SDPE 数据按 40 A 有效值计算峰值，直接替换会改变限幅。
+
+从 `tools/SDPE_v2` 运行 `python -B -m unittest discover -s tests -p test_cpp_hardware_presets.py`。安装 CMake 和 C++17 编译器时，测试会从 JSON 在临时目录生成全库，分别编译预设和对应的 C 宏，并在同一翻译单元实例化全部模板的两种精度。数值核对容差为 `2e-6 × |C 值| + 1e-15`。板卡符号仅核对表达式保存情况，硬件验证需单独进行。
+
 ## 1. 核心概念
 
 ### 1.1 Schema
@@ -294,10 +342,10 @@ python .\sdpe.py --library .\examples generate-entity lvfb_half_bridge_phase_a -
 python .\sdpe.py --library .\examples generate-project .\examples\projects\dps_fsbb_iris_node.json --out .\build
 ```
 
-默认 include 路径以 GMP 根目录为根，例如：
+仓库的全局 SDPE 设置使用 `ctl` 作为 include 前缀。示例半桥的 C 入口如下。
 
 ```c
-#include <ctl/component/hardware_preset/half_bridge/lvfb_half_bridge_phase_a.h>
+#include <ctl/hardware_preset/half_bridge/lvfb_half_bridge_phase_a.h>
 ```
 
 如果需要在独立工程中使用不同 include 根，可以通过 `--include-prefix` 调整：

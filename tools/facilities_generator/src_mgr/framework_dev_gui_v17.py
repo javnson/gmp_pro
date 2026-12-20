@@ -7,6 +7,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 from pathlib import Path
 
 from framework_data_model_v4 import FrameworkDataModel
+from framework_registry import SDPE_PREFIXES
 from framework_module_search import attach_search
 import framework_validator
 import framework_orphan_checker_v4 as framework_orphan_checker
@@ -403,8 +404,15 @@ class FrameworkDevGUI:
 
         self.refresh_dep_tree(mod_data.get("depends_on", []), root_name, mod_key)
         
-        # [NEW] Handle _internal explicitly to bypass verification
-        if mod_key.endswith("_internal"):
+        if mod_data.get("sdpe_generated"):
+            self.set_right_panel_state(tk.DISABLED)
+            self.list_tasks.delete(0, tk.END)
+            self.list_tasks.insert(tk.END, "Read-only SDPE preset. Regenerate it from the hardware entity.")
+            self.set_task_editor_state(tk.DISABLED)
+            self.btn_add_task.config(state=tk.DISABLED)
+            self.btn_del_task.config(state=tk.DISABLED)
+            self.current_tasks_buffer = []
+        elif mod_key.endswith("_internal"):
             self.list_tasks.delete(0, tk.END)
             self.list_tasks.insert(tk.END, "ℹ️ Internal configurations are implicitly verified.")
             self.set_task_editor_state(tk.DISABLED)
@@ -764,6 +772,8 @@ class FrameworkDevGUI:
             return
 
         target_mod = self.registry["modules"][root_name][mod_key]
+        if target_mod.get("sdpe_generated"):
+            return
         original = copy.deepcopy(target_mod)
         target_mod["description"] = self.entry_desc.get().strip()
         target_mod["src_patterns"] = [f.strip() for f in self.txt_src.get(1.0, tk.END).split('\n') if f.strip()]
@@ -962,6 +972,9 @@ class FrameworkDevGUI:
         mod_key = simpledialog.askstring("Add Sub-module", f"Add under '{root_name}':", initialvalue=default_prefix)
         if mod_key and mod_key.strip():
             mod_key = mod_key.strip()
+            if root_name == "ctl" and (mod_key + "|").startswith(SDPE_PREFIXES):
+                messagebox.showinfo("SDPE", "Create this hardware entity in SDPE and regenerate its headers.")
+                return
             if root_name not in self.registry["modules"]: self.registry["modules"][root_name] = {}
             parts = mod_key.split('|')
             for i in range(1, len(parts)):
@@ -991,6 +1004,10 @@ class FrameworkDevGUI:
         selected = self.tree.selection()
         if not selected: return
         node_id = selected[0]
+        if (node_id + "|").startswith(tuple(f"{kind}|ctl|{prefix}" for kind in ("MOD", "FOLDER")
+                                            for prefix in SDPE_PREFIXES)):
+            messagebox.showinfo("SDPE", "Manage generated hardware presets in SDPE.")
+            return
         if node_id.startswith("FOLDER|"):
             _, root_name, folder_path = node_id.split('|', 2)
             if messagebox.askyesno("Danger", f"Delete folder '{folder_path}' and ALL its contents?"):

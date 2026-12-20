@@ -16,7 +16,7 @@ applications in `ctl/suite`.
 | `digital_power` | Converter, grid, MPPT, and repetitive-control modules | [English](digital_power/readme.md) / [中文](digital_power/readme_cn.md) |
 | `interface` | ADC, PWM, DAC, encoder, and controller-facing interfaces | [English](interface/readme.md) / [中文](interface/readme_cn.md) |
 | `dsa` | Dynamic signal-analysis and instrumentation helpers | [English](dsa/readme.md) / [中文](dsa/readme_cn.md) |
-| `hardware_preset` | Reusable hardware parameter definitions | Header documentation |
+| `hardware_preset` | Legacy hardware compatibility | [SDPE hardware library](../../tools/SDPE_v2/README.md) |
 | `kinematics` | Reserved registry/directory placeholder; no public implementation files | None |
 
 ## Integration rules

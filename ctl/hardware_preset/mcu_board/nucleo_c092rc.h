@@ -101,52 +101,52 @@ extern "C"
 #define NUCLEO_C092RC_PWM_HAS_BREAK (0U)
 
 /**
- * @brief TIM3 encoder handle.
+ * @brief TIM3 encoder handle when available.
  */
 #define NUCLEO_C092RC_QEP_TIM3_HANDLE (&htim3)
 
 /**
- * @brief TIM3 CubeMX handle symbol.
+ * @brief TIM3 CubeMX handle symbol when available.
  */
 #define NUCLEO_C092RC_QEP_TIM3_SYMBOL htim3
 
 /**
- * @brief TIM3 peripheral instance.
+ * @brief TIM3 peripheral instance when available.
  */
 #define NUCLEO_C092RC_QEP_TIM3_INSTANCE TIM3
 
 /**
- * @brief TIM4 encoder handle.
+ * @brief TIM4 encoder handle when available.
  */
 #define NUCLEO_C092RC_QEP_TIM4_HANDLE (&htim3)
 
 /**
- * @brief TIM4 CubeMX handle symbol.
+ * @brief TIM4 CubeMX handle symbol when available.
  */
 #define NUCLEO_C092RC_QEP_TIM4_SYMBOL htim3
 
 /**
- * @brief TIM4 peripheral instance.
+ * @brief TIM4 peripheral instance when available.
  */
 #define NUCLEO_C092RC_QEP_TIM4_INSTANCE TIM3
 
 /**
- * @brief TIM3 index GPIO port.
+ * @brief TIM3 index GPIO port when available.
  */
 #define NUCLEO_C092RC_QEP_TIM3_Z_PORT GPIOC
 
 /**
- * @brief TIM3 index GPIO pin.
+ * @brief TIM3 index GPIO pin when available.
  */
 #define NUCLEO_C092RC_QEP_TIM3_Z_PIN GPIO_PIN_10
 
 /**
- * @brief TIM4 index GPIO port.
+ * @brief TIM4 index GPIO port when available.
  */
 #define NUCLEO_C092RC_QEP_TIM4_Z_PORT GPIOC
 
 /**
- * @brief TIM4 index GPIO pin.
+ * @brief TIM4 index GPIO pin when available.
  */
 #define NUCLEO_C092RC_QEP_TIM4_Z_PIN GPIO_PIN_10
 

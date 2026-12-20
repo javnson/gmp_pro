@@ -26,6 +26,68 @@ sdpe_validate.bat   validate project requirements and output
 sdpe_settings.bat   inspect or change project settings
 ```
 
+## Shared hardware presets in C and C++17
+
+Maintain hardware in the [schemas](../../ctl/hardware_preset/sdpe_schemas),
+[entities](../../ctl/hardware_preset/sdpe_src) and [C2000 board library](../../csp/c28x_syscfg/sdpe_component).
+SDPE owns both outputs under `ctl/hardware_preset/<category>/`. Edit the model
+or generator and regenerate. The common hardware library serves controllers,
+plant models and other consumers.
+
+Run from the repository root with `GMP_PRO_LOCATION` configured. A fresh
+checkout needs the following C++ generation step before opening the resource
+manager. Generated global `.hpp` files are ignored by Git in GMP. Include the
+selected outputs in standalone projects.
+
+```powershell
+$sdpe = "tools/SDPE_v2/sdpe.py"
+python -B $sdpe validate
+python -B $sdpe generate-global-hardware --language cpp
+python -B $sdpe generate-global-hardware --language cpp --check
+$work = Join-Path $env:TEMP "gmp-sdpe-hardware"
+python -B $sdpe generate-entity gmp_harmonia_3ph_lc_filter --language both --out "$work/ctl"
+```
+
+`generate-global-hardware` and `ctl/hardware_preset/gmp_sdpe_generate_all.bat`
+use `global_generation.language`, set to `both` in this repository.
+`generate-entity` and `generate-all` default to `c`. All three accept `--language c`,
+`cpp` or `both`. An explicit `--out` sets the parent directory of `hardware_preset`
+for the whole entity tree. `--check` returns 1 for missing or stale expected
+outputs and never writes or removes files. The GUI's Entity page previews the
+current draft and generates the saved tree using the Header and Header Output
+controls. Project generation still produces C bindings and MATLAB scripts.
+
+```cpp
+#include <ctl/hardware_preset/grid_lc_filter/gmp_harmonia_3ph_lc_filter.hpp>
+using Filter = gmp::hardware_preset::gmp_harmonia_3ph_lc_filter<double>;
+static_assert(Filter::inductance_h == 0.0015);
+static_assert(Filter::capacitance_f == 5.0e-6);
+```
+
+Each self-contained header supports `float` by default and `double` without
+intermediate float rounding. Integer counts, comparisons and strings retain
+their types. Member names use lower-case C names without the hardware prefix.
+Keywords and leading digits get an `sdpe_` prefix. Name collisions and reference
+cycles fail before writing. Child values are resolved into the parent and
+overrides stay local. Regenerate parents after changing a common child.
+Selectors are evaluated at generation time. The TMCS1133 family uses weak
+fallbacks so the selected B5A settings remain 10.3 A and 150 mV/A.
+Target handles and external formulas remain `*_expression` text. Use C for
+target SDK integration, fixed-point conversions, includes and code sections.
+
+The [resource manager](../facilities_generator/src_mgr/README.md) exports a
+single independent C++ header per selected preset. Existing `hardware_preset`
+subdirectories in the three control trees retain legacy APIs and calibrations.
+The control-variant generator excludes them. Check units and calibration
+before migration. For example, the old Harmonia peak current is 25 A while
+the SDPE model computes the peak from 40 A RMS.
+
+From `tools/SDPE_v2` run `python -B -m unittest discover -s tests -p test_cpp_hardware_presets.py`.
+With CMake and a C++17 compiler this builds the whole catalog in a temporary
+tree, checks C macro values at both precisions and compiles all templates in
+one translation unit. The numeric tolerance is `2e-6 * abs(C value) + 1e-15`.
+Target-only expressions are checked as text.
+
 ## Repository data flow
 
 ```text

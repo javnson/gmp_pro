@@ -67,7 +67,7 @@ extern "C"
  * @brief Permanent magnet flux linkage.
  * @unit Wb
  */
-#define SM060R20B30MNAD_FLUX ((MOTOR_PARAM_CALCULATE_FLUX_BY_KV(SM060R20B30MNAD_KV, SM060R20B30MNAD_POLE_PAIRS)))
+#define SM060R20B30MNAD_FLUX ((0.0066843949493427743f))
 
 /**
  * @brief Number of pole pairs in the motor.

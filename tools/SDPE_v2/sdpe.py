@@ -72,6 +72,9 @@ def build_generator(args, section: str = "global_generation") -> HeaderGenerator
     system_cfg = settings.get("system_hardware", {})
     system_entity_dirs = expand_path_list(system_cfg.get("entity_dirs", []), ROOT)
     system_out_dir = expand_path(system_cfg["out"], ROOT) if system_cfg.get("out") else None
+    # An explicit hardware output must never redirect system files to the installed library.
+    if getattr(args, "out", "") and hasattr(args, "language"):
+        system_out_dir = expand_path(out_value, Path.cwd())
     system_include_prefix = str(system_cfg.get("include_prefix", "ctl"))
     return HeaderGenerator(
         lib,
@@ -102,15 +105,27 @@ def cmd_validate(args) -> int:
     return 0
 
 
-def cmd_generate_entity(args) -> int:
-    gen = build_generator(args)
-    print_generated(gen.generate_entity_tree(args.entity))
-    return 0
+def hardware_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--language", choices=["c", "cpp", "both"], help="Hardware header formats")
+    parser.add_argument("--check", action="store_true", help="Report missing or stale headers without writing")
 
 
-def cmd_generate_all(args) -> int:
+def cmd_generate_hardware(args) -> int:
     gen = build_generator(args)
-    print_generated(gen.generate_all_entities())
+    language = args.language or "c"
+    if getattr(args, "global_hardware", False):
+        language = generation_value(args, read_settings(args.settings), "global_generation", "language", "c")
+    if hasattr(args, "entity"):
+        items = gen.generate_entity_tree(args.entity, language=language, check=args.check)
+    else:
+        items = gen.generate_all_entities(language=language, check=args.check)
+    if args.check:
+        stale = [item for item in items if item.changed]
+        for item in stale:
+            print(f"stale or missing: {item.path}")
+        print(f"checked {len(items)} headers, {len(stale)} stale or missing")
+        return int(bool(stale))
+    print_generated(items)
     return 0
 
 
@@ -123,12 +138,6 @@ def cmd_generate_project(args) -> int:
 def cmd_generate_project_matlab(args) -> int:
     gen = build_generator(args)
     print_generated([gen.generate_project_matlab_script(Path(args.project))])
-    return 0
-
-
-def cmd_generate_global_hardware(args) -> int:
-    gen = build_generator(args, "global_generation")
-    print_generated(gen.generate_all_entities())
     return 0
 
 
@@ -314,14 +323,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-prefix", default=None)
     p.add_argument("--include-mode", default="")
     p.add_argument("--project-subdir", default=None)
-    p.set_defaults(func=cmd_generate_entity)
+    hardware_options(p)
+    p.set_defaults(func=cmd_generate_hardware)
 
     p = sub.add_parser("generate-all", help="Generate all entities")
     p.add_argument("--out", default="")
     p.add_argument("--include-prefix", default=None)
     p.add_argument("--include-mode", default="")
     p.add_argument("--project-subdir", default=None)
-    p.set_defaults(func=cmd_generate_all)
+    hardware_options(p)
+    p.set_defaults(func=cmd_generate_hardware)
 
     p = sub.add_parser("generate-project", help="Generate project binding header")
     p.add_argument("project")
@@ -344,7 +355,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-prefix", default=None)
     p.add_argument("--include-mode", default="")
     p.add_argument("--project-subdir", default=None)
-    p.set_defaults(func=cmd_generate_global_hardware)
+    hardware_options(p)
+    p.set_defaults(func=cmd_generate_hardware, global_hardware=True)
 
     p = sub.add_parser("generate-project-local", help="Generate a project header and all required hardware headers locally")
     p.add_argument("project")

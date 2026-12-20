@@ -16,6 +16,7 @@
     "include_prefix": "ctl"
   },
   "global_generation": {
+    "language": "both",
     "out": "%GMP_PRO_LOCATION%/ctl",
     "include_prefix": "ctl",
     "include_mode": "prefixed",

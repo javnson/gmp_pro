@@ -1,5 +1,7 @@
 # Single-precision C control components
 
+The `hardware_preset` subtree preserves historical APIs and calibration. Use [SDPE](../../tools/SDPE_v2/README.md) to maintain new hardware and include its generated `.h` or `.hpp` from `ctl/hardware_preset`.
+
 [中文](README_CN.md) · [Configurable C](../component/readme.md) · [C++17](../../cctl/ctl_component/README.md) · [Test bench](../../cctl/tb/ctl_component_test/README.md)
 
 Select `component_f` in the [resource manager](../../tools/facilities_generator/src_mgr/README.md). The same paths, names and algorithms as `ctl/component` are available with both `ctrl_gt` and `parameter_gt` fixed to `float`. A wrapper selects the numeric profile and includes the canonical header. External definitions come from the original C sources.

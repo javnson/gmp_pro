@@ -7,9 +7,13 @@
 `ctl/component` 是控制算法组件库，定位在 `ctl/math_block` 之上、`ctl/suite` 之下：
 
 - `ctl/math_block` 定义 `ctrl_gt`、`parameter_gt`、向量、矩阵、坐标变换和常量，组件模块必须优先使用这些基础类型。
-- `ctl/component` 提供可复用控制模块，包括接口抽象、基础控制器、电机控制、数字电源、硬件预设和 DSA。
+- `ctl/component` 提供可复用控制模块，包括接口抽象、基础控制器、电机控制、数字电源和 DSA。
 - `ctl/suite` 是组件的工程化集成和验证入口，完整应用应放在 suite 中，不应反向污染 component 的平台无关算法。
 - `gmp_framework_dic.json` 是工程生成器和模块依赖关系的来源，新模块必须在其中注册。
+
+### 1.1 共享硬件参数
+
+硬件预设由 [SDPE](../../tools/SDPE_v2/README_CN.md) 统一生成，源数据位于 `ctl/hardware_preset/sdpe_src` 和已注册的 CSP 板级实体库。模板位于各自的 `sdpe_schemas`。控制器、仿真模型和其他应用共用 `ctl/hardware_preset`。C 入口为 `.h`，C++17 入口为同目录的 `.hpp`。请勿手写生成头文件，也不要在控制模板生成器中复制预设常量。旧 `component/hardware_preset` 仅作兼容。
 
 ## 2. 模块表
 

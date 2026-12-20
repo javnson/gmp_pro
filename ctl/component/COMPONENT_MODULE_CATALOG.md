@@ -20,7 +20,7 @@
 | intrinsic | `ctl/component/intrinsic` | `component\|intrinsic` | partial | 基础控制算法组件，分 basic/continuous/discrete/advance/protection。 |
 | motor_control | `ctl/component/motor_control` | `component\|motor_control` | partial | 电机控制算法组件，含 current loop、observer、motion、consultant 等。 |
 | digital_power | `ctl/component/digital_power` | `component\|digital_power` | partial | 数字电源和逆变器相关组件。 |
-| hardware_preset | `ctl/component/hardware_preset` | `component\|hardware_preset` | preset | 纯参数预设集合，注册和目录命名需统一。 |
+| hardware_preset | `ctl/component/hardware_preset` | `component\|hardware_preset` | preset | 历史兼容参数集合。新硬件由 SDPE 管理。 |
 | dsa | `ctl/component/dsa` | `component\|dsa` | partial | 采样、触发、正弦分析、Data Link 与 TI DLOG。 |
 | kinematics | `ctl/component/kinematics` | `component\|kinematics` | stub | 目录和注册存在，但没有公开头文件或源文件；注册表虽把 `sys_compile` 标为 true，空模式并不能证明存在可编译模块。 |
 
@@ -139,6 +139,8 @@
 | sinv | `sinv/*.h`, `sinv/src/*.c` | `component\|digital_power\|sinv\|...` | partial | 单相逆变、RC、保护、参考生成、SPFC、SPLL、SMS PQ。`sinv_proctect` 注册拼写需修正。 |
 
 ## 6. hardware_preset
+
+下表记录旧接口，新预设使用 [SDPE 硬件库](../../tools/SDPE_v2/README_CN.md) 和独立的 `ctl|hardware_preset`、`ctl|hardware_preset_cpp` 资源条目。
 
 | 子模块 | 目录 | 注册项 | 状态 | 说明 |
 | --- | --- | --- | --- | --- |

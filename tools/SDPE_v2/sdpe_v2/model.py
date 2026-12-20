@@ -12,6 +12,19 @@ class SDPEError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class HardwareValue:
+    """One resolved, documented SDPE definition shared by both backends."""
+
+    macro: str
+    expression: str
+    description: str
+    unit: str = ""
+    enabled: bool = True
+    weak: bool = False
+    domain: str = "raw"
+
+
+@dataclass(frozen=True)
 class ParameterSpec:
     """A parameter exposed by a hardware schema."""
 

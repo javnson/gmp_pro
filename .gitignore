@@ -529,13 +529,10 @@ tools/facilities_generator/gmp_make_tool.cmake
 /ctl/suite/pgs_pvess/sdpe_general/sdpe_pgs_pvess_common_settings.h
 /ctl/suite/pgs_pvess/project/*/sdpe_mgr/ctrl_settings.h
 
-# Nucleo-64 SDPE entity headers are regenerated from sdpe_src JSON.
-ctl/hardware_preset/mcu_board/nucleo_g431rb.h
-ctl/hardware_preset/mcu_board/nucleo_g474re.h
-ctl/hardware_preset/mcu_board/nucleo_g491re.h
-ctl/hardware_preset/mcu_board/nucleo_h533re.h
-# Nucleo-32 SDPE entity headers follow the same generated-source policy.
-ctl/hardware_preset/mcu_board/nucleo_g431kb.h
+# SDPE generates hardware headers on demand. Keep tracking existing C headers,
+# the model sources, schemas and launchers. New generated outputs stay local.
+/ctl/hardware_preset/*/*.hpp
+/ctl/hardware_preset/*/*.h
 
 # ignore meta folder
 **/.meta

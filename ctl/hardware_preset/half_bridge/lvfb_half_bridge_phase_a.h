@@ -56,13 +56,13 @@ extern "C"
  * @brief Recommended hardware deadtime.
  * @unit ns
  */
-#define GMP_LVFB_HB_A_DEADTIME_NS (523.0f)
+#define GMP_LVFB_HB_A_DEADTIME_NS real2param(523.0)
 
 /**
  * @brief Optional local DC bus capacitance.
  * @unit F
  */
-#define GMP_LVFB_HB_A_BUS_CAPACITANCE_F (0.0f)
+#define GMP_LVFB_HB_A_BUS_CAPACITANCE_F real2param(0.0)
 
 // Derived macros
 /**

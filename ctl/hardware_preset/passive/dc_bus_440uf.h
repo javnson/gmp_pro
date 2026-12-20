@@ -34,13 +34,13 @@ extern "C"
  * @brief Capacitance.
  * @unit F
  */
-#define DCBUS_440UF_CAPACITANCE_F (0.00044f)
+#define DCBUS_440UF_CAPACITANCE_F real2param(0.00044)
 
 /**
  * @brief Equivalent series resistance.
  * @unit ohm
  */
-#define DCBUS_440UF_ESR_OHM (0.1f)
+#define DCBUS_440UF_ESR_OHM real2param(0.1)
 
 // Logical exports
 // capacitance: DCBUS_440UF_CAPACITANCE_F

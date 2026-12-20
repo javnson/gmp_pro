@@ -48,19 +48,19 @@ extern "C"
  * @brief Drain-source or collector-emitter voltage rating.
  * @unit V
  */
-#define BSC093N15NS5_VOLTAGE_RATING_V (150.0f)
+#define BSC093N15NS5_VOLTAGE_RATING_V real2param(150.0)
 
 /**
  * @brief Current rating.
  * @unit A
  */
-#define BSC093N15NS5_CURRENT_RATING_A (55.0f)
+#define BSC093N15NS5_CURRENT_RATING_A real2param(55.0)
 
 /**
  * @brief On resistance.
  * @unit ohm
  */
-#define BSC093N15NS5_RDSON_OHM (0.0093f)
+#define BSC093N15NS5_RDSON_OHM real2param(0.0093)
 
 /**
  * @brief Single switch, dual switch, half bridge power block, etc.
@@ -71,19 +71,19 @@ extern "C"
  * @brief Maximum on resistance at the documented gate voltage.
  * @unit ohm
  */
-#define BSC093N15NS5_RDSON_MAX_OHM (0.0f)
+#define BSC093N15NS5_RDSON_MAX_OHM real2param(0.0)
 
 /**
  * @brief Gate voltage associated with the resistance value.
  * @unit V
  */
-#define BSC093N15NS5_GATE_VOLTAGE_V (0.0f)
+#define BSC093N15NS5_GATE_VOLTAGE_V real2param(0.0)
 
 /**
  * @brief Typical total gate charge.
  * @unit nC
  */
-#define BSC093N15NS5_GATE_CHARGE_NC (0.0f)
+#define BSC093N15NS5_GATE_CHARGE_NC real2param(0.0)
 
 /**
  * @brief Manufacturer package name.

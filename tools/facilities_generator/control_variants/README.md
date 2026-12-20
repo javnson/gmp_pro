@@ -6,6 +6,8 @@ Maintain API names, control formulas, units, timing and Doxygen contracts in `ct
 
 The inventory covers 44 intrinsic, 35 digital power, 51 motor control, 14 interface, 5 DSA and 33 hardware preset headers. Four aggregate C indexes, four reserved headers and test harnesses do not define standalone controllers. Platform Data Link Scope, offline identification hooks and board expressions retain external requirements. Use explicit ACIM observer parameters. Automatic consultant tuning has no implementation.
 
+`generate.py` owns the 149 control pairs in the first five families. The 33 legacy presets in each control tree remain available for compatibility tests. Their banners record historical provenance. Maintain new hardware in [SDPE](../../SDPE_v2/README.md) and generate both languages under `ctl/hardware_preset`.
+
 ## Workflow
 
 Run from the repository root in a compiler developer shell. Use Python 3.10 or newer. Reproduction was checked with Python 3.13, Clang 17.0.3, clang-format 20.1.8 and Doxygen 1.12.0. Consumers can compile the checked-in headers directly.

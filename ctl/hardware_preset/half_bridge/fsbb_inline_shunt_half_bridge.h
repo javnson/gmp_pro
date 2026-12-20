@@ -55,13 +55,13 @@ extern "C"
  * @brief Recommended hardware deadtime.
  * @unit ns
  */
-#define FSBB_HB_INLINE_DEADTIME_NS (500.0f)
+#define FSBB_HB_INLINE_DEADTIME_NS real2param(500.0)
 
 /**
  * @brief Optional local DC bus capacitance.
  * @unit F
  */
-#define FSBB_HB_INLINE_BUS_CAPACITANCE_F (0.00044f)
+#define FSBB_HB_INLINE_BUS_CAPACITANCE_F real2param(0.00044)
 
 // Derived macros
 /**
@@ -81,37 +81,37 @@ extern "C"
  * @brief Nominal measurable current range.
  * @unit A
  */
-#define FSBB_5M_SHUNT_RANGE_A (30.0f)
+#define FSBB_5M_SHUNT_RANGE_A real2param(30.0)
 
 /**
  * @brief Minimum output voltage.
  * @unit V
  */
-#define FSBB_5M_SHUNT_OUTPUT_MIN_V (0.0f)
+#define FSBB_5M_SHUNT_OUTPUT_MIN_V real2param(0.0)
 
 /**
  * @brief Maximum output voltage.
  * @unit V
  */
-#define FSBB_5M_SHUNT_OUTPUT_MAX_V (3.3f)
+#define FSBB_5M_SHUNT_OUTPUT_MAX_V real2param(3.3)
 
 /**
  * @brief Zero-current output bias.
  * @unit V
  */
-#define FSBB_5M_SHUNT_BIAS_V (1.65f)
+#define FSBB_5M_SHUNT_BIAS_V real2param(1.65)
 
 /**
  * @brief Current sensor sensitivity.
  * @unit mV/A
  */
-#define FSBB_5M_SHUNT_SENSITIVITY_MV_PER_A (50.0f)
+#define FSBB_5M_SHUNT_SENSITIVITY_MV_PER_A real2param(50.0)
 
 /**
  * @brief Sensor internal series resistance.
  * @unit ohm
  */
-#define FSBB_5M_SHUNT_INTERNAL_RESISTANCE_OHM (0.005f)
+#define FSBB_5M_SHUNT_INTERNAL_RESISTANCE_OHM real2param(0.005)
 
 // Derived macros
 /**

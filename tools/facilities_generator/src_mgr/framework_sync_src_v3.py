@@ -4,7 +4,7 @@ import json
 import shutil
 from pathlib import Path
 
-from framework_registry import RegistrySelectionError, resolve_selected_modules
+from framework_registry import load_registry, RegistrySelectionError, resolve_selected_modules
 
 def run_src_sync():
     print("=" * 60)
@@ -26,8 +26,7 @@ def run_src_sync():
         print("[WARNING] Global dictionary or local configuration not found. Skipping synchronization.")
         return True
 
-    with open(global_dic_path, 'r', encoding='utf-8') as f:
-        global_registry = json.load(f)
+    global_registry = load_registry(global_dic_path, gmp_base)
     with open(local_config_path, 'r', encoding='utf-8') as f:
         local_config = json.load(f)
 

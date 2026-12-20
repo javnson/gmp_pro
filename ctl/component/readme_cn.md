@@ -11,7 +11,7 @@
 | `digital_power` | DCDC、三相逆变、单相逆变、MPPT 及基础接口 |
 | `interface` | ADC、DAC、PWM、调制、偏置、增益和 SIL 接口抽象 |
 | `dsa` | scope、Datalink scope、trigger、正弦分析和 TI DLOG |
-| `hardware_preset` | 电机、逆变器、传感器和滤波器参数预设 |
+| `hardware_preset` | 历史兼容预设。新硬件在 [SDPE](../../tools/SDPE_v2/README_CN.md) 维护 |
 | `kinematics` | 当前只有目录和注册占位，没有公开实现文件 |
 
 ## 使用边界

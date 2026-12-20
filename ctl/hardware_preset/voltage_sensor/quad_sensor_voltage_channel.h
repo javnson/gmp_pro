@@ -42,31 +42,31 @@ extern "C"
  * @brief Nominal measurable voltage.
  * @unit V
  */
-#define QUAD_SENSOR_VCH_RATED_VOLTAGE_V (100.0f)
+#define QUAD_SENSOR_VCH_RATED_VOLTAGE_V real2param(100.0)
 
 /**
  * @brief Output bias voltage.
  * @unit V
  */
-#define QUAD_SENSOR_VCH_BIAS_V (1.65f)
+#define QUAD_SENSOR_VCH_BIAS_V real2param(1.65)
 
 /**
  * @brief Voltage sensor sensitivity.
  * @unit V/V
  */
-#define QUAD_SENSOR_VCH_SENSITIVITY_V_PER_V (0.01454f)
+#define QUAD_SENSOR_VCH_SENSITIVITY_V_PER_V real2param(0.01454)
 
 /**
  * @brief Equivalent input resistance.
  * @unit ohm
  */
-#define QUAD_SENSOR_VCH_INPUT_RESISTANCE_OHM (444600.0f)
+#define QUAD_SENSOR_VCH_INPUT_RESISTANCE_OHM real2param(444600.0)
 
 /**
  * @brief Small-signal sensing bandwidth.
  * @unit Hz
  */
-#define QUAD_SENSOR_VCH_BANDWIDTH_HZ (0.0f)
+#define QUAD_SENSOR_VCH_BANDWIDTH_HZ real2param(0.0)
 
 // Derived macros
 /**

@@ -25,6 +25,22 @@ Run header and source synchronization after changing selections. Then regenerate
 
 Selecting a CSP or explicitly requesting core services requires a complete GMP platform configuration. The float profile then uses `GMP_COMPONENT_F_USE_PLATFORM` and both `SPECIFY_CTRL_GT_TYPE` and `SPECIFY_PARAMETER_GT_TYPE` set to `USING_FLOAT_FPU`. The `dsa_dl_scope` adapter in either layer needs `xplt.config.h`, the Data Link core and platform hooks including critical sections. The C++ bridge links core services while its control algorithm stays in the template. Select `dsa_scope` for standalone capture.
 
+## SDPE hardware presets
+
+The source manager discovers generated headers in `ctl/hardware_preset/<family>/` when it loads the registry. If a fresh checkout lacks presets, set `GMP_PRO_LOCATION`, run `ctl/hardware_preset/gmp_sdpe_generate_all.bat`, then reopen the manager. Review local changes before regenerating global files.
+
+Press **Ctrl+F** in either GUI to find an entity such as `gmp_harmonia_3ph_lc_filter`. **Variants** switches between available C and C++17 headers. The CLI supports the same lookup.
+
+```powershell
+python framework_module_search.py gmp_harmonia_3ph_lc_filter --variant c
+python framework_module_search.py gmp::hardware_preset::gmp_harmonia_3ph_lc_filter --variant cpp
+```
+
+- `ctl|hardware_preset|grid_lc_filter|gmp_harmonia_3ph_lc_filter` exports the C preset and its components. For macros using `real2param`, include the GMP math header configured for the project first.
+- `ctl|hardware_preset_cpp|grid_lc_filter|gmp_harmonia_3ph_lc_filter` exports one standalone `.hpp`. Use `gmp::hardware_preset::gmp_harmonia_3ph_lc_filter<double>` or accept the default `float` type.
+
+The developer GUI displays SDPE entries as read-only. Existing compatibility presets remain selectable under `ctl/component`, `ctl/component_f` and `cctl/ctl_component`.
+
 ## Maintaining the registry
 
 1. Register the C header, sources, dependencies and optional `aliases` once in `gmp_framework_dic.json`. Shared channel implementations belong to the interface internal package. The four optional C umbrella headers are under `ctl|component|index`. Selecting a single API leaves those headers out.

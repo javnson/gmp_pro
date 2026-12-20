@@ -67,6 +67,10 @@
     "tmcs1133",
     "family"
   ],
+  "parameter_macros": {
+    "range_a": {"enabled": true, "weak": true},
+    "sensitivity_mv_per_a": {"enabled": true, "weak": true}
+  },
   "parameters": {
     "chip": "TMCS1133",
     "sensor_type": "Hall",

@@ -48,19 +48,19 @@ extern "C"
  * @brief Drain-source or collector-emitter voltage rating.
  * @unit V
  */
-#define STL220N6F7_VOLTAGE_RATING_V (60.0f)
+#define STL220N6F7_VOLTAGE_RATING_V real2param(60.0)
 
 /**
  * @brief Current rating.
  * @unit A
  */
-#define STL220N6F7_CURRENT_RATING_A (120.0f)
+#define STL220N6F7_CURRENT_RATING_A real2param(120.0)
 
 /**
  * @brief On resistance.
  * @unit ohm
  */
-#define STL220N6F7_RDSON_OHM (0.0012f)
+#define STL220N6F7_RDSON_OHM real2param(0.0012)
 
 /**
  * @brief Single switch, dual switch, half bridge power block, etc.
@@ -71,19 +71,19 @@ extern "C"
  * @brief Maximum on resistance at the documented gate voltage.
  * @unit ohm
  */
-#define STL220N6F7_RDSON_MAX_OHM (0.0014f)
+#define STL220N6F7_RDSON_MAX_OHM real2param(0.0014)
 
 /**
  * @brief Gate voltage associated with the resistance value.
  * @unit V
  */
-#define STL220N6F7_GATE_VOLTAGE_V (10.0f)
+#define STL220N6F7_GATE_VOLTAGE_V real2param(10.0)
 
 /**
  * @brief Typical total gate charge.
  * @unit nC
  */
-#define STL220N6F7_GATE_CHARGE_NC (0.0f)
+#define STL220N6F7_GATE_CHARGE_NC real2param(0.0)
 
 /**
  * @brief Manufacturer package name.

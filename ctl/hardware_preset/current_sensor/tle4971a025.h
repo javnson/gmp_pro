@@ -49,43 +49,43 @@ extern "C"
  * @brief Nominal measurable current range.
  * @unit A
  */
-#define TLE4971A025_RANGE_A (25.0f)
+#define TLE4971A025_RANGE_A real2param(25.0)
 
 /**
  * @brief Minimum output voltage.
  * @unit V
  */
-#define TLE4971A025_OUTPUT_MIN_V (0.0f)
+#define TLE4971A025_OUTPUT_MIN_V real2param(0.0)
 
 /**
  * @brief Maximum output voltage.
  * @unit V
  */
-#define TLE4971A025_OUTPUT_MAX_V (3.3f)
+#define TLE4971A025_OUTPUT_MAX_V real2param(3.3)
 
 /**
  * @brief Zero-current output bias.
  * @unit V
  */
-#define TLE4971A025_BIAS_V (1.65f)
+#define TLE4971A025_BIAS_V real2param(1.65)
 
 /**
  * @brief Current sensor sensitivity.
  * @unit mV/A
  */
-#define TLE4971A025_SENSITIVITY_MV_PER_A (48.0f)
+#define TLE4971A025_SENSITIVITY_MV_PER_A real2param(48.0)
 
 /**
  * @brief Typical small-signal bandwidth.
  * @unit Hz
  */
-#define TLE4971A025_BANDWIDTH_HZ (210000.0f)
+#define TLE4971A025_BANDWIDTH_HZ real2param(210000.0)
 
 /**
  * @brief Sensor internal series resistance.
  * @unit ohm
  */
-#define TLE4971A025_INTERNAL_RESISTANCE_OHM (0.0f)
+#define TLE4971A025_INTERNAL_RESISTANCE_OHM real2param(0.0)
 
 // Derived macros
 /**

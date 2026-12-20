@@ -44,31 +44,31 @@ extern "C"
  * @brief Nominal measurable voltage.
  * @unit V
  */
-#define DIOSCURI_VOLTAGE_SENSOR_RATED_VOLTAGE_V (122.0f)
+#define DIOSCURI_VOLTAGE_SENSOR_RATED_VOLTAGE_V real2param(122.0)
 
 /**
  * @brief Output bias voltage.
  * @unit V
  */
-#define DIOSCURI_VOLTAGE_SENSOR_BIAS_V (0.0f)
+#define DIOSCURI_VOLTAGE_SENSOR_BIAS_V real2param(0.0)
 
 /**
  * @brief Voltage sensor sensitivity.
  * @unit V/V
  */
-#define DIOSCURI_VOLTAGE_SENSOR_SENSITIVITY_V_PER_V (0.02705f)
+#define DIOSCURI_VOLTAGE_SENSOR_SENSITIVITY_V_PER_V real2param(0.02705)
 
 /**
  * @brief Equivalent input resistance.
  * @unit ohm
  */
-#define DIOSCURI_VOLTAGE_SENSOR_INPUT_RESISTANCE_OHM (915000.0f)
+#define DIOSCURI_VOLTAGE_SENSOR_INPUT_RESISTANCE_OHM real2param(915000.0)
 
 /**
  * @brief Small-signal sensing bandwidth.
  * @unit Hz
  */
-#define DIOSCURI_VOLTAGE_SENSOR_BANDWIDTH_HZ (100000.0f)
+#define DIOSCURI_VOLTAGE_SENSOR_BANDWIDTH_HZ real2param(100000.0)
 
 // Derived macros
 /**

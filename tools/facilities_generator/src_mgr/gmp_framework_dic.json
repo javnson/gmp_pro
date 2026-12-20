@@ -6,6 +6,7 @@
         "csp",
         "vctl"
     ],
+    "sdpe_presets": "ctl/hardware_preset",
     "modules": {
         "core": {
             "mm": {

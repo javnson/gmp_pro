@@ -48,19 +48,19 @@ extern "C"
  * @brief Drain-source or collector-emitter voltage rating.
  * @unit V
  */
-#define CSD88584Q5DC_VOLTAGE_RATING_V (40.0f)
+#define CSD88584Q5DC_VOLTAGE_RATING_V real2param(40.0)
 
 /**
  * @brief Current rating.
  * @unit A
  */
-#define CSD88584Q5DC_CURRENT_RATING_A (50.0f)
+#define CSD88584Q5DC_CURRENT_RATING_A real2param(50.0)
 
 /**
  * @brief On resistance.
  * @unit ohm
  */
-#define CSD88584Q5DC_RDSON_OHM (0.0017f)
+#define CSD88584Q5DC_RDSON_OHM real2param(0.0017)
 
 /**
  * @brief Single switch, dual switch, half bridge power block, etc.
@@ -71,19 +71,19 @@ extern "C"
  * @brief Maximum on resistance at the documented gate voltage.
  * @unit ohm
  */
-#define CSD88584Q5DC_RDSON_MAX_OHM (0.0f)
+#define CSD88584Q5DC_RDSON_MAX_OHM real2param(0.0)
 
 /**
  * @brief Gate voltage associated with the resistance value.
  * @unit V
  */
-#define CSD88584Q5DC_GATE_VOLTAGE_V (10.0f)
+#define CSD88584Q5DC_GATE_VOLTAGE_V real2param(10.0)
 
 /**
  * @brief Typical total gate charge.
  * @unit nC
  */
-#define CSD88584Q5DC_GATE_CHARGE_NC (0.0f)
+#define CSD88584Q5DC_GATE_CHARGE_NC real2param(0.0)
 
 /**
  * @brief Manufacturer package name.

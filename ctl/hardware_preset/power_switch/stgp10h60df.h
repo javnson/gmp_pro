@@ -48,19 +48,19 @@ extern "C"
  * @brief Drain-source or collector-emitter voltage rating.
  * @unit V
  */
-#define STGP10H60DF_VOLTAGE_RATING_V (600.0f)
+#define STGP10H60DF_VOLTAGE_RATING_V real2param(600.0)
 
 /**
  * @brief Current rating.
  * @unit A
  */
-#define STGP10H60DF_CURRENT_RATING_A (10.0f)
+#define STGP10H60DF_CURRENT_RATING_A real2param(10.0)
 
 /**
  * @brief On resistance.
  * @unit ohm
  */
-#define STGP10H60DF_RDSON_OHM (0.0f)
+#define STGP10H60DF_RDSON_OHM real2param(0.0)
 
 /**
  * @brief Single switch, dual switch, half bridge power block, etc.
@@ -71,19 +71,19 @@ extern "C"
  * @brief Maximum on resistance at the documented gate voltage.
  * @unit ohm
  */
-#define STGP10H60DF_RDSON_MAX_OHM (0.0f)
+#define STGP10H60DF_RDSON_MAX_OHM real2param(0.0)
 
 /**
  * @brief Gate voltage associated with the resistance value.
  * @unit V
  */
-#define STGP10H60DF_GATE_VOLTAGE_V (0.0f)
+#define STGP10H60DF_GATE_VOLTAGE_V real2param(0.0)
 
 /**
  * @brief Typical total gate charge.
  * @unit nC
  */
-#define STGP10H60DF_GATE_CHARGE_NC (0.0f)
+#define STGP10H60DF_GATE_CHARGE_NC real2param(0.0)
 
 /**
  * @brief Manufacturer package name.

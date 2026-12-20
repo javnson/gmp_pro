@@ -26,6 +26,8 @@
 
 原库的四个根级聚合索引分别为 `digital_power.h`、`dsa.h`、`intrinsic.h`、`motor_control.h`，在 C 层维护。`Vienna_rectifier.h`、`spwm3d_modulator.h`、`TLE4971A.h` 和 `TMCS1133.h` 是预留头。测试目录内的辅助文件不发布。无独立控制功能的 `kinematics` 目录不计入实现数。
 
+`generate.py` 只维护前五族的 149 组算法。表中 33 组预设是历史兼容接口，仍参加编译和数值回归。旧文件的生成说明只记录历史来源，请勿据此修改 C 文件重新提取常量。新硬件使用 [SDPE](../../SDPE_v2/README_CN.md) 在 `ctl/hardware_preset` 生成 C 和 C++17 输出，所有参数改动从模型源文件开始。
+
 ## 再生成与复查
 
 以下命令从仓库根目录运行。生成工具用 Python 3.10 以上版本、Clang 预处理器和 clang-format。复核环境使用 Python 3.13、Clang 17.0.3、clang-format 20.1.8、Doxygen 1.12.0。不同格式化器版本可能导致文本差异。编译已有生成物不要求安装生成依赖。

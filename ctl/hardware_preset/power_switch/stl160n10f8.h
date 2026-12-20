@@ -48,19 +48,19 @@ extern "C"
  * @brief Drain-source or collector-emitter voltage rating.
  * @unit V
  */
-#define STL160N10F8_VOLTAGE_RATING_V (100.0f)
+#define STL160N10F8_VOLTAGE_RATING_V real2param(100.0)
 
 /**
  * @brief Current rating.
  * @unit A
  */
-#define STL160N10F8_CURRENT_RATING_A (158.0f)
+#define STL160N10F8_CURRENT_RATING_A real2param(158.0)
 
 /**
  * @brief On resistance.
  * @unit ohm
  */
-#define STL160N10F8_RDSON_OHM (0.0027f)
+#define STL160N10F8_RDSON_OHM real2param(0.0027)
 
 /**
  * @brief Single switch, dual switch, half bridge power block, etc.
@@ -71,19 +71,19 @@ extern "C"
  * @brief Maximum on resistance at the documented gate voltage.
  * @unit ohm
  */
-#define STL160N10F8_RDSON_MAX_OHM (0.0032f)
+#define STL160N10F8_RDSON_MAX_OHM real2param(0.0032)
 
 /**
  * @brief Gate voltage associated with the resistance value.
  * @unit V
  */
-#define STL160N10F8_GATE_VOLTAGE_V (10.0f)
+#define STL160N10F8_GATE_VOLTAGE_V real2param(10.0)
 
 /**
  * @brief Typical total gate charge.
  * @unit nC
  */
-#define STL160N10F8_GATE_CHARGE_NC (0.0f)
+#define STL160N10F8_GATE_CHARGE_NC real2param(0.0)
 
 /**
  * @brief Manufacturer package name.

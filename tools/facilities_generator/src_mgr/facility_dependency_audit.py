@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import argparse
 import glob
-import json
 import os
 import re
 from pathlib import Path
+
+from framework_registry import load_registry
 
 
 CODE_SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp", ".inl", ".inc"}
@@ -36,8 +37,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_modules(registry: Path) -> dict[str, dict]:
-    data = json.loads(registry.read_text(encoding="utf-8"))
+def load_modules(registry: Path, repo: Path | None = None) -> dict[str, dict]:
+    data = load_registry(registry, repo)
     return {
         f"{root}|{key}": value
         for root, tree in data["modules"].items()
@@ -62,7 +63,10 @@ def registered_files(repo: Path, modules: dict[str, dict]):
                         normalized_relative = actual_relative.lower()
                         selected.add(normalized_relative)
                         actual_paths.setdefault(normalized_relative, actual_relative)
-                        owners.setdefault(normalized_relative, set()).add(key)
+                        # An SDPE mirror may also carry a standalone C schema helper.
+                        # Its owner remains the original control Facility.
+                        if not (module.get("sdpe_generated") and normalized_relative.startswith("ctl/component/")):
+                            owners.setdefault(normalized_relative, set()).add(key)
         files[key] = selected
     return owners, files, actual_paths
 
@@ -110,7 +114,7 @@ def find_cycles(modules: dict[str, dict]) -> set[tuple[str, ...]]:
 def main() -> int:
     args = parse_args()
     repo = args.repo.resolve()
-    modules = load_modules(args.registry.resolve())
+    modules = load_modules(args.registry.resolve(), repo)
     owners, files, actual_paths = registered_files(repo, modules)
     unresolved: set[tuple[str, str, str, str]] = set()
 

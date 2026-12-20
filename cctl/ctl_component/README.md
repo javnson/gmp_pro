@@ -1,5 +1,7 @@
 # C++17 control templates
 
+The `hardware_preset` subtree preserves historical APIs and calibration. Use [SDPE](../../tools/SDPE_v2/README.md) to maintain new hardware and include its generated `.h` or `.hpp` from `ctl/hardware_preset`.
+
 [中文](README_CN.md) · [Configurable C](../../ctl/component/readme.md) · [Float C](../../ctl/component_f/README.md) · [Test bench](../tb/ctl_component_test/README.md)
 
 Control algorithms live here. Simulation elements live in `cctl/component`. The paths mirror `ctl/component`. Include the repository root and select `float` (default) or `double` in the same translation unit.

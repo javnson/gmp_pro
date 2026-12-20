@@ -9,10 +9,15 @@ import sys
 import unicodedata
 from pathlib import Path
 
+from framework_registry import SDPE_C, SDPE_CPP, load_registry
+
 LOCATION = "${GMP_PRO_LOCATION}/"
 API = re.compile(r"\b(?:ctl_|gmp_)[a-zA-Z0-9_]+\b")
 MACRO = re.compile(r"^[ \t]*#\s*define\s+([A-Za-z_]\w*)", re.MULTILINE)
-LAYERS = {"ctl|component|": "c", "ctl|component_f|": "float", "cctl|ctl_component|": "cpp"}
+LAYERS = {
+    "ctl|component|": "c", "ctl|component_f|": "float", "cctl|ctl_component|": "cpp",
+    f"ctl|{SDPE_C}|": "c", f"ctl|{SDPE_CPP}|": "cpp",
+}
 
 
 def _layer(name):
@@ -26,7 +31,7 @@ def _normalize(text):
 def _header_terms(root, patterns):
     """Index local CTL headers only. Never traverse external macro paths."""
     for pattern in patterns:
-        if not pattern.startswith(LOCATION + "ctl/component/"):
+        if not pattern.startswith((LOCATION + "ctl/component/", LOCATION + "ctl/hardware_preset/")):
             continue
         for path in root.glob(pattern[len(LOCATION):]):
             if path.suffix.lower() != ".h" or not path.is_file():
@@ -55,10 +60,18 @@ class ModuleIndex:
             self.groups.setdefault(canonical, []).append(name)
             original = self.modules.get(canonical, data)
             if canonical not in symbols:
-                symbols[canonical] = tuple(_header_terms(Path(root), original.get("inc_patterns", [])))
+                patterns = original.get("inc_patterns", [])
+                symbols[canonical] = tuple(_header_terms(Path(root), patterns[:1] if original.get("sdpe_generated") else patterns))
             paths = [p.removeprefix(LOCATION) for field in ("inc_patterns", "src_patterns")
                      for p in data.get(field, [])]
+            if data.get("sdpe_generated"):
+                paths = paths[:1]
             exact = [name, name.rsplit("|", 1)[-1], *original.get("aliases", [])]
+            if data.get("sdpe_generated") and _layer(name) == "cpp":
+                typename = "gmp::hardware_preset::" + data["sdpe_type"]
+                exact.append(typename)
+                for member in data["sdpe_members"]:
+                    exact.extend([member, f"{typename}::{member}"])
             exact.extend(Path(p).name for p in paths)
             for path in paths:
                 if path.startswith("ctl/component/") and "*" in path:
@@ -146,11 +159,11 @@ def attach_search(app, parent):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("query", nargs="+", help="e.g. 双环, dq PI, sine_analyzer.h")
-    parser.add_argument("--variant", choices=LAYERS.values())
+    parser.add_argument("--variant", choices=sorted(set(LAYERS.values())))
     parser.add_argument("--json", action="store_true", help="emit machine-readable matches")
     args = parser.parse_args()
     here = Path(__file__).resolve().parent
-    registry = json.loads((here / "gmp_framework_dic.json").read_text(encoding="utf-8-sig"))
+    registry = load_registry(here / "gmp_framework_dic.json")
     index = ModuleIndex(registry, here.parents[2])
     matches = index.search(" ".join(args.query), args.variant)
     if args.json:

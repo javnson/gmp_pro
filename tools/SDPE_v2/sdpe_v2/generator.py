@@ -1,15 +1,16 @@
-"""C header generator for SDPE v2."""
+"""C and C++ hardware header generator for SDPE v2."""
 
 from __future__ import annotations
 
 import copy
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
+from .cpp import cpp_identifier, render_cpp_header
 from .library import SDPELibrary
-from .model import ComponentRef, HardwareEntity, HardwareSchema, SDPEError
+from .model import ComponentRef, HardwareEntity, HardwareSchema, HardwareValue, SDPEError
 from .project_requirements import load_project_requirements, private_hardware_directory
 from .util import c_literal, header_guard, macro_name, read_json, write_if_changed
 
@@ -103,39 +104,64 @@ class HeaderGenerator:
         else:
             lines.append(f"{marker}{define}")
 
-    def generate_entity_tree(self, entity_id: str, skip_system: bool = False) -> list[GeneratedFile]:
-        """Generate headers for an entity and every referenced non-inline child."""
+    def generate_entity_tree(
+        self, entity_id: str, skip_system: bool = False, *, language: str = "c", check: bool = False
+    ) -> list[GeneratedFile]:
+        """Generate the entity and referenced children, or report drift without writing."""
 
-        entity = self.library.entity(entity_id)
-        generated: list[GeneratedFile] = []
-        visited: set[str] = set()
+        return self._generate_entities([entity_id], skip_system, language, check)
+
+    def generate_all_entities(self, *, language: str = "c", check: bool = False) -> list[GeneratedFile]:
+        """Generate each public entity once. Project bindings retain the C default."""
+
+        return self._generate_entities(sorted(self.library.entity_files), False, language, check)
+
+    def _generate_entities(
+        self, ids: list[str], skip_system: bool, language: str, check: bool
+    ) -> list[GeneratedFile]:
+        if language not in {"c", "cpp", "both"}:
+            raise SDPEError(f"Unsupported hardware language: {language}")
+        nodes: dict[str, HardwareEntity] = {}
+        cpp_names: dict[str, str] = {}
 
         def walk(node: HardwareEntity) -> None:
-            if skip_system and self.is_system_entity(node):
+            if node.id in nodes or (skip_system and self.is_system_entity(node)):
                 return
             for comp in node.components.values():
                 if not comp.inline:
                     walk(comp.entity)
-            if not node.inline and node.id not in visited:
-                visited.add(node.id)
-                path = self.entity_header_path(node)
-                changed = write_if_changed(path, self.render_entity_header(node))
-                generated.append(GeneratedFile(path, changed))
+            if not node.inline:
+                if language != "c":
+                    name = cpp_identifier(node.id)
+                    other = cpp_names.setdefault(name, node.id)
+                    if other != node.id:
+                        raise SDPEError(f"Duplicate C++ type '{name}' for {node.id} and {other}.")
+                nodes[node.id] = node
 
-        walk(entity)
+        for entity_id in ids:
+            walk(self.library.entity(entity_id))
+
+        outputs: dict[Path, str] = {}
+        for node in nodes.values():
+            path = self.entity_header_path(node)
+            if language != "cpp":
+                outputs[path] = self.render_entity_header(node)
+            if language != "c":
+                outputs[path.with_suffix(".hpp")] = self.render_entity_cpp_header(node)
+
+        generated = []
+        for path, content in outputs.items():
+            if check:
+                changed = not path.is_file() or path.read_text(encoding="utf-8") != content
+            else:
+                changed = write_if_changed(path, content)
+            generated.append(GeneratedFile(path, changed))
         return generated
 
-    def generate_all_entities(self) -> list[GeneratedFile]:
-        """Generate all entity headers in the library."""
+    def render_entity_cpp_header(self, entity: HardwareEntity) -> str:
+        """Render a standalone, scalar-typed C++17 hardware description."""
 
-        generated: list[GeneratedFile] = []
-        seen: set[Path] = set()
-        for entity_id in sorted(self.library.entity_files):
-            for item in self.generate_entity_tree(entity_id):
-                if item.path not in seen:
-                    seen.add(item.path)
-                    generated.append(item)
-        return generated
+        return render_cpp_header(self, entity)
 
     def entity_header_path(self, entity: HardwareEntity) -> Path:
         """Return the output header path for an entity."""
@@ -358,31 +384,72 @@ class HeaderGenerator:
         if not schema.parameters:
             return
         lines.append("// Parameter macros")
-        for pname, pspec in schema.parameters.items():
-            found, value = self._entity_parameter_value(entity, pname, pspec.c_name)
-            if found:
-                pass
-            elif pspec.default is not None:
-                value = pspec.default
-            elif pspec.required:
-                raise SDPEError(f"Entity {entity.id} misses required parameter '{pname}'.")
-            else:
-                continue
-            macro = f"{prefix}_{pspec.c_name}"
-            desc = pspec.description or pname
-            modifier = self._entity_parameter_modifier(entity, pname, pspec.c_name)
-            self._append_doc_comment(lines, desc, pspec.unit)
-            self._append_config_macro(
-                lines,
-                macro,
-                self._format_parameter_value(value, pspec.value_format, entity, prefix, pspec.numeric_domain),
-                enabled=modifier["enabled"],
-                weak=modifier["weak"],
-            )
+        for item in self.parameter_values(entity, schema, prefix):
+            self._append_doc_comment(lines, item.description, item.unit)
+            value = self._apply_numeric_domain(item.expression, item.domain)
+            self._append_config_macro(lines, item.macro, value, item.enabled, item.weak)
             lines.append("")
 
+    def parameter_values(
+        self, entity: HardwareEntity, schema: HardwareSchema, prefix: str
+    ) -> Iterator[HardwareValue]:
+        """Resolve defaults, parameter aliases, units and numeric domains once."""
+
+        for pname, pspec in schema.parameters.items():
+            found, value = self._entity_parameter_value(entity, pname, pspec.c_name)
+            if not found:
+                if pspec.default is not None:
+                    value = pspec.default
+                elif pspec.required:
+                    raise SDPEError(f"Entity {entity.id} misses required parameter '{pname}'.")
+                else:
+                    continue
+            yield HardwareValue(
+                f"{prefix}_{pspec.c_name}",
+                self._format_parameter_value(value, pspec.value_format, entity, prefix),
+                pspec.description or pname,
+                pspec.unit,
+                domain=pspec.numeric_domain,
+                **self._entity_parameter_modifier(entity, pname, pspec.c_name),
+            )
+
+    def configured_values(
+        self, entity: HardwareEntity, schema: HardwareSchema, prefix: str
+    ) -> Iterator[HardwareValue]:
+        """Evaluate the preset's own selectors for backends without a C preprocessor."""
+
+        selected: dict[str, HardwareValue] = {}
+        for option, items in (
+            (False, [*schema.feature_macros, *entity.feature_macros]),
+            (True, [*schema.option_macros, *entity.option_macros]),
+        ):
+            for item in items:
+                key = item.get("macro")
+                if not key or not item.get("enabled", True):
+                    continue
+                value = str(item.get("value", "")).strip()
+                description = item.get("description") or key
+                selected[key] = HardwareValue(key, value or "1", description)
+                if option and re.fullmatch(r"[A-Za-z_]\w*", value):
+                    flag = f"{key}_{macro_name(value)}"
+                    selected[flag] = HardwareValue(flag, "1", description)
+                    selected[key] = HardwareValue(key, f'"{value}"', description)
+        for row in entity.conditional_macros:
+            selector = row.get("condition") or row.get("condition_macro") or row.get("selector")
+            if selector in selected:
+                for key, value in row.get("macros", {}).items():
+                    selected[key] = HardwareValue(key, str(value), f"Selected by {selector}.")
+        for param in self.parameter_values(entity, schema, prefix):
+            if not param.enabled:
+                continue
+            if param.weak and param.macro in selected:
+                param = replace(param, expression=selected[param.macro].expression)
+            selected[param.macro] = param
+        yield from selected.values()
+        yield from self.derived_values(schema, prefix)
+
     def _entity_parameter_modifier(self, entity: HardwareEntity, name: str, c_name: str) -> dict[str, bool]:
-        item = entity.parameter_macros.get(name, entity.parameter_macros.get(c_name, {}))
+        _, item = self._parameter_mapping_value(entity.parameter_macros, name, c_name)
         return {
             "enabled": bool(item.get("enabled", True)) if isinstance(item, dict) else True,
             "weak": bool(item.get("weak", False)) if isinstance(item, dict) else False,
@@ -449,11 +516,17 @@ class HeaderGenerator:
         if not schema.derived_macros:
             return
         lines.append("// Derived macros")
+        for item in self.derived_values(schema, prefix):
+            self._append_doc_comment(lines, item.description, item.unit)
+            lines.extend([f"#define {item.macro} {item.expression}", ""])
+
+    def derived_values(self, schema: HardwareSchema, prefix: str) -> Iterator[HardwareValue]:
+        """Bind derived expressions to an entity or an overridden slot."""
+
         for item in schema.derived_macros:
-            macro = f"{prefix}_{item.name}"
-            expr = self._format_expr(item.expr, prefix)
-            self._append_doc_comment(lines, item.description or item.name, item.unit)
-            lines.extend([f"#define {macro} {expr}", ""])
+            yield HardwareValue(
+                f"{prefix}_{item.name}", self._format_expr(item.expr, prefix), item.description or item.name, item.unit
+            )
 
     def _append_inline_components(self, lines: list[str], entity: HardwareEntity) -> None:
         inline_components = [comp for comp in entity.components.values() if comp.inline]
@@ -483,27 +556,32 @@ class HeaderGenerator:
     def _append_component_override_macros(
         self, lines: list[str], comp: ComponentRef, parent: HardwareEntity, parent_schema: HardwareSchema
     ) -> None:
+        lines.append(f"// Local overrides for {comp.slot}")
+        for item in self.override_values(comp, parent, parent_schema):
+            value = self._apply_numeric_domain(item.expression, item.domain)
+            lines.append(f"#define {item.macro} {value}")
+        lines.append("")
+
+    def override_values(
+        self, comp: ComponentRef, parent: HardwareEntity, parent_schema: HardwareSchema
+    ) -> Iterator[HardwareValue]:
+        """Resolve slot overrides without changing the shared child instance."""
+
         child_schema = self.library.schema(comp.entity.schema_id)
         parent_prefix = self.prefix(parent, parent_schema)
         slot_prefix = f"{parent_prefix}_{macro_name(comp.slot)}"
         child_prefix = self.prefix(comp.entity, child_schema)
-        lines.append(f"// Local overrides for {comp.slot}")
         for pname, pspec in child_schema.parameters.items():
             macro = f"{slot_prefix}_{pspec.c_name}"
             found_override, override_value = self._parameter_mapping_value(comp.overrides, pname, pspec.c_name)
             if found_override:
-                value = self._format_parameter_value(
-                    override_value, pspec.value_format, parent, parent_prefix, pspec.numeric_domain
-                )
+                value = self._format_parameter_value(override_value, pspec.value_format, parent, parent_prefix)
             else:
-                target = f"{child_prefix}_{pspec.c_name}"
-                value = target
-            lines.append(f"#define {macro} {value}")
-        for item in child_schema.derived_macros:
-            macro = f"{slot_prefix}_{item.name}"
-            expr = self._format_expr(item.expr, slot_prefix)
-            lines.append(f"#define {macro} {expr}")
-        lines.append("")
+                value = f"{child_prefix}_{pspec.c_name}"
+            # A reference already uses the child's numeric domain.
+            domain = pspec.numeric_domain if found_override else "raw"
+            yield HardwareValue(macro, value, pspec.description or pname, pspec.unit, domain=domain)
+        yield from self.derived_values(child_schema, slot_prefix)
 
     def _append_export_comments(self, lines: list[str], schema: HardwareSchema, prefix: str) -> None:
         if not schema.exports:
@@ -517,7 +595,7 @@ class HeaderGenerator:
         return expr.replace("{PREFIX}", prefix)
 
     def _format_parameter_value(
-        self, value: Any, value_format: str, entity: HardwareEntity, prefix: str, numeric_domain: str = "raw"
+        self, value: Any, value_format: str, entity: HardwareEntity, prefix: str
     ) -> str:
         formatted: str
         if isinstance(value, dict):
@@ -541,7 +619,7 @@ class HeaderGenerator:
                 formatted = c_literal(value, value_format)
         else:
             formatted = c_literal(value, value_format)
-        return self._apply_numeric_domain(formatted, numeric_domain)
+        return formatted
 
     def _apply_numeric_domain(self, value: str, numeric_domain: str) -> str:
         """Wrap a generated C expression at its declared numeric boundary."""
@@ -1048,59 +1126,13 @@ class HeaderGenerator:
             if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", value):
                 emit(f"{macro}_{macro_name(value)}", "true")
 
-        for pname, pspec in schema.parameters.items():
-            found, value = self._entity_parameter_value(entity, pname, pspec.c_name)
-            if not found:
-                if pspec.default is None:
-                    continue
-                value = pspec.default
-            formatted = self._format_parameter_value(
-                value, pspec.value_format, entity, prefix, pspec.numeric_domain
-            )
-            emit(f"{prefix}_{pspec.c_name}", formatted, pspec.description or pname)
-
-        for item in schema.derived_macros:
-            emit(f"{prefix}_{item.name}", self._format_expr(item.expr, prefix), item.description or item.name)
+        for item in self.configured_values(entity, schema, prefix):
+            emit(item.macro, self._apply_numeric_domain(item.expression, item.domain), item.description)
 
         for comp in entity.components.values():
             if comp.overrides:
-                self._append_component_override_matlab_macros(lines, comp, entity, schema, emitted, known_macros)
-
-    def _append_component_override_matlab_macros(
-        self,
-        lines: list[str],
-        comp: ComponentRef,
-        parent: HardwareEntity,
-        parent_schema: HardwareSchema,
-        emitted: set[str],
-        known_macros: set[str] | None = None,
-    ) -> None:
-        child_schema = self.library.schema(comp.entity.schema_id)
-        parent_prefix = self.prefix(parent, parent_schema)
-        slot_prefix = f"{parent_prefix}_{macro_name(comp.slot)}"
-        child_prefix = self.prefix(comp.entity, child_schema)
-
-        def emit(name: str, value: Any, description: str = "") -> None:
-            macro = macro_name(name)
-            if not macro or macro in emitted:
-                return
-            if description:
-                lines.append(f"% {description}")
-            lines.append(f"{macro} = {self._matlab_value(value, known_macros)};")
-            lines.append("")
-            emitted.add(macro)
-
-        for pname, pspec in child_schema.parameters.items():
-            found_override, override_value = self._parameter_mapping_value(comp.overrides, pname, pspec.c_name)
-            if found_override:
-                value = self._format_parameter_value(
-                    override_value, pspec.value_format, parent, parent_prefix, pspec.numeric_domain
-                )
-            else:
-                value = f"{child_prefix}_{pspec.c_name}"
-            emit(f"{slot_prefix}_{pspec.c_name}", value, pspec.description or pname)
-        for item in child_schema.derived_macros:
-                emit(f"{slot_prefix}_{item.name}", self._format_expr(item.expr, slot_prefix), item.description or item.name)
+                for item in self.override_values(comp, entity, schema):
+                    emit(item.macro, self._apply_numeric_domain(item.expression, item.domain), item.description)
 
     def _project_matlab_macro_names(self, data: dict[str, Any]) -> set[str]:
         names = {self.project_metadata_macro(data, "SDPE_PROJECT_ID")}

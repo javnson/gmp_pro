@@ -39,60 +39,60 @@ extern "C"
  * @brief Nominal tank resonant frequency.
  * @unit Hz
  */
-#define DIOSCURI_CLLLC_TANK_RESONANT_FREQUENCY_HZ (100000.0f)
+#define DIOSCURI_CLLLC_TANK_RESONANT_FREQUENCY_HZ real2param(100000.0)
 
 /**
  * @brief Transformer magnetizing inductance.
  * @unit H
  */
-#define DIOSCURI_CLLLC_TANK_MAGNETIZING_INDUCTANCE_H (120e-6f)
+#define DIOSCURI_CLLLC_TANK_MAGNETIZING_INDUCTANCE_H real2param(120e-6)
 
 /**
  * @brief Primary-side resonant inductance.
  * @unit H
  */
-#define DIOSCURI_CLLLC_TANK_PRIMARY_RESONANT_INDUCTANCE_H (20e-6f)
+#define DIOSCURI_CLLLC_TANK_PRIMARY_RESONANT_INDUCTANCE_H real2param(20e-6)
 
 /**
  * @brief Secondary-side resonant inductance.
  * @unit H
  */
-#define DIOSCURI_CLLLC_TANK_SECONDARY_RESONANT_INDUCTANCE_H (20e-6f)
+#define DIOSCURI_CLLLC_TANK_SECONDARY_RESONANT_INDUCTANCE_H real2param(20e-6)
 
 /**
  * @brief Primary-side resonant capacitance.
  * @unit F
  */
-#define DIOSCURI_CLLLC_TANK_PRIMARY_RESONANT_CAPACITANCE_F (120e-9f)
+#define DIOSCURI_CLLLC_TANK_PRIMARY_RESONANT_CAPACITANCE_F real2param(120e-9)
 
 /**
  * @brief Secondary-side resonant capacitance.
  * @unit F
  */
-#define DIOSCURI_CLLLC_TANK_SECONDARY_RESONANT_CAPACITANCE_F (120e-9f)
+#define DIOSCURI_CLLLC_TANK_SECONDARY_RESONANT_CAPACITANCE_F real2param(120e-9)
 
 /**
  * @brief Transformer secondary-to-primary turns ratio.
  */
-#define DIOSCURI_CLLLC_TANK_TRANSFORMER_RATIO_NS_NP (1.0f)
+#define DIOSCURI_CLLLC_TANK_TRANSFORMER_RATIO_NS_NP real2param(1.0)
 
 /**
  * @brief Output capacitance.
  * @unit F
  */
-#define DIOSCURI_CLLLC_TANK_OUTPUT_CAPACITANCE_F (440e-6f)
+#define DIOSCURI_CLLLC_TANK_OUTPUT_CAPACITANCE_F real2param(440e-6)
 
 /**
  * @brief Minimum supported load resistance.
  * @unit ohm
  */
-#define DIOSCURI_CLLLC_TANK_MINIMUM_LOAD_RESISTANCE_OHM (10.0f)
+#define DIOSCURI_CLLLC_TANK_MINIMUM_LOAD_RESISTANCE_OHM real2param(10.0)
 
 /**
  * @brief Aggregate resonant-tank series resistance used by the plant model.
  * @unit ohm
  */
-#define DIOSCURI_CLLLC_TANK_TANK_ESR_OHM (0.1f)
+#define DIOSCURI_CLLLC_TANK_TANK_ESR_OHM real2param(0.1)
 
 // Logical exports
 // resonant_frequency: DIOSCURI_CLLLC_TANK_RESONANT_FREQUENCY_HZ

@@ -42,31 +42,31 @@ extern "C"
  * @brief Nominal measurable voltage.
  * @unit V
  */
-#define LVFB_VDIV_150V_RATED_VOLTAGE_V (150.0f)
+#define LVFB_VDIV_150V_RATED_VOLTAGE_V real2param(150.0)
 
 /**
  * @brief Output bias voltage.
  * @unit V
  */
-#define LVFB_VDIV_150V_BIAS_V (0.0f)
+#define LVFB_VDIV_150V_BIAS_V real2param(0.0)
 
 /**
  * @brief Voltage sensor sensitivity.
  * @unit V/V
  */
-#define LVFB_VDIV_150V_SENSITIVITY_V_PER_V (0.016129f)
+#define LVFB_VDIV_150V_SENSITIVITY_V_PER_V real2param(0.016129)
 
 /**
  * @brief Equivalent input resistance.
  * @unit ohm
  */
-#define LVFB_VDIV_150V_INPUT_RESISTANCE_OHM (915000.0f)
+#define LVFB_VDIV_150V_INPUT_RESISTANCE_OHM real2param(915000.0)
 
 /**
  * @brief Small-signal sensing bandwidth.
  * @unit Hz
  */
-#define LVFB_VDIV_150V_BANDWIDTH_HZ (0.0f)
+#define LVFB_VDIV_150V_BANDWIDTH_HZ real2param(0.0)
 
 // Derived macros
 /**

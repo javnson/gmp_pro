@@ -1,6 +1,7 @@
 """Generate native C++17 control templates and the float-only C include surface.
 
-The canonical formulas live in ctl/component. This tool uses a C preprocessor
+Hardware presets are owned by tools/SDPE_v2. The canonical control formulas
+live in ctl/component. This tool uses a C preprocessor
 for the portable floating profile, then parses C declarations, assigns external
 definitions to their declaring header and emits class-scoped, scalar-typed APIs.
 The target application does not need Python, a preprocessor or a generator.
@@ -48,8 +49,6 @@ STDLIB = (
 )
 EXCLUDED = {
     "digital_power/inv/Vienna_rectifier.h": "reserved header",
-    "hardware_preset/current_sensor/TLE4971A.h": "reserved header",
-    "hardware_preset/current_sensor/TMCS1133.h": "reserved header",
     "interface/spwm3d_modulator.h": "reserved header",
 }
 OPS = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
@@ -95,10 +94,6 @@ def prepare(compiler, tmp, paths, workers):
     def preprocess(name):
         file = CTL / name
         source = f"#include <ctl/component/{name}>\n"
-        if name.startswith("hardware_preset/"):
-            for key in sorted(set(re.findall(r"^\s*#\s*define[ \t]+(\w+)[ \t]+\S", read(file), re.M))):
-                if not key.startswith(("MY_", "__")) or name.endswith(("_TMPL.h", "_template.h")):
-                    source += f"#ifdef {key}\nGMP_PRESET__{key} {key}\n#endif\n"
         if name.lower().endswith(".h"):
             # A function-like macro does not appear in the parsed C declarations.
             # Instantiate its original expression once under a lowercase API.
@@ -140,7 +135,6 @@ def prepare(compiler, tmp, paths, workers):
         )
         out = result.stdout.decode("utf8", errors="replace")
         chunks = defaultdict(list)
-        presets = {}
         owner = ""
         for line in out.splitlines():
             if line.startswith("#"):
@@ -154,11 +148,7 @@ def prepare(compiler, tmp, paths, workers):
                     else:
                         owner = ""
                 continue
-            if line.startswith("GMP_PRESET__"):
-                parts = line.split(maxsplit=1)
-                if len(parts) == 2:
-                    presets[parts[0][12:].lower()] = parts[1]
-            elif owner and line.strip():
+            if owner and line.strip():
                 chunks[owner].append(line.rstrip())
         return (
             name,
@@ -166,21 +156,18 @@ def prepare(compiler, tmp, paths, workers):
             list(chunks),
             "\n".join(chunks[MATH]) if name == "intrinsic/complex/dq_pi.h" else "",
             result.stderr.decode("utf8", errors="replace") if result.returncode else "",
-            presets,
         )
 
-    contents, includes, errors, constants = {}, {}, {}, {}
+    contents, includes, errors = {}, {}, {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for name, code, deps, math, err, preset in pool.map(preprocess, paths):
-            if preset:
-                constants[name] = preset
+        for name, code, deps, math, err in pool.map(preprocess, paths):
             contents[name] = code
             includes[name] = deps
             if err:
                 errors[name] = err
             if math:
                 contents[MATH] = math
-    return contents, includes, errors, constants
+    return contents, includes, errors
 
 
 @dataclass
@@ -432,9 +419,10 @@ def main():
         f.relative_to(CTL).as_posix()
         for f in CTL.rglob("*")
         if f.suffix.lower() in (".h", ".c") and "tests" not in f.parts and f.is_file()
+        and "hardware_preset" not in f.relative_to(CTL).parts
     )
     with TemporaryDirectory(dir=work) as temp:
-        contents, includes, err, constants = prepare(args.compiler, Path(temp), paths, args.jobs)
+        contents, includes, err = prepare(args.compiler, Path(temp), paths, args.jobs)
     emit(work / "errors.json", json.dumps(err, indent=2))
     emit(work / "pre.json", json.dumps([contents, includes], indent=2))
     if err:
@@ -445,31 +433,6 @@ def main():
         if name in EXCLUDED or (name.lower().endswith(".h") and "/" not in name):
             contents.pop(name)
     units, unused = pair(contents, includes)
-    emit(work / "presets.json", json.dumps(constants, indent=2))
-    for name, entries in constants.items():
-        if name not in units:
-            continue
-        for key, value in entries.items():
-            value = value.replace("(float)", "(CtlScalar)")
-            if key.startswith("current_distribution_lut_"):
-                units[name].blocks = [
-                    (kind, body.replace("inline static const ", "inline static constexpr "))
-                    for kind, body in units[name].blocks
-                ]
-            if (
-                key == "current_distribution_lut_size"
-                or value.startswith('"')
-                or re.fullmatch(r"[\(\)\s\d+-]+", value)
-            ):
-                decl = f"inline static constexpr auto {key} = {value};"
-            elif key == "current_distribution_lut_step" or not re.search(
-                r"\b[A-Za-z_]\w*", value.replace("(CtlScalar)", "")
-            ):
-                decl = f"inline static constexpr CtlScalar {key} = static_cast<CtlScalar>({value});"
-            else:
-                # Preserve opaque external identifiers as metadata; never guess numeric codes.
-                decl = f"inline static constexpr const char* {key}_expression = {json.dumps(value)};"
-            units[name].add("constant", [], decl)
     index = generate_units(units)
     # This retired implementation contains no active functions, only an
     # unused table of excitation angles. New unpaired sources are errors.
@@ -534,6 +497,8 @@ def main():
         for p in d.rglob("*")
         if p.is_file()
         and p.suffix.lower() in (".h", ".hpp")
+        # Old preset snapshots retain their original path and historical file banner.
+        and "hardware_preset" not in p.relative_to(d).parts
         and p not in generated
         and BANNERS.strip() in read(p)
     ]

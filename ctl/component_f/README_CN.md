@@ -1,5 +1,7 @@
 # 单精度 C 控制组件
 
+本目录下的 `hardware_preset` 只保留历史接口和原标定。请在 [SDPE](../../tools/SDPE_v2/README_CN.md) 维护新硬件，并从 `ctl/hardware_preset` 引用生成的 `.h` 或 `.hpp`。
+
 [English](README.md) · [原始 C](../component/readme_cn.md) · [C++17](../../cctl/ctl_component/README_CN.md) · [数值测试](../../cctl/tb/ctl_component_test/README_CN.md)
 
 此目录提供与 `ctl/component` 相同的相对路径和 C 函数名。`ctrl_gt` 和 `parameter_gt` 都固定为 `float`。包装头先校验数值配置，再引入原始 C 声明。控制公式和具名 C 实现只有一份。

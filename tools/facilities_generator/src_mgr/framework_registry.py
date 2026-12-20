@@ -2,6 +2,72 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
+
+
+SDPE_C = "hardware_preset"
+SDPE_CPP = "hardware_preset_cpp"
+SDPE_PREFIXES = (SDPE_C + "|", SDPE_CPP + "|")
+
+
+def load_registry(path: Path, repo: Path | None = None) -> dict:
+    """Expose the hardware presets actually generated in this checkout, including ignored boards."""
+    registry = json.loads(path.read_text(encoding="utf-8-sig"))
+    if directory := registry.get("sdpe_presets"):
+        _add_presets(registry["modules"]["ctl"], Path(repo or path.resolve().parents[3]), directory)
+    return registry
+
+
+def _add_presets(modules, repo, directory):
+    """One Facility per generated entity and language. C++ does not depend on its C counterpart."""
+    location = "${GMP_PRO_LOCATION}/"
+    folder = repo / directory
+    files = {
+        path.relative_to(repo).as_posix(): path
+        for path in sorted(folder.glob("*/*"))
+        if path.suffix in (".h", ".hpp") and path.is_file()
+    }
+
+    def key(path):
+        layer = SDPE_CPP if path.suffix == ".hpp" else SDPE_C
+        return f"{layer}|{path.parent.name}|{path.stem}"
+
+    for relative, path in files.items():
+        cpp = path.suffix == ".hpp"
+        body = path.read_text(encoding="utf-8-sig", errors="replace")
+        brief = re.search(r"@brief\s+([^\n]+)", body)
+        entry = {
+            "type": "module", "sdpe_generated": True,
+            "description": f"SDPE {'C++17' if cpp else 'C'} | " + (brief[1].strip() if brief else path.stem),
+            "src_patterns": [], "inc_patterns": [location + relative], "inc_dirs": [location],
+            "help_docs": [location + "tools/SDPE_v2/README.md", location + "tools/SDPE_v2/README_CN.md"],
+            "depends_on": [],
+        }
+        if cpp:
+            typename = re.search(r"\bstruct\s+([A-Za-z_]\w*)\s*\{", body)
+            entry["sdpe_type"] = typename[1] if typename else path.stem
+            entry["sdpe_members"] = re.findall(r"\bconstexpr\s+auto\s+([A-Za-z_]\w*)\s*=", body)
+            if Path(relative).with_suffix(".h").as_posix() in files:
+                entry["variant_of"] = "ctl|" + key(path.with_suffix(".h"))
+        else:
+            deps = set()
+            for include in re.findall(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', body, re.MULTILINE):
+                if include.startswith(directory + "/"):
+                    deps.add("ctl|" + key(Path(include)))
+                elif include in (
+                    "ctl/component/hardware_preset/inverter_3ph/inverter_3ph_general.h",
+                    "ctl/component/motor_control/consultant/unit_consultant.h",
+                ):
+                    # Both schema helpers are standalone. Their legacy owners would
+                    # pull unrelated boards and platform services into the mirror.
+                    entry["inc_patterns"].append(location + include)
+            if re.search(r"^\s*#\s*define\s+.*\breal2(?:param|ctrl)\s*\(", body, re.MULTILINE):
+                deps.add("ctl|math_block|_internal")
+            entry["depends_on"] = sorted(deps)
+        modules[key(path)] = entry
+
 
 class RegistrySelectionError(ValueError):
     """Raised when a project selects an invalid Facility module graph."""

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from framework_project_discovery import exclude_git_ignored
-from framework_registry import RegistrySelectionError, resolve_selected_modules
+from framework_registry import load_registry, RegistrySelectionError, resolve_selected_modules
 
 def get_macros(dic_path):
     """Load custom macros without mixing in process environment variables."""
@@ -93,8 +93,7 @@ def generate_project(proj_dir, dry_run=False, runner=subprocess.run):
 
     registry_path = Path(__file__).with_name("gmp_framework_dic.json")
     try:
-        with registry_path.open("r", encoding="utf-8") as stream:
-            registry = json.load(stream)
+        registry = load_registry(registry_path)
         with project_config.open("r", encoding="utf-8") as stream:
             local_config = json.load(stream)
         resolve_selected_modules(registry, local_config)

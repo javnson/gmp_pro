@@ -2,6 +2,8 @@ import json
 import copy
 from pathlib import Path
 
+from framework_registry import load_registry
+
 class FrameworkDataModel:
     def __init__(self, gmp_location, json_path):
         self.gmp_location = gmp_location
@@ -38,6 +40,8 @@ class FrameworkDataModel:
         Returns: (Icon_String, Status_Description)
         """
         # [核心改动]：接收 mod_key，遇到内部包直接给予最高绿灯通行
+        if mod_data.get("sdpe_generated"):
+            return "⚙", "SDPE generated (verification tracked separately)"
         if mod_key.endswith("_internal") and mod_data.get("variant_of"):
             return "⚙", "Shared implementation (verification tracked separately)"
         if mod_key.endswith("_internal"):
@@ -60,10 +64,9 @@ class FrameworkDataModel:
             self.registry.clear()
             self.registry.update({"roots": ["core", "ctl", "cctl", "csp", "vctl"], "modules": {}, "macros": {}})
         else:
-            with open(self.json_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                self.registry.clear()
-                self.registry.update(data)
+            data = load_registry(self.json_path, Path(self.gmp_location))
+            self.registry.clear()
+            self.registry.update(data)
                 
         if "macros" not in self.registry:
             self.registry["macros"] = {}
@@ -78,20 +81,27 @@ class FrameworkDataModel:
                 mod_data.setdefault("help_docs", [])
                 mod_data.setdefault("depends_on", [])
                 # 传入 mod_key
-                self.inject_default_tasks(mod_key, mod_data)
+                if not mod_data.get("sdpe_generated"):
+                    self.inject_default_tasks(mod_key, mod_data)
 
         self.ensure_internals()
 
     def save(self):
         self.json_path.parent.mkdir(parents=True, exist_ok=True)
+        # Generated SDPE entries are read-only views of this checkout, not
+        # persistent dictionary entries. Never write them back as regular modules.
+        modules = {root: {key: item for key, item in entries.items() if not item.get("sdpe_generated")}
+                   for root, entries in self.registry["modules"].items()}
         with open(self.json_path, 'w', encoding='utf-8') as f:
-            json.dump(self.registry, f, indent=4, ensure_ascii=False)
+            json.dump(dict(self.registry, modules=modules), f, indent=4, ensure_ascii=False)
 
     def ensure_internals(self):
         changed = False
         for root_name, modules in self.registry.get("modules", {}).items():
             folders = set()
-            for mod_key in modules.keys():
+            for mod_key, data in modules.items():
+                if data.get("sdpe_generated"):
+                    continue
                 parts = mod_key.split('|')
                 for i in range(1, len(parts)):
                     folders.add('|'.join(parts[:i]))

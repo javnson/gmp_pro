@@ -149,7 +149,7 @@ extern "C"
 /**
  * @brief Phase voltage sensor model.
  */
-#define HARMONIA_3PH_LC_FILTER_VOLTAGE_SENSOR_MODEL ResDiv + AMC1350 + TLV9061
+#define HARMONIA_3PH_LC_FILTER_VOLTAGE_SENSOR_MODEL "ResDiv + AMC1350 + TLV9061"
 
 /**
  * @brief Calculated phase voltage sense gain.
@@ -160,7 +160,7 @@ extern "C"
 /**
  * @brief Phase current sensor model.
  */
-#define HARMONIA_3PH_LC_FILTER_CURRENT_SENSOR_MODEL Infineon TLE4971A025
+#define HARMONIA_3PH_LC_FILTER_CURRENT_SENSOR_MODEL "Infineon TLE4971A025"
 
 /**
  * @brief Phase current sensor sensitivity.

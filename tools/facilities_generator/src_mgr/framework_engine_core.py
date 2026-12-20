@@ -1,5 +1,5 @@
 import os
-import json
+from framework_registry import load_registry
 from pathlib import Path
 
 class FrameworkEngine:
@@ -10,8 +10,7 @@ class FrameworkEngine:
         
         # 加载字典
         if self.json_path.exists():
-            with open(self.json_path, 'r', encoding='utf-8') as f:
-                self.registry = json.load(f)
+            self.registry = load_registry(self.json_path, self.gmp_location)
         else:
             print(f"[错误] 找不到字典文件: {self.json_path}")
 

@@ -709,7 +709,7 @@ class SDPEPage(QWidget):
             self.show_code.setEnabled(False)
             self.show_matlab.setEnabled(False)
 
-        toolbar = QToolBar(title)
+        toolbar = self.panel_toolbar = QToolBar(title)
         toolbar.addWidget(QLabel(title))
         toolbar.addSeparator()
         toolbar.addWidget(self.show_items)
@@ -1661,6 +1661,17 @@ class EntityPage(SDPEPage):
 
     def __init__(self, window: "MainWindow"):
         super().__init__(window, "Entity Instance", has_code=True)
+        self.header_language = QComboBox()
+        self.header_language.addItem("C (.h)", "c")
+        self.header_language.addItem("C++ (.hpp)", "cpp")
+        self.header_language.addItem("C and C++", "both")
+        self.header_language.setAccessibleName("Entity header language")
+        self.header_language.setToolTip("Preview the current form. Generation uses the saved entity and its components.")
+        self.header_language.currentIndexChanged.connect(lambda _index: self.refresh_header_preview())
+        self.panel_toolbar.addSeparator()
+        self.panel_toolbar.addWidget(QLabel("Header "))
+        self.panel_toolbar.addWidget(self.header_language)
+
         self.id_edit = QLineEdit()
         self.schema_combo = QComboBox()
         self.name_edit = QLineEdit()
@@ -1766,6 +1777,7 @@ class EntityPage(SDPEPage):
         save_all = QPushButton("Save All")
         save_all.clicked.connect(self.save_all)
         generate = QPushButton("Generate entity header")
+        generate.setToolTip("Generate the saved entity and its components. Save edits first to include them.")
         generate.clicked.connect(self.generate_header)
         preview_header = QPushButton("Preview header")
         preview_header.clicked.connect(self.preview_header)
@@ -1905,10 +1917,7 @@ class EntityPage(SDPEPage):
         load_option_set_table(self.option_sets, data.get("option_sets", {}))
         self.load_conditional_macros(data.get("conditional_macros", []))
         self.set_professional_text(pretty_json(data))
-        try:
-            self.set_code_text(self.generator().render_entity_header(entity), reveal=False)
-        except Exception as exc:
-            self.code_panel.setPlainText(f"// Failed to render entity header preview:\n// {exc}")
+        self.refresh_header_preview()
         self.loading = False
         if not self.restoring_undo:
             self.reset_undo_history(self.collect_current_data() or data)
@@ -1964,7 +1973,7 @@ class EntityPage(SDPEPage):
 
     def entity_parameter_modifier(self, data: dict[str, Any], name: str, c_name: str) -> dict[str, bool]:
         modifiers = data.get("parameter_macros", {})
-        item = modifiers.get(name, modifiers.get(c_name, {})) if isinstance(modifiers, dict) else {}
+        item = parameter_value_by_name(modifiers, name, c_name) if isinstance(modifiers, dict) else {}
         return {
             "enabled": bool(item.get("enabled", True)) if isinstance(item, dict) else True,
             "weak": bool(item.get("weak", False)) if isinstance(item, dict) else False,
@@ -2286,24 +2295,55 @@ class EntityPage(SDPEPage):
             self.out_dir.setText(selected)
 
     def generator(self) -> HeaderGenerator:
-        return self.window.generator(Path(self.out_dir.text()))
+        # Respect Header Output for the entire entity tree, including system children.
+        # The project page still resolves system includes from the configured installation.
+        root = Path(self.out_dir.text()).resolve()
+        generator = self.window.generator(root)
+        generator.system_out_dir = root
+        return generator
 
     def preview_header(self) -> None:
+        self.commit_active_cell_editor()
+        self.refresh_header_preview(reveal=True)
+
+    def refresh_header_preview(self, *, reveal: bool = False) -> None:
+        """Refresh the selected header format without opening a hidden pane on language changes."""
+        if not self.current_id:
+            return
         try:
-            data = self.collect_current_data()
-            if data is None:
-                return
-            entity = HardwareEntity.from_json(data, self.path_for_id(self.current_id))
-            self.window.library._resolve_components(
-                entity, self.window.library._merge_default_components(entity, data.get("components", {}))
-            )
-            self.set_code_text(self.generator().render_entity_header(entity))
+            if self.current_id in self.dirty_ids or self.current_id not in self.window.library.entity_files:
+                data = self.collect_current_data()
+                if data is None:
+                    return
+                entity = HardwareEntity.from_json(data, self.path_for_id(self.current_id))
+                self.window.library._resolve_components(
+                    entity, self.window.library._merge_default_components(entity, data.get("components", {}))
+                )
+            else:
+                entity = self.window.library.entity(self.current_id)
+            generator = self.generator()
+            language = self.header_language.currentData()
+            if language == "cpp":
+                text = generator.render_entity_cpp_header(entity)
+            elif language == "both":
+                name = generator.entity_header_path(entity).name
+                text = (
+                    f"// C: {name}\n{generator.render_entity_header(entity)}\n"
+                    f"// C++: {Path(name).with_suffix('.hpp')}\n{generator.render_entity_cpp_header(entity)}"
+                )
+            else:
+                text = generator.render_entity_header(entity)
+            self.set_code_text(text, reveal=reveal)
         except Exception as exc:  # pragma: no cover - GUI guard.
-            self.error(str(exc))
+            self.code_panel.setPlainText(f"// Failed to render entity header preview:\n// {exc}")
+            if reveal:
+                self.error(str(exc))
 
     def generate_header(self) -> None:
+        if not self.current_id:
+            return
         try:
-            files = self.generator().generate_entity_tree(self.current_id)
+            files = self.generator().generate_entity_tree(self.current_id, language=self.header_language.currentData())
             self.message("Generated", "\n".join(str(item.path) for item in files))
         except Exception as exc:  # pragma: no cover - GUI guard.
             self.error(str(exc))
@@ -5852,13 +5892,14 @@ def main(argv: list[str] | None = None) -> int:
     generation_section = "local_generation" if args.mode == "project" else "global_generation"
     generation_cfg = settings.get(generation_section, {})
     system_cfg = settings.get("system_hardware", {})
+    default_output = settings.get("gui", {}).get("default_out", ROOT / "build_gui_pyqt")
     window = MainWindow(
         library_root,
         mode=args.mode,
         schema_dirs=schema_dirs,
         entity_dirs=entity_dirs,
         project_dirs=[path.resolve() for path in args.projects] if args.projects else None,
-        default_output_dir=args.out.resolve() if args.out else expand_settings_path(settings.get("gui", {}).get("default_out", ROOT / "build_gui_pyqt")),
+        default_output_dir=args.out.resolve() if args.out else expand_settings_path(default_output),
         include_prefix=str(generation_cfg.get("include_prefix", "ctl/component")),
         include_mode=str(generation_cfg.get("include_mode", "prefixed")),
         project_subdir=str(generation_cfg.get("project_subdir", "project")),
@@ -5868,6 +5909,10 @@ def main(argv: list[str] | None = None) -> int:
         settings_path=args.settings.resolve(),
         theme=str(settings.get("gui", {}).get("theme", "system")),
     )
+    if not args.out and not explicit_library and args.mode != "project" and generation_cfg.get("out"):
+        for page in window.pages:
+            if isinstance(page, EntityPage):
+                page.out_dir.setText(str(expand_settings_path(generation_cfg["out"])))
     window.show()
     return app.exec()
 

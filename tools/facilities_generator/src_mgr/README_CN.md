@@ -25,6 +25,22 @@ python framework_module_search.py cctl/ctl_component/intrinsic/complex/dq_pi.hpp
 
 选用 CSP 或显式依赖 core 服务时，工程使用完整 GMP 平台配置。float 目标需定义 `GMP_COMPONENT_F_USE_PLATFORM`，将 `SPECIFY_CTRL_GT_TYPE` 和 `SPECIFY_PARAMETER_GT_TYPE` 均设为 `USING_FLOAT_FPU`。两种实现的 `dsa_dl_scope` 均需要 `xplt.config.h`、Data Link 核心服务及平台临界区等接口。C++ 版本只链接核心支持源，控制算法在模板内实现。独立采集可选 `dsa_scope`。
 
+## SDPE 硬件预设
+
+SDPE 生成的头文件保留在 `ctl/hardware_preset/<family>/`。资源管理器加载时扫描实际存在的文件。新检出的仓库若缺少预设，请在配置好 `GMP_PRO_LOCATION` 后运行 `ctl/hardware_preset/gmp_sdpe_generate_all.bat`，然后重新打开资源管理器。重新生成会更新全局头文件，应先检查本地修改。
+
+在两套 GUI 中按 **Ctrl+F** 搜索实体名，例如 `gmp_harmonia_3ph_lc_filter`。**Variants** 在已生成的 C 和 C++17 入口间切换。命令行也可执行以下查询。
+
+```powershell
+python framework_module_search.py gmp_harmonia_3ph_lc_filter --variant c
+python framework_module_search.py gmp::hardware_preset::gmp_harmonia_3ph_lc_filter --variant cpp
+```
+
+- `ctl|hardware_preset|grid_lc_filter|gmp_harmonia_3ph_lc_filter` 导出 C 预设及子件。若宏使用 `real2param`，请按项目数值配置先包含 GMP 数学头。
+- `ctl|hardware_preset_cpp|grid_lc_filter|gmp_harmonia_3ph_lc_filter` 仅导出独立的同名 `.hpp`，支持 `gmp::hardware_preset::gmp_harmonia_3ph_lc_filter<double>`。默认类型为 `float`。
+
+预设条目由 SDPE 管理，开发者 GUI 中只读。原 `ctl/component`、`ctl/component_f`、`cctl/ctl_component` 下的兼容预设仍可通过旧路径选取。
+
 ## 维护方法
 
 1. 在 `gmp_framework_dic.json` 中维护 C 条目的头文件、源文件、依赖和可选 `aliases`。ADC、DAC 和 PWM 的共用实现由接口内部包持有。四个聚合头在 `ctl|component|index` 单独登记，选择单个模块不会导出整个族。

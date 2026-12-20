@@ -1,5 +1,7 @@
 # C++17 控制器模板
 
+本目录下的 `hardware_preset` 只保留历史接口和原标定。请在 [SDPE](../../tools/SDPE_v2/README_CN.md) 维护新硬件，并从 `ctl/hardware_preset` 引用生成的 `.h` 或 `.hpp`。
+
 [English](README.md) · [原始 C](../../ctl/component/readme_cn.md) · [单精度 C](../../ctl/component_f/README_CN.md) · [数值测试](../tb/ctl_component_test/README_CN.md)
 
 `cctl/component` 放置仿真元件。本目录放置控制算法，路径对应 `ctl/component`。模板默认参数为 `float`，可显式选用 `double`。一个实例的控制状态、系数和控制运算采用相同精度。ADC、PWM 计数和枚举保留整数类型。类型别名 `real_gt` 和可变参数提升使用 double。

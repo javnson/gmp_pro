@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 from framework_module_search import attach_search
-from framework_registry import resolve_selected_modules
+from framework_registry import load_registry, resolve_selected_modules
 
 CHECKED = "☑ "
 UNCHECKED = "☐ "
@@ -51,6 +51,8 @@ class FrameworkUserGUI:
     # ================= Status Logic & Path Resolution =================
     def get_module_status(self, mod_key, mod_data):
         """Calculate module maturity level for user display"""
+        if mod_data.get("sdpe_generated"):
+            return "⚙", "SDPE generated (verification tracked separately)"
         if mod_key.endswith("_internal") and mod_data.get("variant_of"):
             return "⚙", "Shared implementation (verification tracked separately)"
         if mod_key.endswith("_internal"):
@@ -106,8 +108,7 @@ class FrameworkUserGUI:
             self.root.destroy()
             return
         try:
-            with open(self.global_dic_path, 'r', encoding='utf-8') as f:
-                self.registry = json.load(f)
+            self.registry = load_registry(self.global_dic_path, Path(self.gmp_location))
         except Exception as e:
             messagebox.showerror("Read Error", f"Failed to parse global dictionary: {e}")
 
