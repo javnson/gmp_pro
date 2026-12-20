@@ -2,11 +2,156 @@
 /**
  * @file sag_swell.h
  * @brief Provides a detector for voltage sag and swell events on a sinusoidal signal.
- * @details Float C profile of ctl/component/intrinsic/protection/sag_swell.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_voltage_event_detector(), ctl_clear_voltage_event_detector(), ctl_step_voltage_event_detector()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/protection/sag_swell.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/protection/sag_swell.h>
+#include "../../detail/control_math.h"
+#include "../discrete/discrete_sogi.h"
+
+/**
+ * @brief Enumeration for the detected fault status.
+ */
+typedef enum
+{
+    /**
+     * @brief No fault detected.
+     */
+    VOLTAGE_EVENT_OK = 0,
+    /**
+     * @brief A voltage sag event is active.
+     */
+    VOLTAGE_EVENT_SAG = 1,
+    /**
+     * @brief A voltage swell event is active.
+     */
+    VOLTAGE_EVENT_SWELL = 2,
+} ctl_voltage_event_status_t;
+
+/**
+ * @brief Data structure for the voltage sag/swell detector.
+ */
+typedef struct _tag_voltage_event_detector_t
+{
+    /**
+     * @brief SOGI to extract fundamental amplitude.
+     */
+    discrete_sogi_t sogi;
+    /**
+     * @brief Voltage amplitude below which a sag is detected.
+     */
+    ctrl_gt sag_threshold;
+    /**
+     * @brief Voltage amplitude above which a swell is detected.
+     */
+    ctrl_gt swell_threshold;
+    /**
+     * @brief Number of samples the sag must persist to trigger a fault.
+     */
+    uint32_t sag_delay_samples;
+    /**
+     * @brief Number of samples the swell must persist to trigger a fault.
+     */
+    uint32_t swell_delay_samples;
+    /**
+     * @brief The calculated instantaneous amplitude of the input signal.
+     */
+    ctrl_gt amplitude;
+    /**
+     * @brief Counter for sag duration.
+     */
+    uint32_t sag_counter;
+    /**
+     * @brief Counter for swell duration.
+     */
+    uint32_t swell_counter;
+    /**
+     * @brief The current latched fault status.
+     */
+    ctl_voltage_event_status_t fault_status;
+} ctl_voltage_event_detector_t;
+
+/**
+ * @brief Clears the internal states and latched faults of the detector.
+ * @param[out] ved Pointer to the voltage event detector instance.
+ */
+static inline void ctl_clear_voltage_event_detector(ctl_voltage_event_detector_t* ved)
+{
+    ctl_clear_discrete_sogi(&ved->sogi);
+    ved->sag_counter = 0;
+    ved->swell_counter = 0;
+    ved->amplitude = 0;
+    ved->fault_status = VOLTAGE_EVENT_OK;
+}
+
+/**
+ * @brief Executes one step of the voltage event detection logic.
+ * @param[in,out] ved Pointer to the voltage event detector instance.
+ * @param[in] input The instantaneous input voltage sample.
+ * @return ctl_voltage_event_status_t The current fault status.
+ */
+static inline ctl_voltage_event_status_t ctl_step_voltage_event_detector(ctl_voltage_event_detector_t* ved,
+    ctrl_gt input)
+{
+    ctl_step_discrete_sogi(&ved->sogi, input);
+    ctrl_gt d_out = ctl_get_discrete_sogi_ds(&ved->sogi);
+    ctrl_gt q_out = ctl_get_discrete_sogi_qs(&ved->sogi);
+    ved->amplitude = sqrtf((d_out * d_out) + (q_out * q_out));
+    if (ved->fault_status != VOLTAGE_EVENT_OK)
+    {
+        return ved->fault_status;
+    }
+    if (ved->amplitude > ved->swell_threshold)
+    {
+        ved->swell_counter++;
+        if (ved->swell_counter >= ved->swell_delay_samples)
+        {
+            ved->fault_status = VOLTAGE_EVENT_SWELL;
+        }
+    }
+    else
+    {
+        ved->swell_counter = 0;
+    }
+    if (ved->amplitude < ved->sag_threshold)
+    {
+        ved->sag_counter++;
+        if (ved->sag_counter >= ved->sag_delay_samples)
+        {
+            ved->fault_status = VOLTAGE_EVENT_SAG;
+        }
+    }
+    else
+    {
+        ved->sag_counter = 0;
+    }
+    return ved->fault_status;
+}
+
+/**
+ * @brief Initializes the voltage sag/swell detector.
+ * @param[out] ved Pointer to the voltage event detector instance.
+ * @param[in] sag_threshold The sag voltage threshold.
+ * @param[in] swell_threshold The swell voltage threshold.
+ * @param[in] sag_delay_ms The required duration of a sag event in milliseconds to trigger a fault.
+ * @param[in] swell_delay_ms The required duration of a swell event in milliseconds to trigger a fault.
+ * @param[in] nominal_freq The nominal frequency of the input signal in Hz.
+ * @param[in] fs The sampling frequency in Hz.
+ */
+static inline void ctl_init_voltage_event_detector(ctl_voltage_event_detector_t* ved,
+    parameter_gt sag_threshold,
+    parameter_gt swell_threshold,
+    parameter_gt sag_delay_ms,
+    parameter_gt swell_delay_ms,
+    parameter_gt nominal_freq,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    const parameter_gt SOGI_DAMPING_FACTOR = 1.414213562373095048801688724210f;
+    ctl_init_discrete_sogi(&ved->sogi, SOGI_DAMPING_FACTOR, nominal_freq, fs);
+    ved->sag_threshold = sag_threshold;
+    ved->swell_threshold = swell_threshold;
+    ved->sag_delay_samples = (uint32_t)(sag_delay_ms * fs / 1000.0f);
+    ved->swell_delay_samples = (uint32_t)(swell_delay_ms * fs / 1000.0f);
+    ctl_clear_voltage_event_detector(ved);
+}

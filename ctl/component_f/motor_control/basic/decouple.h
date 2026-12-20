@@ -2,11 +2,44 @@
 /**
  * @file decouple.h
  * @brief Provides voltage feed-forward decoupling functions for motor control.
- * @details Float C profile of ctl/component/motor_control/basic/decouple.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_mtr_pmsm_decouple(), ctl_mtr_acm_decouple()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/basic/decouple.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/basic/decouple.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Calculates PMSM decoupling voltage feed-forward terms using SI units.
+ * @param[out] vdq_ff Pointer to the output feed-forward voltage vector (V, or p.u.).
+ * @param[in] idq Pointer to the measured/reference current vector (A or p.u.).
+ * @param[in] lsd D-axis inductance in Henrys (H, or p.u.).
+ * @param[in] lsq Q-axis inductance in Henrys (H, or p.u.).
+ * @param[in] omega_e Electrical speed in rad/s or p.u..
+ * @param[in] psi_e Permanent magnet flux linkage in Webers (Wb or p.u.).
+ */
+static inline void ctl_mtr_pmsm_decouple(ctl_vector2_t* vdq_ff,
+    const ctl_vector2_t* idq,
+    ctrl_gt lsd,
+    ctrl_gt lsq,
+    ctrl_gt omega_e,
+    ctrl_gt psi_e)
+{
+    vdq_ff->dat[phase_d] = -idq->dat[phase_q] * lsq * omega_e;
+    vdq_ff->dat[phase_q] = (idq->dat[phase_d] * lsd + psi_e) * omega_e;
+}
+
+/**
+ * @brief Calculates decoupling voltage feed-forward terms using SI units or per-unit units.
+ * @param[out] vdq_ff Pointer to the output feed-forward voltage vector (V).
+ * @param[in] idq Pointer to the measured/reference current vector (A).
+ * @param[in] ls_sigma D-axis inductance in Henrys (H). For ACM, this is the transient inductance @f( \sigma L_s @f).
+ * @param[in] omega_e Electrical speed in rad/s.
+ */
+static inline void ctl_mtr_acm_decouple(ctl_vector2_t* vdq_ff,
+    const ctl_vector2_t* idq,
+    ctrl_gt ls_sigma,
+    ctrl_gt omega_e)
+{
+    vdq_ff->dat[phase_d] = -idq->dat[phase_q] * ls_sigma * omega_e;
+    vdq_ff->dat[phase_q] = idq->dat[phase_d] * ls_sigma * omega_e;
+}

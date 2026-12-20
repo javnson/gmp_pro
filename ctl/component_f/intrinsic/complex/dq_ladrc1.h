@@ -2,14 +2,249 @@
 /**
  * @file dq_ladrc1.h
  * @brief Decoupled d-q LADRC1 control with feedforward and vector limiting.
- * @details Float C profile of ctl/component/intrinsic/complex/dq_ladrc1.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_dq_ladrc1(), ctl_clear_dq_ladrc1(), ctl_step_dq_ladrc1()
- * @see ctl_set_dq_ladrc1_circle_limit(), ctl_set_dq_ladrc1_circle_limit_sq(), ctl_set_dq_ladrc1_rect_limit()
- * @see ctl_enable_dq_ladrc1_feedforward(), ctl_disable_dq_ladrc1_feedforward(), ctl_enable_dq_ladrc1_circle_limit()
- * @see ctl_disable_dq_ladrc1_circle_limit(), ctl_enable_dq_ladrc1_rect_limit(), ctl_disable_dq_ladrc1_rect_limit()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/complex/dq_ladrc1.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/complex/dq_ladrc1.h>
+#include "../../detail/control_math.h"
+#include "../continuous/ladrc1.h"
+
+/**
+ * @brief DQ LADRC1 data and operating state.
+ */
+typedef struct _tag_ctl_dq_ladrc1_t
+{
+    /**
+     * @brief Independent d-axis and q-axis LADRC controllers.
+     */
+    ctl_ladrc1_t axis[2];
+    /**
+     * @brief LADRC output before feedforward and vector limiting.
+     */
+    ctl_vector2_t ctrl_out;
+    /**
+     * @brief Feedforward selected by the enable switch.
+     */
+    ctl_vector2_t ff_out;
+    /**
+     * @brief Final limited d-q output.
+     */
+    ctl_vector2_t out;
+    /**
+     * @brief Squared radius used by the circular limiter.
+     */
+    ctrl_gt circle_limit_sq;
+    /**
+     * @brief Per-axis rectangular upper limits.
+     */
+    ctl_vector2_t rect_limit_max;
+    /**
+     * @brief Per-axis rectangular lower limits.
+     */
+    ctl_vector2_t rect_limit_min;
+    /**
+     * @brief Enables addition of the feedforward vector.
+     */
+    fast_gt flag_enable_feedforward;
+    /**
+     * @brief Enables circular limiting.
+     */
+    fast_gt flag_enable_circle_limit;
+    /**
+     * @brief Enables rectangular limiting.
+     */
+    fast_gt flag_enable_rect_limit;
+} ctl_dq_ladrc1_t;
+
+/**
+ * @brief Clears observer states and intermediate outputs without changing parameters.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_clear_dq_ladrc1(ctl_dq_ladrc1_t* dq)
+{
+    ctl_clear_ladrc1(&dq->axis[0]);
+    ctl_clear_ladrc1(&dq->axis[1]);
+    ctl_vector2_clear(&dq->ctrl_out);
+    ctl_vector2_clear(&dq->ff_out);
+    ctl_vector2_clear(&dq->out);
+}
+
+/**
+ * @brief Executes one d-q LADRC control step.
+ * @details Processing order is LADRC control, optional feedforward, optional
+ * circular limiting, optional rectangular limiting, and observer input
+ * back-calculation. The observer receives the complete command actually applied
+ * to the plant, including feedforward.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] target Vector2 interface for target.
+ * @param[in] feedback Vector2 interface for feedback.
+ * @param[in] feedforward Additive d-q command in the same units as the controller output.
+ * @param[out] output Destination for the calculated output.
+ */
+static inline void ctl_step_dq_ladrc1(ctl_dq_ladrc1_t* dq,
+    const ctl_vector2_t* target,
+    const ctl_vector2_t* feedback,
+    const ctl_vector2_t* feedforward,
+    ctl_vector2_t* output)
+{
+    ctl_vector2_t command;
+    uint_fast8_t axis;
+    assert(dq);
+    assert(target);
+    assert(feedback);
+    for (axis = 0; axis < 2; ++axis)
+        dq->ctrl_out.dat[axis] = ctl_step_ladrc1_raw(&dq->axis[axis], target->dat[axis], feedback->dat[axis]);
+    if (dq->flag_enable_feedforward)
+    {
+        assert(feedforward);
+        ctl_vector2_copy(&dq->ff_out, feedforward);
+    }
+    else
+    {
+        ctl_vector2_clear(&dq->ff_out);
+    }
+    ctl_vector2_add(&command, &dq->ctrl_out, &dq->ff_out);
+    if (dq->flag_enable_circle_limit)
+        ctl_vector2_sat_circle_sq(&command, &command, dq->circle_limit_sq);
+    if (dq->flag_enable_rect_limit)
+        ctl_vector2_sat_rect(&command, &command, &dq->rect_limit_max, &dq->rect_limit_min);
+    ctl_vector2_copy(&dq->out, &command);
+    for (axis = 0; axis < 2; ++axis)
+    {
+        dq->axis[axis].out = dq->out.dat[axis];
+        dq->axis[axis].u_prev = dq->out.dat[axis];
+    }
+    if (output)
+        ctl_vector2_copy(output, &dq->out);
+}
+
+/**
+ * @brief Set the DQ LADRC1 circle limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] radius Allowed d-q vector magnitude in p.u.
+ */
+static inline void ctl_set_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq, ctrl_gt radius)
+{
+    assert(radius >= 0.0f);
+    dq->circle_limit_sq = radius * radius;
+}
+
+/**
+ * @brief Set the squared radius of the d-q voltage limit without a square root.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] radius_sq Squared d-q magnitude limit in squared p.u.
+ */
+static inline void ctl_set_dq_ladrc1_circle_limit_sq(ctl_dq_ladrc1_t* dq, ctrl_gt radius_sq)
+{
+    assert(radius_sq >= 0.0f);
+    dq->circle_limit_sq = radius_sq;
+}
+
+/**
+ * @brief Set the DQ LADRC1 rect limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] limit_max Upper clamp in output units.
+ * @param[in] limit_min Lower clamp in output units.
+ */
+static inline void ctl_set_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq,
+    const ctl_vector2_t* limit_max,
+    const ctl_vector2_t* limit_min)
+{
+    assert(limit_max);
+    assert(limit_min);
+    assert(limit_max->dat[0] >= limit_min->dat[0]);
+    assert(limit_max->dat[1] >= limit_min->dat[1]);
+    ctl_vector2_copy(&dq->rect_limit_max, limit_max);
+    ctl_vector2_copy(&dq->rect_limit_min, limit_min);
+}
+
+/**
+ * @brief Enable the DQ LADRC1 feedforward.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_enable_dq_ladrc1_feedforward(ctl_dq_ladrc1_t* dq)
+{
+    dq->flag_enable_feedforward = 1;
+}
+
+/**
+ * @brief Disable the DQ LADRC1 feedforward.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_disable_dq_ladrc1_feedforward(ctl_dq_ladrc1_t* dq)
+{
+    dq->flag_enable_feedforward = 0;
+}
+
+/**
+ * @brief Enable the DQ LADRC1 circle limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_enable_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq)
+{
+    dq->flag_enable_circle_limit = 1;
+}
+
+/**
+ * @brief Disable the DQ LADRC1 circle limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_disable_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq)
+{
+    dq->flag_enable_circle_limit = 0;
+}
+
+/**
+ * @brief Enable the DQ LADRC1 rect limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_enable_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq)
+{
+    dq->flag_enable_rect_limit = 1;
+}
+
+/**
+ * @brief Disable the DQ LADRC1 rect limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
+static inline void ctl_disable_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq)
+{
+    dq->flag_enable_rect_limit = 0;
+}
+
+/**
+ * @brief Initializes a d-q first-order LADRC controller.
+ * @details Feedforward and circular limiting default to disabled. Rectangular
+ * limiting defaults to enabled with +/-1 limits on both axes.
+ * @param[out] dq DQ LADRC1 instance.
+ * @param[in] b0_d Nominal axis plant gain.
+ * @param[in] fc_d Axis controller bandwidth in Hz.
+ * @param[in] fo_d Axis observer bandwidth in Hz.
+ * @param[in] b0_q Nominal axis plant gain.
+ * @param[in] fc_q Axis controller bandwidth in Hz.
+ * @param[in] fo_q Axis observer bandwidth in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_init_dq_ladrc1(ctl_dq_ladrc1_t* dq,
+    parameter_gt b0_d,
+    parameter_gt fc_d,
+    parameter_gt fo_d,
+    parameter_gt b0_q,
+    parameter_gt fc_q,
+    parameter_gt fo_q,
+    parameter_gt fs)
+{
+    assert(dq);
+    assert(fs > 0.0f);
+    ctl_init_ladrc1(&dq->axis[0], b0_d, fc_d, fo_d, fs);
+    ctl_init_ladrc1(&dq->axis[1], b0_q, fc_q, fo_q, fs);
+    dq->circle_limit_sq = 1.0f;
+    dq->rect_limit_max.dat[0] = 1.0f;
+    dq->rect_limit_max.dat[1] = 1.0f;
+    dq->rect_limit_min.dat[0] = -1.0f;
+    dq->rect_limit_min.dat[1] = -1.0f;
+    dq->flag_enable_feedforward = 0;
+    dq->flag_enable_circle_limit = 0;
+    dq->flag_enable_rect_limit = 1;
+    ctl_clear_dq_ladrc1(dq);
+}

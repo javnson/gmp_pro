@@ -2,17 +2,546 @@
 /**
  * @file pmsm_ctrl_mtpa.h
  * @brief Run the MTPA PMSM field-oriented controller.
- * @details Float C profile of ctl/component/motor_control/suite_pmsm/pmsm_ctrl_mtpa.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_mtpa_bare_controller(), ctl_attach_pmsm_mtpa_bare_output(), ctl_attach_idq_distributor()
- * @see ctl_clear_pmsm_mtpa_ctrl(), ctl_step_pmsm_mtpa_ctrl(), ctl_enable_pmsm_mtpa_ctrl()
- * @see ctl_disable_pmsm_mtpa_ctrl(), ctl_enable_pmsm_mtpa_ctrl_output(), ctl_disable_pmsm_mtpa_ctrl_output()
- * @see ctl_pmsm_mtpa_ctrl_valphabeta_mode(), ctl_set_pmsm_mtpa_ctrl_valphabeta(), ctl_pmsm_mtpa_ctrl_voltage_mode()
- * @see ctl_set_pmsm_mtpa_ctrl_vdq_ff(), ctl_pmsm_mtpa_ctrl_current_mode(), ctl_set_pmsm_mtpa_ctrl_idq_ff()
- * @see ctl_pmsm_mtpa_ctrl_velocity_mode(), ctl_set_pmsm_mtpa_ctrl_speed(), ctl_pmsm_mtpa_ctrl_position_mode()
- * @see ctl_set_pmsm_mtpa_ctrl_position()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/suite_pmsm/pmsm_ctrl_mtpa.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl_mtpa.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/continuous/track_pid.h"
+#include "../distributor/lut_fw_distributor.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Main structure for the PMSM MTPA Controller.
+ * @details This structure holds all the state variables, interfaces, controller
+ * instances, and flags required for the MTPA FOC algorithm.
+ */
+typedef struct _tag_pmsm_mtpa_bare_controller
+{
+    /**
+     * @brief Borrowed current, voltage, electrical angle and mechanical speed feedback interfaces.
+     */
+    mtr_ift mtr_interface;
+    /**
+     * @brief Borrowed phase A, B and C duty outputs (pu).
+     */
+    tri_pwm_ift* pwm_out;
+    /**
+     * @brief Continuous PID controllers for d-q axis currents.
+     */
+    ctl_pid_t current_ctrl[2];
+    /**
+     * @brief Continuous tracking PID controller for speed.
+     */
+    ctl_tracking_continuous_pid_t spd_ctrl;
+    /**
+     * @brief Borrowed, calibrated MTPA angle table and state.
+     */
+    ctl_lut_fw_distributor_t* distributor;
+    /**
+     * @brief Measured alpha, beta and zero-sequence current (pu).
+     */
+    vector3_gt iab0;
+    /**
+     * @brief Rotor-frame d, q and zero-sequence current (pu).
+     */
+    vector3_gt idq0;
+    /**
+     * @brief Stationary alpha, beta and zero-sequence voltage (pu).
+     */
+    vector3_gt uab0;
+    /**
+     * @brief Rotor-frame d, q and zero-sequence voltage (pu).
+     */
+    vector3_gt udq0;
+    /**
+     * @brief Rotor d-q current bias or current-mode target (pu).
+     */
+    vector2_gt idq_ff;
+    /**
+     * @brief Rotor d-q voltage bias or voltage-mode target (pu).
+     */
+    vector2_gt vdq_ff;
+    /**
+     * @brief Reserved whole mechanical revolutions for position mode.
+     */
+    int32_t revolution_set;
+    /**
+     * @brief Reserved fractional mechanical turn in [0, 1).
+     */
+    ctrl_gt pos_set;
+    /**
+     * @brief Mechanical speed command in pu of base speed.
+     */
+    ctrl_gt speed_set;
+    /**
+     * @brief Signed current magnitude requested by the speed loop (pu).
+     */
+    ctrl_gt im_set;
+    /**
+     * @brief Rotor d-q current references after bias (pu).
+     */
+    vector2_gt idq_set;
+    /**
+     * @brief Rotor d-q voltage command with zero-sequence component (pu).
+     */
+    vector3_gt vdq_set;
+    /**
+     * @brief Stationary voltage command passed to modulation (pu).
+     */
+    vector3_gt vab0_set;
+    /**
+     * @brief Count of calls to the controller step, including disabled samples.
+     */
+    fast16_gt isr_tick;
+    /**
+     * @brief Master flag to enable or disable the entire controller.
+     */
+    fast_gt flag_enable_controller;
+    /**
+     * @brief Flag to enable or disable the PWM output.
+     */
+    fast_gt flag_enable_output;
+    /**
+     * @brief Flag to enable inverse Park transform and modulation.
+     */
+    fast_gt flag_enable_modulation;
+    /**
+     * @brief Flag to enable the current control loop.
+     */
+    fast_gt flag_enable_current_ctrl;
+    /**
+     * @brief Flag to enable the velocity control loop.
+     */
+    fast_gt flag_enable_velocity_ctrl;
+    /**
+     * @brief Reserved mode flag. The position regulator is not implemented.
+     */
+    fast_gt flag_enable_position_ctrl;
+} pmsm_mtpa_controller_t;
+
+/**
+ * @brief Initialization parameters for the PMSM MTPA Controller.
+ */
+typedef struct _tag_pmsm_mtpa_bare_controller_init
+{
+    /**
+     * @brief Controller sampling frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Direct current gain in pu voltage per pu current.
+     */
+    parameter_gt current_d_pid_gain;
+    /**
+     * @brief Quadrature current gain in pu voltage per pu current.
+     */
+    parameter_gt current_q_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the d-axis current controller in seconds.
+     */
+    parameter_gt current_d_Ti;
+    /**
+     * @brief Integral time constant (Ti) for the q-axis current controller in seconds.
+     */
+    parameter_gt current_q_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the d-axis current controller in seconds.
+     */
+    parameter_gt current_d_Td;
+    /**
+     * @brief Derivative time constant (Td) for the q-axis current controller in seconds.
+     */
+    parameter_gt current_q_Td;
+    /**
+     * @brief Upper d-q current regulator output limit (pu voltage).
+     */
+    parameter_gt voltage_limit_max;
+    /**
+     * @brief Lower d-q current regulator output limit (pu voltage).
+     */
+    parameter_gt voltage_limit_min;
+    /**
+     * @brief Speed gain in pu current per pu speed.
+     */
+    parameter_gt spd_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the speed controller in seconds.
+     */
+    parameter_gt spd_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the speed controller in seconds.
+     */
+    parameter_gt spd_Td;
+    /**
+     * @brief Maximum signed speed-loop current request (pu).
+     */
+    parameter_gt current_limit_max;
+    /**
+     * @brief Minimum signed speed-loop current request (pu).
+     */
+    parameter_gt current_limit_min;
+    /**
+     * @brief Maximum acceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_max;
+    /**
+     * @brief Minimum deceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_min;
+    /**
+     * @brief Number of current samples per speed update, at least one.
+     */
+    uint32_t spd_ctrl_div;
+} pmsm_mtpa_controller_init_t;
+
+/**
+ * @brief Clear the current and speed loop histories between runs.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post Gains, attached interfaces and LUT calibration remain in place.
+ */
+static inline void ctl_clear_pmsm_mtpa_ctrl(pmsm_mtpa_controller_t* ctrl)
+{
+    ctl_clear_pid(&ctrl->current_ctrl[phase_d]);
+    ctl_clear_pid(&ctrl->current_ctrl[phase_q]);
+    ctl_clear_tracking_continuous_pid(&ctrl->spd_ctrl);
+}
+
+/**
+ * @brief Run one field-oriented control sample at the configured current-loop rate.
+ * @details Supply a valid PWM buffer even when disabled. Update ADC and rotor feedback before stepping. In
+ * velocity mode the table converts each held speed-loop output to d and q current.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The attached PWM buffer receives three duties. The disabled controller writes zero, while
+ * disabling only its output writes half duty.
+ */
+static inline void ctl_step_pmsm_mtpa_ctrl(pmsm_mtpa_controller_t* ctrl)
+{
+    ctl_vector2_t phasor;
+    ctrl_gt etheta;
+    ctrl_gt vq_limit = 1.0f;
+    ctrl->isr_tick += 1;
+    if (ctrl->flag_enable_controller &&
+        (!ctrl->flag_enable_velocity_ctrl ||
+            (ctrl->distributor && ctrl->distributor->im_lut.table && ctrl->distributor->im_lut.size >= 2)))
+    {
+        ctl_ct_clarke(&ctrl->mtr_interface.iabc->value, &ctrl->iab0);
+        ctl_vector3_clear(&ctrl->uab0);
+        etheta = ctl_get_mtr_elec_theta(&ctrl->mtr_interface);
+        ctl_set_phasor_via_angle(etheta, &phasor);
+        ctl_ct_park(&ctrl->iab0, &phasor, &ctrl->idq0);
+        ctl_vector3_clear(&ctrl->udq0);
+        if (ctrl->flag_enable_position_ctrl)
+        {
+        }
+        if (ctrl->flag_enable_velocity_ctrl)
+        {
+            ctrl->im_set = ctl_step_tracking_continuous_pid(&ctrl->spd_ctrl,
+                ctrl->speed_set,
+                ctl_get_mtr_velocity(&ctrl->mtr_interface));
+            ctl_step_lut_fw_distributor(ctrl->distributor,
+                ctrl->im_set,
+                ctrl->vdq_set.dat[phase_d],
+                ctrl->vdq_set.dat[phase_q]);
+            ctl_vector2_add(&ctrl->idq_set, ctl_get_lut_fw_distributor_idq_ref(ctrl->distributor), &ctrl->idq_ff);
+        }
+        else
+        {
+            ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+            ctrl->idq_set.dat[phase_q] = ctrl->idq_ff.dat[phase_q];
+        }
+        if (ctrl->flag_enable_current_ctrl)
+        {
+            ctrl->vdq_set.dat[phase_d] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_d], ctrl->idq_set.dat[phase_d] - ctrl->idq0.dat[phase_d]) +
+                ctrl->vdq_ff.dat[phase_d];
+            vq_limit = sqrtf(1.0f - ((float)ctrl->vdq_set.dat[phase_d] * ctrl->vdq_set.dat[phase_d]));
+            ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], vq_limit, -vq_limit);
+            ctrl->vdq_set.dat[phase_q] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_q], ctrl->idq_set.dat[phase_q] - ctrl->idq0.dat[phase_q]) +
+                ctrl->vdq_ff.dat[phase_q];
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        else
+        {
+            ctrl->vdq_set.dat[phase_d] = ctrl->vdq_ff.dat[phase_d];
+            ctrl->vdq_set.dat[phase_q] = ctrl->vdq_ff.dat[phase_q];
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        if (ctrl->flag_enable_modulation)
+        {
+            ctl_ct_ipark(&ctrl->vdq_set, &phasor, &ctrl->vab0_set);
+        }
+        if (ctrl->flag_enable_output)
+        {
+            ctl_ct_svpwm_calc(&ctrl->vab0_set, &ctrl->pwm_out->value);
+        }
+        else
+        {
+            ctrl->pwm_out->value.dat[phase_A] = 0.5f;
+            ctrl->pwm_out->value.dat[phase_B] = 0.5f;
+            ctrl->pwm_out->value.dat[phase_C] = 0.5f;
+        }
+    }
+    else
+    {
+        ctrl->pwm_out->value.dat[phase_A] = 0;
+        ctrl->pwm_out->value.dat[phase_B] = 0;
+        ctrl->pwm_out->value.dat[phase_C] = 0;
+        ctl_clear_pmsm_mtpa_ctrl(ctrl);
+    }
+}
+
+/**
+ * @brief Allow the next ISR to execute the selected control loops.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post Bind the required feedback and output interfaces before stepping.
+ */
+static inline void ctl_enable_pmsm_mtpa_ctrl(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 1;
+}
+
+/**
+ * @brief Request disabled operation at the next sample.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The next step clears the loop states. Physical bridge shutdown belongs to the application.
+ */
+static inline void ctl_disable_pmsm_mtpa_ctrl(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 0;
+}
+
+/**
+ * @brief Allow calculated duty commands to reach the bound PWM buffer.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_enable_pmsm_mtpa_ctrl_output(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+}
+
+/**
+ * @brief Request equal half-duty commands while keeping the loops active.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_disable_pmsm_mtpa_ctrl_output(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 0;
+}
+
+/**
+ * @brief Select direct stationary-frame voltage modulation without the current loop.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_mtpa_ctrl_valphabeta_mode(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 0;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Set the direct stationary voltage vector and clear zero sequence.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in] valpha Stationary alpha voltage in pu.
+ * @param[in] vbeta Stationary beta voltage in pu.
+ * @post Stationary voltage mode uses this pair on the next sample.
+ */
+static inline void ctl_set_pmsm_mtpa_ctrl_valphabeta(pmsm_mtpa_controller_t* ctrl, ctrl_gt valpha, ctrl_gt vbeta)
+{
+    ctrl->vab0_set.dat[phase_A] = valpha;
+    ctrl->vab0_set.dat[phase_B] = vbeta;
+    ctrl->vab0_set.dat[phase_0] = 0;
+}
+
+/**
+ * @brief Select open-loop rotor voltage control with inverse Park transformation.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_mtpa_ctrl_voltage_mode(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Store the rotor d-q voltage request or additive feedforward.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in] vd Direct-axis voltage in pu.
+ * @param[in] vq Quadrature-axis voltage in pu.
+ * @post Values persist until replaced or reinitialized.
+ */
+static inline void ctl_set_pmsm_mtpa_ctrl_vdq_ff(pmsm_mtpa_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
+{
+    ctrl->vdq_ff.dat[phase_d] = vd;
+    ctrl->vdq_ff.dat[phase_q] = vq;
+}
+
+/**
+ * @brief Close the d-q current loops using the stored current targets.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_mtpa_ctrl_current_mode(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Update rotor current targets or the bias added in velocity mode.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in] id Flux-axis current in pu.
+ * @param[in] iq Torque-axis current in pu.
+ * @post The next control step reads the new pair.
+ */
+static inline void ctl_set_pmsm_mtpa_ctrl_idq_ff(pmsm_mtpa_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
+{
+    ctrl->idq_ff.dat[phase_d] = id;
+    ctrl->idq_ff.dat[phase_q] = iq;
+}
+
+/**
+ * @brief Close the speed loop around the current regulators.
+ * @details Attach the motor, PWM output and a calibrated distribution table before entering velocity mode.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_mtpa_ctrl_velocity_mode(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Set a signed mechanical speed request.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in] spd Mechanical speed in pu of the configured speed base.
+ * @post The speed trajectory updates at the divided sample rate.
+ */
+static inline void ctl_set_pmsm_mtpa_ctrl_speed(pmsm_mtpa_controller_t* ctrl, ctrl_gt spd)
+{
+    ctrl->speed_set = spd;
+}
+
+/**
+ * @brief Set the reserved position flag and enable velocity and current control.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @post Position feedback does not drive speed in this implementation.
+ */
+static inline void ctl_pmsm_mtpa_ctrl_position_mode(pmsm_mtpa_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+    ctrl->flag_enable_position_ctrl = 1;
+}
+
+/**
+ * @brief Store the reserved multi-turn mechanical target.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in] revolution Signed whole mechanical revolutions.
+ * @param[in] pos Fraction of one mechanical turn in [0, 1).
+ * @post No position regulator consumes this target yet.
+ */
+static inline void ctl_set_pmsm_mtpa_ctrl_position(pmsm_mtpa_controller_t* ctrl, int32_t revolution, ctrl_gt pos)
+{
+    ctrl->revolution_set = revolution;
+    ctrl->pos_set = pos;
+}
+
+/**
+ * @brief Initialize current and speed control for one MTPA PMSM drive.
+ * @details The two current axes have independent gains. The distributor is detached on initialization.
+ * Reattach the borrowed table before enabling velocity control.
+ * @param[out] ctrl Storage for the controller and its local loop states.
+ * @param[in] init Sampling rate in Hz, positive speed divider, time constants in seconds and pu limits.
+ * @post The controller starts disabled in stationary voltage mode.
+ */
+static inline void ctl_init_pmsm_mtpa_bare_controller(pmsm_mtpa_controller_t* ctrl, pmsm_mtpa_controller_init_t* init)
+{
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_d],
+        init->current_d_pid_gain,
+        init->current_d_Ti,
+        init->current_d_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_d], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_q],
+        init->current_q_pid_gain,
+        init->current_q_Ti,
+        init->current_q_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_tracking_continuous_pid(&ctrl->spd_ctrl,
+        init->spd_pid_gain,
+        init->spd_Ti,
+        init->spd_Td,
+        init->current_limit_max,
+        init->current_limit_min,
+        init->acc_limit_max,
+        init->acc_limit_min,
+        init->spd_ctrl_div,
+        init->fs);
+    ctl_vector3_clear(&ctrl->iab0);
+    ctl_vector3_clear(&ctrl->uab0);
+    ctl_vector3_clear(&ctrl->idq0);
+    ctl_vector3_clear(&ctrl->udq0);
+    ctl_vector2_clear(&ctrl->idq_ff);
+    ctl_vector2_clear(&ctrl->vdq_ff);
+    ctl_vector3_clear(&ctrl->vab0_set);
+    ctl_vector3_clear(&ctrl->vdq_set);
+    ctl_vector2_clear(&ctrl->idq_set);
+    ctrl->isr_tick = 0;
+    ctrl->distributor = NULL;
+    ctrl->im_set = 0.0f;
+    ctrl->speed_set = 0;
+    ctrl->pos_set = 0;
+    ctrl->revolution_set = 0;
+    ctl_disable_pmsm_mtpa_ctrl(ctrl);
+    ctl_pmsm_mtpa_ctrl_valphabeta_mode(ctrl);
+}
+
+/**
+ * @brief Bind a three-phase duty command destination before the first ISR.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in,out] pwm Borrowed buffer for phase A, B and C duties in pu. Keep it alive during all steps.
+ * @post The controller stores a pointer and writes duty commands on subsequent calls.
+ */
+static inline void ctl_attach_pmsm_mtpa_bare_output(pmsm_mtpa_controller_t* ctrl, tri_pwm_ift* pwm)
+{
+    ctrl->pwm_out = pwm;
+}
+
+/**
+ * @brief Bind a calibrated MTPA current-angle table after controller initialization.
+ * @details Use at least two pairs of absolute current in pu and angle in electrical turns. For a fixed angle,
+ * use equal angles at both endpoints. A missing table inhibits velocity output. The optional weakening PI
+ * uses the preceding d-q voltage request.
+ * @param[in,out] ctrl Initialized MTPA PMSM instance.
+ * @param[in,out] distributor Borrowed LUT distributor and PI state. Keep its table alive for every velocity
+ *     step.
+ * @post The speed loop writes the distributor state on each enabled step.
+ */
+static inline void ctl_attach_idq_distributor(pmsm_mtpa_controller_t* ctrl, ctl_lut_fw_distributor_t* distributor)
+{
+    ctrl->distributor = distributor;
+}

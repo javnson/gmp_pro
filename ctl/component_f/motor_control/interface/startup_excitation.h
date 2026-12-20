@@ -2,11 +2,83 @@
 /**
  * @file startup_excitation.h
  * @brief Speed-scheduled startup excitation current reference.
- * @details Float C profile of ctl/component/motor_control/interface/startup_excitation.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_startup_excitation(), ctl_step_startup_excitation()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/interface/startup_excitation.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/interface/startup_excitation.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Startup excitation data and operating state.
+ */
+typedef struct _tag_startup_excitation
+{
+    /**
+     * @brief Initial d-axis excitation current in p.u.
+     */
+    ctrl_gt startup_id_ref;
+    /**
+     * @brief Closed-loop d-axis current command in p.u.
+     */
+    ctrl_gt closed_loop_id_ref;
+    /**
+     * @brief Speed magnitude in p.u. below which startup excitation is held.
+     */
+    ctrl_gt fade_start_speed_pu;
+    /**
+     * @brief Speed magnitude in p.u. at which the closed-loop current command takes over.
+     */
+    ctrl_gt fade_end_speed_pu;
+    /**
+     * @brief Blended d-axis current command in p.u.
+     */
+    ctrl_gt id_ref_out;
+    /**
+     * @brief Interpolation weight from startup (0) to closed-loop excitation (1).
+     */
+    ctrl_gt closed_loop_weight;
+} ctl_startup_excitation_t;
+
+/**
+ * @brief Initialize the startup excitation.
+ * @param[out] scheduler Startup excitation instance.
+ * @param[in] startup_id_ref Initial d-axis excitation current in p.u.
+ * @param[in] closed_loop_id_ref Closed-loop d-axis current command in p.u.
+ * @param[in] fade_start_speed_pu Speed magnitude in p.u. below which startup excitation is held.
+ * @param[in] fade_end_speed_pu Speed magnitude in p.u. at which the closed-loop current command takes over.
+ */
+static inline void ctl_init_startup_excitation(ctl_startup_excitation_t* scheduler,
+    ctrl_gt startup_id_ref,
+    ctrl_gt closed_loop_id_ref,
+    ctrl_gt fade_start_speed_pu,
+    ctrl_gt fade_end_speed_pu)
+{
+    scheduler->startup_id_ref = startup_id_ref;
+    scheduler->closed_loop_id_ref = closed_loop_id_ref;
+    scheduler->fade_start_speed_pu = abs_static_inline(fade_start_speed_pu);
+    scheduler->fade_end_speed_pu = abs_static_inline(fade_end_speed_pu);
+    scheduler->id_ref_out = startup_id_ref;
+    scheduler->closed_loop_weight = 0.0f;
+}
+
+/**
+ * @brief Schedule the d-axis excitation using the current per-unit speed.
+ * @param[in,out] scheduler Startup excitation instance.
+ * @param[in] speed_pu Signed speed in p.u. Only its magnitude enters the excitation schedule.
+ * @return Scheduled d-axis current reference in p.u.
+ */
+static inline ctrl_gt ctl_step_startup_excitation(ctl_startup_excitation_t* scheduler, ctrl_gt speed_pu)
+{
+    ctrl_gt absolute_speed = abs_static_inline(speed_pu);
+    ctrl_gt speed_span = scheduler->fade_end_speed_pu - scheduler->fade_start_speed_pu;
+    if (absolute_speed <= scheduler->fade_start_speed_pu)
+        scheduler->closed_loop_weight = 0.0f;
+    else if ((absolute_speed >= scheduler->fade_end_speed_pu) || (speed_span <= 0.0f))
+        scheduler->closed_loop_weight = 1.0f;
+    else
+        scheduler->closed_loop_weight = (absolute_speed - scheduler->fade_start_speed_pu) / speed_span;
+    scheduler->id_ref_out =
+        scheduler->startup_id_ref +
+        (scheduler->closed_loop_weight * (scheduler->closed_loop_id_ref - scheduler->startup_id_ref));
+    return scheduler->id_ref_out;
+}

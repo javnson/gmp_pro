@@ -2,11 +2,106 @@
 /**
  * @file flc.h
  * @brief A complete Fuzzy Logic Controller (FLC) using a look-up table.
- * @details Float C profile of ctl/component/intrinsic/advance/flc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_flc(), ctl_step_flc()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/flc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/flc.h>
+#include "../../detail/control_math.h"
+#include "../basic/saturation.h"
+#include "surf_search.h"
+
+/**
+ * @brief Data structure for the Fuzzy Logic Controller instance.
+ */
+typedef struct _tag_flc_controller_t
+{
+    /**
+     * @brief The uniform 2D look-up table object.
+     */
+    ctl_uniform_lut2d_t lut;
+    /**
+     * @brief Saturation of error
+     */
+    ctl_saturation_t sat_e;
+    /**
+     * @brief Gain for the Error input.
+     */
+    ctrl_gt ge;
+    /**
+     * @brief Saturation of Error Rate
+     */
+    ctl_saturation_t sat_ce;
+    /**
+     * @brief Gain for the Error Rate input.
+     */
+    ctrl_gt gce;
+    /**
+     * @brief saturation of output
+     */
+    ctl_saturation_t sat_u;
+    /**
+     * @brief Gain for the controller Output.
+     */
+    ctrl_gt gu;
+    /**
+     * @brief output of FLC controller.
+     */
+    ctrl_gt out;
+} flc_controller_t;
+
+/**
+ * @brief Initializes the Fuzzy Logic Controller.
+ *
+ * @param[out] flc Pointer to the FLC instance to initialize.
+ * @param[in] x_min Minimum value of the error (x-axis).
+ * @param[in] x_max Maximum value of the error (x-axis).
+ * @param[in] x_size Number of points of the error on the x-axis.
+ * @param[in] y_min Minimum value of the error rate (y-axis).
+ * @param[in] y_max Maximum value of the error rate (y-axis).
+ * @param[in] y_size Number of points of the error rate on the y-axis.
+ * @param[in] surface Pointer to the 2D array (x_size x y_size), (error, error rate) of surface data.
+ * @param[in] gain_err The gain for the 'Error' input.
+ * @param[in] gain_err_diff The gain for the 'Error Rate' input.
+ * @param[in] gain_output The gain for the final control output.
+ *
+ * @details This function configures the internal look-up table object with the
+ * data from fuzzy_2d.c and sets the scaling factors.
+ * It must be called once before using flc_run().
+ */
+static inline void ctl_init_flc(flc_controller_t* flc,
+    ctrl_gt x_min,
+    ctrl_gt x_max,
+    uint32_t x_size,
+    ctrl_gt y_min,
+    ctrl_gt y_max,
+    uint32_t y_size,
+    const ctrl_gt* surface,
+    ctrl_gt gain_err,
+    ctrl_gt gain_err_diff,
+    ctrl_gt gain_output)
+{
+    flc->ge = gain_err;
+    flc->gce = gain_err_diff;
+    flc->gu = gain_output;
+    ctl_init_saturation(&flc->sat_e, x_min, x_max);
+    ctl_init_saturation(&flc->sat_ce, y_min, y_max);
+    ctl_init_saturation(&flc->sat_u, -1.0f, 1.0f);
+    ctl_init_uniform_lut2d(&flc->lut, x_min, x_max, x_size, y_min, y_max, y_size, surface);
+}
+
+/**
+ * @brief Executes one step of the Fuzzy Logic Controller.
+ *
+ * @param[in] flc Pointer to the initialized FLC instance.
+ * @param[in] error The current system error (e).
+ * @param[in] error_rate The current system error rate (ec).
+ * @return ctrl_gt The calculated control output.
+ */
+static inline ctrl_gt ctl_step_flc(flc_controller_t* flc, ctrl_gt error, ctrl_gt error_rate)
+{
+    ctrl_gt norm_error = ctl_step_saturation(&flc->sat_e, error * flc->ge);
+    ctrl_gt norm_error_rate = ctl_step_saturation(&flc->sat_ce, error_rate * flc->gce);
+    ctrl_gt norm_output = ctl_step_interpolate_uniform_lut2d(&flc->lut, norm_error, norm_error_rate);
+    flc->out = ctl_step_saturation(&flc->sat_u, norm_output * flc->gu);
+    return flc->out;
+}

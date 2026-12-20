@@ -2,12 +2,143 @@
 /**
  * @file lms_filter.h
  * @brief Provides a Least Mean Squares (LMS) adaptive FIR filter.
- * @details Float C profile of ctl/component/intrinsic/advance/lms_filter.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_lms_filter(), ctl_destroy_lms_filter(), ctl_clear_lms_filter()
- * @see ctl_step_lms_filter()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/lms_filter.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/lms_filter.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the LMS adaptive filter.
+ */
+typedef struct _tag_lms_filter_t
+{
+    /**
+     * @brief Pointer to externally allocated filter coefficients array.
+     */
+    ctrl_gt* weights;
+    /**
+     * @brief Pointer to externally allocated input history buffer.
+     */
+    ctrl_gt* buffer;
+    /**
+     * @brief The number of weights (taps) in the filter.
+     */
+    uint32_t order;
+    /**
+     * @brief Current index for the circular buffer.
+     */
+    uint32_t buffer_index;
+    /**
+     * @brief Step-size parameter (learning rate).
+     */
+    ctrl_gt mu;
+    /**
+     * @brief The filtered output signal y(n).
+     */
+    ctrl_gt output;
+    /**
+     * @brief The error signal e(n).
+     */
+    ctrl_gt error;
+} ctl_lms_filter_t;
+
+/**
+ * @brief Clears the internal states (weights and buffer) of the LMS filter.
+ * @param[out] lms Pointer to the LMS filter instance.
+ */
+static inline void ctl_clear_lms_filter(ctl_lms_filter_t* lms)
+{
+    uint32_t i;
+    lms->buffer_index = 0;
+    lms->output = 0.0f;
+    lms->error = 0.0f;
+    if (lms->buffer != 0 && lms->weights != 0)
+    {
+        for (i = 0; i < lms->order; i++)
+        {
+            lms->buffer[i] = 0.0f;
+            lms->weights[i] = 0.0f;
+        }
+    }
+}
+
+/**
+ * @brief Executes one step of the LMS adaptive filter algorithm.
+ * @param[in,out] lms Pointer to the LMS filter instance.
+ * @param[in] input The primary input signal to the filter, x(n).
+ * @param[in] desired The desired (reference) signal, d(n).
+ * @return ctrl_gt The calculated error signal, e(n) = d(n) - y(n).
+ */
+static inline ctrl_gt ctl_step_lms_filter(ctl_lms_filter_t* lms, ctrl_gt input, ctrl_gt desired)
+{
+    uint32_t i;
+    lms->buffer[lms->buffer_index] = input;
+    lms->output = 0.0f;
+    uint32_t j = lms->buffer_index;
+    for (i = 0; i < lms->order; i++)
+    {
+        lms->output += (float)lms->weights[i] * lms->buffer[j];
+        if (j == 0)
+            j = lms->order - 1;
+        else
+            j--;
+    }
+    lms->error = desired - lms->output;
+    j = lms->buffer_index;
+    for (i = 0; i < lms->order; i++)
+    {
+        ctrl_gt error_x_input = (float)lms->error * lms->buffer[j];
+        ctrl_gt delta_w = lms->mu * error_x_input;
+        lms->weights[i] += delta_w;
+        if (j == 0)
+            j = lms->order - 1;
+        else
+            j--;
+    }
+    lms->buffer_index++;
+    if (lms->buffer_index >= lms->order)
+    {
+        lms->buffer_index = 0;
+    }
+    return lms->output;
+}
+
+/**
+ * @brief Initializes the LMS adaptive filter.
+ * @details Both arrays are owned by the caller and must outlive the active filter.
+ * @param[out] external_weights Storage for order coefficients.
+ * @param[out] external_buffer Storage for order history samples.
+ * @param[out] lms Pointer to the LMS filter instance.
+ * @param[in] order The number of filter taps (coefficients).
+ * @param[in] mu The step-size (learning rate). Must be chosen carefully to ensure stability.
+ * @return fast_gt Returns 1 after initialization.
+ */
+static inline fast_gt ctl_init_lms_filter(ctl_lms_filter_t* lms,
+    uint32_t order,
+    parameter_gt mu,
+    ctrl_gt* external_weights,
+    ctrl_gt* external_buffer)
+{
+    assert(order > 0);
+    assert(external_weights != 0);
+    assert(external_buffer != 0);
+    lms->order = order;
+    lms->weights = external_weights;
+    lms->buffer = external_buffer;
+    lms->mu = mu;
+    ctl_clear_lms_filter(lms);
+    return 1;
+}
+
+/**
+ * @brief Detaches both caller-owned arrays. Reinitialize before the next step.
+ * @param[in,out] lms Pointer to the LMS filter instance.
+ */
+static inline void ctl_destroy_lms_filter(ctl_lms_filter_t* lms)
+{
+    lms->weights = 0;
+    lms->buffer = 0;
+    lms->order = 0;
+    ctl_clear_lms_filter(lms);
+}

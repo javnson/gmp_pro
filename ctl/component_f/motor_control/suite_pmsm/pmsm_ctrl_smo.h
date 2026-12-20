@@ -2,15 +2,573 @@
 /**
  * @file pmsm_ctrl_smo.h
  * @brief Run the sensorless PMSM field-oriented controller.
- * @details Float C profile of ctl/component/motor_control/suite_pmsm/pmsm_ctrl_smo.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_smo_bare_controller(), ctl_attach_pmsm_smo_bare_output(), ctl_clear_pmsm_smo_ctrl()
- * @see ctl_step_pmsm_smo_ctrl(), ctl_enable_pmsm_smo_ctrl(), ctl_disable_pmsm_smo_ctrl()
- * @see ctl_enable_pmsm_smo(), ctl_pmsm_smo_ctrl_valphabeta_mode(), ctl_pmsm_smo_ctrl_voltage_mode()
- * @see ctl_set_pmsm_smo_ctrl_vdq_ff(), ctl_pmsm_smo_ctrl_current_mode(), ctl_set_pmsm_smo_ctrl_idq_ff()
- * @see ctl_pmsm_smo_ctrl_velocity_mode(), ctl_set_pmsm_smo_ctrl_speed(), ctl_switch_pmsm_smo_ctrl_using_smo()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/suite_pmsm/pmsm_ctrl_smo.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl_smo.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/continuous/continuous_pid_aw.h"
+#include "../../intrinsic/continuous/track_pid.h"
+#include "../basic/vf_generator.h"
+#include "../interface/motor_universal_interface.h"
+#include "../observer/pmsm_esmo.h"
+
+/**
+ * @brief Main structure for the PMSM SMO Sensorless Controller.
+ */
+typedef struct _tag_pmsm_smo_bare_controller
+{
+    /**
+     * @brief Borrowed current, voltage, electrical angle and mechanical speed feedback interfaces.
+     */
+    mtr_ift mtr_interface;
+    /**
+     * @brief Borrowed phase A, B and C duty outputs (pu).
+     */
+    tri_pwm_ift* pwm_out;
+    /**
+     * @brief Continuous PID controllers for d-q axis currents.
+     */
+    ctl_pid_t current_ctrl[2];
+    /**
+     * @brief Continuous tracking PID controller for speed.
+     */
+    ctl_tracking_continuous_pid_t spd_ctrl;
+    /**
+     * @brief Extended sliding mode observer.
+     */
+    ctl_pmsm_esmo_t smo;
+    /**
+     * @brief Open-loop V/f ramp generator for startup.
+     */
+    ctl_slope_f_controller ramp_gen;
+    /**
+     * @brief Convert electrical turns per tick to mechanical speed in pu.
+     */
+    ctrl_gt ramp_freq_spd_set_sf;
+    /**
+     * @brief Measured alpha, beta and zero-sequence current (pu).
+     */
+    vector3_gt iab0;
+    /**
+     * @brief Rotor-frame d, q and zero-sequence current (pu).
+     */
+    vector3_gt idq0;
+    /**
+     * @brief Stationary alpha, beta and zero-sequence voltage (pu).
+     */
+    vector3_gt uab0;
+    /**
+     * @brief Rotor-frame d, q and zero-sequence voltage (pu).
+     */
+    vector3_gt udq0;
+    /**
+     * @brief Rotor d-q current bias or current-mode target (pu).
+     */
+    vector2_gt idq_ff;
+    /**
+     * @brief Rotor d-q voltage bias or voltage-mode target (pu).
+     */
+    vector2_gt vdq_ff;
+    /**
+     * @brief Mechanical speed command in pu of base speed.
+     */
+    ctrl_gt speed_set;
+    /**
+     * @brief Rotor d-q current references after bias (pu).
+     */
+    vector2_gt idq_set;
+    /**
+     * @brief Rotor d-q voltage command with zero-sequence component (pu).
+     */
+    vector3_gt vdq_set;
+    /**
+     * @brief Stationary voltage command passed to modulation (pu).
+     */
+    vector3_gt vab0_set;
+    /**
+     * @brief Master flag to enable or disable the entire controller.
+     */
+    fast_gt flag_enable_controller;
+    /**
+     * @brief Flag to enable or disable the PWM output.
+     */
+    fast_gt flag_enable_output;
+    /**
+     * @brief Flag to enable inverse Park transform and modulation.
+     */
+    fast_gt flag_enable_modulation;
+    /**
+     * @brief Flag to enable the current control loop.
+     */
+    fast_gt flag_enable_current_ctrl;
+    /**
+     * @brief Flag to enable the velocity control loop.
+     */
+    fast_gt flag_enable_velocity_ctrl;
+    /**
+     * @brief Flag to enable the SMO calculations.
+     */
+    fast_gt flag_enable_smo;
+    /**
+     * @brief Flag indicating the switch from open-loop to SMO is complete.
+     */
+    fast_gt flag_switch_cplt;
+} pmsm_smo_controller_t;
+
+/**
+ * @brief Initialization parameters for the PMSM SMO Controller.
+ */
+typedef struct _tag_pmsm_smo_bare_controller_init
+{
+    /**
+     * @brief Controller sampling frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Both current-loop gains in pu voltage per pu current.
+     */
+    parameter_gt current_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the current controllers in seconds.
+     */
+    parameter_gt current_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the current controllers in seconds.
+     */
+    parameter_gt current_Td;
+    /**
+     * @brief Upper d-q current regulator output limit (pu voltage).
+     */
+    parameter_gt voltage_limit_max;
+    /**
+     * @brief Lower d-q current regulator output limit (pu voltage).
+     */
+    parameter_gt voltage_limit_min;
+    /**
+     * @brief Speed gain in pu current per pu speed.
+     */
+    parameter_gt spd_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the speed controller in seconds.
+     */
+    parameter_gt spd_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the speed controller in seconds.
+     */
+    parameter_gt spd_Td;
+    /**
+     * @brief Maximum signed speed-loop current request (pu).
+     */
+    parameter_gt current_limit_max;
+    /**
+     * @brief Minimum signed speed-loop current request (pu).
+     */
+    parameter_gt current_limit_min;
+    /**
+     * @brief Maximum acceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_max;
+    /**
+     * @brief Minimum deceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_min;
+    /**
+     * @brief Number of current samples per speed update, at least one.
+     */
+    uint32_t spd_ctrl_div;
+    /**
+     * @brief Motor Stator Resistance (Ohm).
+     */
+    parameter_gt Rs;
+    /**
+     * @brief Motor d-axis Inductance (H).
+     */
+    parameter_gt Ld;
+    /**
+     * @brief Motor q-axis Inductance (H).
+     */
+    parameter_gt Lq;
+    /**
+     * @brief Number of motor pole pairs.
+     */
+    uint16_t pole_pairs;
+    /**
+     * @brief Base voltage for per-unit conversion (V).
+     */
+    parameter_gt u_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Mechanical speed base in revolutions per minute.
+     */
+    parameter_gt speed_base_rpm;
+    /**
+     * @brief Back-EMF filter cutoff in Hz, positive and below Nyquist.
+     */
+    parameter_gt smo_fc_e;
+    /**
+     * @brief Permanent magnet flux linkage (Wb).
+     */
+    parameter_gt flux_linkage;
+    /**
+     * @brief Observer tracking bandwidth (Hz).
+     */
+    parameter_gt ato_bw_hz;
+    /**
+     * @brief Divergence detection interval (ms).
+     */
+    parameter_gt fault_time_ms;
+    /**
+     * @brief Observer current-error threshold (pu).
+     */
+    parameter_gt current_err_limit_pu;
+    /**
+     * @brief Sliding-mode saturation margin (pu).
+     */
+    parameter_gt z_margin_pu;
+    /**
+     * @brief Final open-loop electrical frequency (Hz).
+     */
+    parameter_gt ramp_target_freq;
+    /**
+     * @brief Open-loop electrical frequency slew rate (Hz/s).
+     */
+    parameter_gt ramp_target_freq_slope;
+} pmsm_smo_controller_init_t;
+
+/**
+ * @brief Clear the current and speed loop histories between runs.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post Position feedback returns to the ramp and the estimator lock indication clears.
+ */
+static inline void ctl_clear_pmsm_smo_ctrl(pmsm_smo_controller_t* ctrl)
+{
+    ctl_clear_pid(&ctrl->current_ctrl[phase_d]);
+    ctl_clear_pid(&ctrl->current_ctrl[phase_q]);
+    ctl_clear_tracking_continuous_pid(&ctrl->spd_ctrl);
+    ctl_attach_mtr_position(&ctrl->mtr_interface, &ctrl->ramp_gen.enc);
+    ctl_clear_slope_f(&ctrl->ramp_gen);
+    ctl_clear_pmsm_esmo(&ctrl->smo);
+    ctrl->flag_switch_cplt = 0;
+}
+
+/**
+ * @brief Run one field-oriented control sample at the configured current-loop rate.
+ * @details Update all attached ADC inputs first. The ESMO advances from the previous stationary voltage and
+ * current before the present Clarke transform. The speed divider affects only the tracking PID.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post The attached PWM buffer receives three duties. A disabled controller writes zero duties
+ * and clears histories.
+ */
+static inline void ctl_step_pmsm_smo_ctrl(pmsm_smo_controller_t* ctrl)
+{
+    ctl_vector2_t phasor;
+    ctrl_gt etheta;
+    if (!ctrl->flag_enable_controller)
+    {
+        if (ctrl->pwm_out)
+        {
+            ctrl->pwm_out->value.dat[phase_A] = 0;
+            ctrl->pwm_out->value.dat[phase_B] = 0;
+            ctrl->pwm_out->value.dat[phase_C] = 0;
+        }
+        ctl_clear_pmsm_smo_ctrl(ctrl);
+        return;
+    }
+    ctl_step_slope_f(&ctrl->ramp_gen);
+    ctl_step_pmsm_esmo(&ctrl->smo,
+        ctrl->vab0_set.dat[phase_alpha],
+        ctrl->vab0_set.dat[phase_beta],
+        ctrl->iab0.dat[phase_alpha],
+        ctrl->iab0.dat[phase_beta]);
+    ctl_ct_clarke(&ctrl->mtr_interface.iabc->value, &ctrl->iab0);
+    ctl_ct_clarke(&ctrl->mtr_interface.uabc->value, &ctrl->uab0);
+    etheta = ctl_get_mtr_elec_theta(&ctrl->mtr_interface);
+    ctl_set_phasor_via_angle(etheta, &phasor);
+    ctl_ct_park(&ctrl->iab0, &phasor, &ctrl->idq0);
+    ctl_ct_park(&ctrl->uab0, &phasor, &ctrl->udq0);
+    if (ctrl->flag_enable_velocity_ctrl)
+    {
+        ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+        ctrl->idq_set.dat[phase_q] = ctl_step_tracking_continuous_pid(&ctrl->spd_ctrl,
+                                         ctrl->speed_set,
+                                         ctl_get_mtr_velocity(&ctrl->mtr_interface)) +
+                                     ctrl->idq_ff.dat[phase_q];
+    }
+    else
+    {
+        ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+        ctrl->idq_set.dat[phase_q] = ctrl->idq_ff.dat[phase_q];
+    }
+    if (ctrl->flag_enable_current_ctrl)
+    {
+        ctrl->vdq_set.dat[phase_d] =
+            ctl_step_pid_ser(&ctrl->current_ctrl[phase_d], ctrl->idq_set.dat[phase_d] - ctrl->idq0.dat[phase_d]) +
+            ctrl->vdq_ff.dat[phase_d];
+        ctrl->vdq_set.dat[phase_q] =
+            ctl_step_pid_ser(&ctrl->current_ctrl[phase_q], ctrl->idq_set.dat[phase_q] - ctrl->idq0.dat[phase_q]) +
+            ctrl->vdq_ff.dat[phase_q];
+        ctrl->vdq_set.dat[phase_0] = 0;
+    }
+    else
+    {
+        ctrl->vdq_set.dat[phase_d] = ctrl->vdq_ff.dat[phase_d];
+        ctrl->vdq_set.dat[phase_q] = ctrl->vdq_ff.dat[phase_q];
+        ctrl->vdq_set.dat[phase_0] = 0;
+    }
+    if (ctrl->flag_enable_modulation)
+    {
+        ctl_ct_ipark(&ctrl->vdq_set, &phasor, &ctrl->vab0_set);
+    }
+    if (ctrl->flag_enable_output && ctrl->pwm_out)
+    {
+        ctl_ct_svpwm_calc(&ctrl->vab0_set, &ctrl->pwm_out->value);
+    }
+    else if (ctrl->pwm_out)
+    {
+        ctrl->pwm_out->value.dat[phase_A] = 0;
+        ctrl->pwm_out->value.dat[phase_B] = 0;
+        ctrl->pwm_out->value.dat[phase_C] = 0;
+    }
+}
+
+/**
+ * @brief Allow the next ISR to execute the selected control loops.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post Bind the required feedback and output interfaces before stepping.
+ */
+static inline void ctl_enable_pmsm_smo_ctrl(pmsm_smo_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 1;
+}
+
+/**
+ * @brief Request disabled operation at the next sample.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post The next step clears the loop states. Physical bridge shutdown belongs to the application.
+ */
+static inline void ctl_disable_pmsm_smo_ctrl(pmsm_smo_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 0;
+}
+
+/**
+ * @brief Enable the ESMO during ramp operation.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post Angle feedback remains on the existing source until an explicit switch.
+ */
+static inline void ctl_enable_pmsm_smo(pmsm_smo_controller_t* ctrl)
+{
+    ctl_enable_pmsm_esmo(&ctrl->smo);
+    ctrl->flag_enable_smo = 1;
+}
+
+/**
+ * @brief Select direct stationary-frame voltage modulation without the current loop.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_smo_ctrl_valphabeta_mode(pmsm_smo_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 0;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+}
+
+/**
+ * @brief Select open-loop rotor voltage control with inverse Park transformation.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_smo_ctrl_voltage_mode(pmsm_smo_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+}
+
+/**
+ * @brief Store the rotor d-q voltage request or additive feedforward.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @param[in] vd Direct-axis voltage in pu.
+ * @param[in] vq Quadrature-axis voltage in pu.
+ * @post Values persist until replaced or reinitialized.
+ */
+static inline void ctl_set_pmsm_smo_ctrl_vdq_ff(pmsm_smo_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
+{
+    ctrl->vdq_ff.dat[phase_d] = vd;
+    ctrl->vdq_ff.dat[phase_q] = vq;
+}
+
+/**
+ * @brief Close the d-q current loops using the stored current targets.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_smo_ctrl_current_mode(pmsm_smo_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 0;
+}
+
+/**
+ * @brief Update rotor current targets or the bias added in velocity mode.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @param[in] id Flux-axis current in pu.
+ * @param[in] iq Torque-axis current in pu.
+ * @post The next control step reads the new pair.
+ */
+static inline void ctl_set_pmsm_smo_ctrl_idq_ff(pmsm_smo_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
+{
+    ctrl->idq_ff.dat[phase_d] = id;
+    ctrl->idq_ff.dat[phase_q] = iq;
+}
+
+/**
+ * @brief Close the speed loop around the current regulators.
+ * @details Enable the ESMO during open-loop ramp operation. Validate its estimate before requesting the
+ * one-way transfer.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post The mode takes effect on the next enabled sample.
+ */
+static inline void ctl_pmsm_smo_ctrl_velocity_mode(pmsm_smo_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+}
+
+/**
+ * @brief Set a signed mechanical speed request.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @param[in] spd Mechanical speed in pu of the configured speed base.
+ * @post The speed trajectory updates at the divided sample rate.
+ */
+static inline void ctl_set_pmsm_smo_ctrl_speed(pmsm_smo_controller_t* ctrl, ctrl_gt spd)
+{
+    ctrl->speed_set = spd;
+}
+
+/**
+ * @brief Transfer angle feedback to the ESMO and preload the speed and current loops.
+ * @details Call only after confirming sufficient speed and a trustworthy estimate. This function checks
+ * enable and transfer flags only. It projects stationary current and voltage into the new rotor frame and
+ * initializes the speed reference from the ramp target.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @post A successful switch sets flag_switch_cplt. Repeated requests are ignored until reset.
+ */
+static inline void ctl_switch_pmsm_smo_ctrl_using_smo(pmsm_smo_controller_t* ctrl)
+{
+    if (ctrl->flag_enable_smo && (!ctrl->flag_switch_cplt))
+    {
+        ctl_vector2_t phasor;
+        vector3_gt udq0_at_switch;
+        vector3_gt idq0_at_switch;
+        ctl_attach_mtr_position(&ctrl->mtr_interface, &ctrl->smo.pos_out);
+        ctl_pmsm_smo_ctrl_velocity_mode(ctrl);
+        ctl_set_pmsm_smo_ctrl_speed(ctrl, ctrl->ramp_gen.target_frequency * ctrl->ramp_freq_spd_set_sf);
+        ctl_set_phasor_via_angle(ctrl->smo.pos_out.elec_position, &phasor);
+        ctl_ct_park(&ctrl->vab0_set, &phasor, &udq0_at_switch);
+        ctl_ct_park(&ctrl->iab0, &phasor, &idq0_at_switch);
+        ctrl->idq_ff.dat[phase_q] = 0;
+        ctrl->idq_ff.dat[phase_d] = 0;
+        ctl_pid_aw_t* speed = &ctrl->spd_ctrl.pid;
+        speed->out = saturation_static_inline(idq0_at_switch.dat[phase_q], speed->out_max, speed->out_min);
+        speed->out_without_sat = speed->out;
+        speed->sn = speed->kp != 0.0f ? ((float)speed->out / speed->kp) : 0.0f;
+        ctl_set_pid_integrator(&ctrl->current_ctrl[phase_d], udq0_at_switch.dat[phase_d]);
+        ctl_set_pid_integrator(&ctrl->current_ctrl[phase_q], udq0_at_switch.dat[phase_q]);
+        ctrl->flag_switch_cplt = 1;
+    }
+}
+
+/**
+ * @brief Initialize current and speed control for one sensorless PMSM drive.
+ * @details The ESMO computes the sliding gain from flux linkage. Supply flux linkage in Wb, ATO bandwidth in
+ * Hz and the boundary and health thresholds explicitly. The retired direct PLL gains have no equivalent
+ * mapping.
+ * @param[out] ctrl Storage for the controller and its local loop states.
+ * @param[in] init Sampling rate in Hz, positive speed divider, time constants in seconds and pu limits.
+ * @post The controller starts disabled in stationary voltage mode.
+ */
+static inline void ctl_init_pmsm_smo_bare_controller(pmsm_smo_controller_t* ctrl, pmsm_smo_controller_init_t* init)
+{
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_d],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_d], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_q],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_tracking_continuous_pid(&ctrl->spd_ctrl,
+        init->spd_pid_gain,
+        init->spd_Ti,
+        init->spd_Td,
+        init->current_limit_max,
+        init->current_limit_min,
+        init->acc_limit_max,
+        init->acc_limit_min,
+        init->spd_ctrl_div,
+        init->fs);
+    ctl_pmsm_esmo_init_t smo_init;
+    smo_init.Rs = init->Rs;
+    smo_init.Ld = init->Ld;
+    smo_init.Lq = init->Lq;
+    smo_init.flux_linkage = init->flux_linkage;
+    smo_init.V_base = init->u_base;
+    smo_init.I_base = init->i_base;
+    smo_init.W_base = 6.283185307179586476925286766559f * init->speed_base_rpm * init->pole_pairs / ((float)60);
+    smo_init.fs = init->fs;
+    smo_init.fc_emf = init->smo_fc_e;
+    smo_init.ato_bw_hz = init->ato_bw_hz;
+    smo_init.fault_time_ms = init->fault_time_ms;
+    smo_init.current_err_limit_pu = init->current_err_limit_pu;
+    smo_init.z_margin_pu = init->z_margin_pu;
+    ctl_init_pmsm_esmo(&ctrl->smo, &smo_init);
+    ctl_disable_pmsm_esmo_compensate(&ctrl->smo);
+    ctl_disable_pmsm_esmo_bias(&ctrl->smo);
+    ctrl->ramp_freq_spd_set_sf = init->fs / init->pole_pairs / init->speed_base_rpm * 60;
+    ctrl->flag_enable_smo = 0;
+    ctrl->flag_switch_cplt = 0;
+    ctl_vector3_clear(&ctrl->iab0);
+    ctl_vector3_clear(&ctrl->uab0);
+    ctl_vector3_clear(&ctrl->idq0);
+    ctl_vector3_clear(&ctrl->udq0);
+    ctl_vector2_clear(&ctrl->idq_ff);
+    ctl_vector2_clear(&ctrl->vdq_ff);
+    ctl_vector3_clear(&ctrl->vab0_set);
+    ctl_vector3_clear(&ctrl->vdq_set);
+    ctl_vector2_clear(&ctrl->idq_set);
+    ctrl->speed_set = 0;
+    ctl_attach_mtr_velocity(&ctrl->mtr_interface, &ctrl->smo.spd_out);
+    ctl_init_const_slope_f_controller(&ctrl->ramp_gen, init->ramp_target_freq, init->ramp_target_freq_slope, init->fs);
+    ctl_attach_mtr_position(&ctrl->mtr_interface, &ctrl->ramp_gen.enc);
+    ctl_disable_pmsm_smo_ctrl(ctrl);
+    ctl_pmsm_smo_ctrl_valphabeta_mode(ctrl);
+}
+
+/**
+ * @brief Bind a three-phase duty command destination before the first ISR.
+ * @param[in,out] ctrl Initialized sensorless PMSM instance.
+ * @param[in,out] _pwm_out Borrowed buffer for phase A, B and C duties in pu. Keep it alive during all steps.
+ * @post The controller stores a pointer and writes duty commands on subsequent calls.
+ */
+static inline void ctl_attach_pmsm_smo_bare_output(pmsm_smo_controller_t* ctrl, tri_pwm_ift* _pwm_out)
+{
+    ctrl->pwm_out = _pwm_out;
+}

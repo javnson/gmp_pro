@@ -2,12 +2,258 @@
 /**
  * @file spwm_modulator.h
  * @brief Three-level neutral-point-clamped PWM with current-dependent dead-time compensation.
- * @details Float C profile of ctl/component/interface/spwm_modulator.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_spwm_modulator(), ctl_init_spwm_modulator(), ctl_enable_spwm_deadtime_compensation()
- * @see ctl_disable_spwm_deadtime_compensation(), ctl_step_spwm_modulator(), ctl_step_svpwm_modulator()
+ * @details Standalone float C implementation derived from ctl/component/interface/spwm_modulator.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/spwm_modulator.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Data structure for the three-phase bridge SPWM modulation module.
+ * @note Recommended Value for Current Dead band:
+ * - Theoretical Minimum: I_min = 2 * Coss * Vdc / T_dt
+ * - Practical Setting: Typically 1% to 3% of the rated current.
+ * - Tuning Guide: Set higher if zero-crossing oscillation occurs; set lower if crossover distortion is observed.
+ * Ensure value is strictly larger than the ADC noise floor.
+ */
+typedef struct _tag_spwm_modulator
+{
+    /**
+     * @brief RO: target output voltage v alpha beta 0 (Input must be Per-Unit: -1.0 to 1.0).
+     */
+    ctl_vector3_t vab0_out;
+    /**
+     * @brief RO: Filtered three-phase currents. POSITIVE direction = Flowing OUT of inverter.
+     */
+    ctl_vector3_t* iuvw;
+    /**
+     * @brief Final PWM compare values {A, B, C}.
+     */
+    pwm_gt pwm_out[3];
+    /**
+     * @brief PWM counter period value (100% duty cycle).
+     */
+    pwm_gt pwm_full_scale;
+    /**
+     * @brief Dead-time compensation value (in PWM counts). Added/Subtracted from CMP value.
+     */
+    pwm_gt pwm_deadband_comp_val;
+    /**
+     * @brief Base threshold for dead-time compensation (e.g., 0.02pu).
+     */
+    ctrl_gt current_deadband;
+    /**
+     * @brief Hysteresis band width (e.g., 0.005pu).
+     */
+    ctrl_gt current_hysteresis_band;
+    /**
+     * @brief Three phase modulation references in p.u.
+     */
+    vector3_gt vabc_out;
+    /**
+     * @brief State memory: 1(Pos), -1(Neg), 0(None).
+     */
+    signed short last_current_dir[3];
+    /**
+     * @brief Enable dead band compensator.
+     */
+    fast_gt flag_enable_deadband_compensator;
+} spwm_modulator_t;
+
+/**
+ * @brief Clears the internal states of the modulation module.
+ * @param[in,out] mod Pointer to the `spwm_modulator_t` structure.
+ */
+static inline void ctl_clear_spwm_modulator(spwm_modulator_t* mod)
+{
+    mod->pwm_out[phase_A] = 0;
+    mod->pwm_out[phase_B] = 0;
+    mod->pwm_out[phase_C] = 0;
+    ctl_vector3_clear(&mod->vabc_out);
+    mod->last_current_dir[phase_A] = 0;
+    mod->last_current_dir[phase_B] = 0;
+    mod->last_current_dir[phase_C] = 0;
+}
+
+/**
+ * @brief Enable current-polarity dead-time compensation in the compare output.
+ * @param[in,out] mod SPWM modulator instance.
+ */
+static inline void ctl_enable_spwm_deadtime_compensation(spwm_modulator_t* mod)
+{
+    mod->flag_enable_deadband_compensator = 1;
+}
+
+/**
+ * @brief Disable current-polarity dead-time compensation in the compare output.
+ * @param[in,out] mod SPWM modulator instance.
+ */
+static inline void ctl_disable_spwm_deadtime_compensation(spwm_modulator_t* mod)
+{
+    mod->flag_enable_deadband_compensator = 0;
+}
+
+/**
+ * @brief Executes one step of the three-phase modulation algorithm.
+ * @details Converts per-unit voltage commands (-1.0 to 1.0) to PWM compare values,
+ * and applies dead-time compensation based on the direction of phase currents.
+ *
+ * @param[in,out] mod Pointer to the `spwm_modulator_t` structure.
+ */
+static inline void ctl_step_spwm_modulator(spwm_modulator_t* mod)
+{
+    assert(mod);
+    assert(mod->iuvw);
+    assert(mod->pwm_out);
+    pwm_gt pwm_value;
+    int i;
+    ctl_ct_iclarke(&mod->vab0_out, &mod->vabc_out);
+    for (i = 0; i < 3; ++i)
+    {
+        ctrl_gt pwm_pu = (1.0f + mod->vabc_out.dat[i]) / 2.0f;
+        pwm_value = (pwm_gt)(pwm_pu * (float)mod->pwm_full_scale);
+        if (mod->flag_enable_deadband_compensator)
+        {
+            if (mod->iuvw->dat[i] > mod->current_deadband + mod->current_hysteresis_band)
+            {
+                pwm_value += mod->pwm_deadband_comp_val;
+                mod->last_current_dir[i] = 1;
+            }
+            else if (mod->iuvw->dat[i] < (-mod->current_deadband - mod->current_hysteresis_band))
+            {
+                if (pwm_value >= mod->pwm_deadband_comp_val)
+                {
+                    pwm_value -= mod->pwm_deadband_comp_val;
+                }
+                else
+                {
+                    pwm_value = 0;
+                }
+                mod->last_current_dir[i] = -1;
+            }
+            else if ((mod->iuvw->dat[i] > -mod->current_deadband) && (mod->iuvw->dat[i] < mod->current_deadband))
+            {
+                mod->last_current_dir[i] = 0;
+            }
+            else
+            {
+                if (mod->last_current_dir[i] == 1)
+                {
+                    pwm_value += mod->pwm_deadband_comp_val;
+                }
+                else if (mod->last_current_dir[i] == -1)
+                {
+                    if (pwm_value >= mod->pwm_deadband_comp_val)
+                    {
+                        pwm_value -= mod->pwm_deadband_comp_val;
+                    }
+                    else
+                    {
+                        pwm_value = 0;
+                    }
+                }
+                else
+                {
+                }
+            }
+        }
+        pwm_value = (pwm_gt)saturation_static_inline((float)pwm_value, (float)mod->pwm_full_scale, (float)0);
+        mod->pwm_out[i] = pwm_value;
+    }
+}
+
+/**
+ * @brief Executes one step of the three-phase modulation algorithm.
+ * @details Converts per-unit voltage commands (-1.0 to 1.0) to PWM compare values,
+ * and applies dead-time compensation based on the direction of phase currents.
+ * SPWM and SVPWM are using the same data structure.
+ *
+ * @param[in,out] mod Pointer to the `spwm_modulator_t` structure.
+ */
+static inline void ctl_step_svpwm_modulator(spwm_modulator_t* mod)
+{
+    assert(mod);
+    assert(mod->iuvw);
+    assert(mod->pwm_out);
+    pwm_gt pwm_value;
+    int i;
+    ctl_ct_svpwm(&mod->vab0_out, &mod->vabc_out);
+    for (i = 0; i < 3; ++i)
+    {
+        ctrl_gt pwm_pu = (1.0f + mod->vabc_out.dat[i]) / 2.0f;
+        pwm_value = (pwm_gt)(pwm_pu * (float)mod->pwm_full_scale);
+        if (mod->flag_enable_deadband_compensator)
+        {
+            if (mod->iuvw->dat[i] > mod->current_deadband + mod->current_hysteresis_band)
+            {
+                pwm_value += mod->pwm_deadband_comp_val;
+                mod->last_current_dir[i] = 1;
+            }
+            else if (mod->iuvw->dat[i] < (-mod->current_deadband - mod->current_hysteresis_band))
+            {
+                if (pwm_value >= mod->pwm_deadband_comp_val)
+                {
+                    pwm_value -= mod->pwm_deadband_comp_val;
+                }
+                else
+                {
+                    pwm_value = 0;
+                }
+                mod->last_current_dir[i] = -1;
+            }
+            else if ((mod->iuvw->dat[i] > -mod->current_deadband) && (mod->iuvw->dat[i] < mod->current_deadband))
+            {
+                mod->last_current_dir[i] = 0;
+            }
+            else
+            {
+                if (mod->last_current_dir[i] == 1)
+                {
+                    pwm_value += mod->pwm_deadband_comp_val;
+                }
+                else if (mod->last_current_dir[i] == -1)
+                {
+                    if (pwm_value >= mod->pwm_deadband_comp_val)
+                    {
+                        pwm_value -= mod->pwm_deadband_comp_val;
+                    }
+                    else
+                    {
+                        pwm_value = 0;
+                    }
+                }
+                else
+                {
+                }
+            }
+        }
+        pwm_value = (pwm_gt)saturation_static_inline((float)pwm_value, (float)mod->pwm_full_scale, (float)0);
+        mod->pwm_out[i] = pwm_value;
+    }
+}
+
+/**
+ * @brief Initializes the three-phase bridge modulation module.
+ *
+ * @param[out] mod SPWM compare outputs and current-direction state to initialize.
+ * @param[in] pwm_full_scale PWM counter period in timer ticks.
+ * @param[in] pwm_deadband_comp_val Dead-time correction magnitude in timer ticks.
+ * @param[in] _iuvw Borrowed A/B/C current vector. Refresh it before each compensated PWM update.
+ * @param[in] current_deadband Zero-current deadband in phase-current units.
+ * @param[in] current_hysteresis Width of the direction hysteresis band in phase-current units.
+ */
+static inline void ctl_init_spwm_modulator(spwm_modulator_t* mod,
+    pwm_gt pwm_full_scale,
+    pwm_gt pwm_deadband_comp_val,
+    ctl_vector3_t* _iuvw,
+    ctrl_gt current_deadband,
+    ctrl_gt current_hysteresis)
+{
+    mod->iuvw = _iuvw;
+    mod->pwm_full_scale = pwm_full_scale;
+    mod->pwm_deadband_comp_val = pwm_deadband_comp_val;
+    mod->current_deadband = current_deadband;
+    mod->current_hysteresis_band = current_hysteresis;
+    ctl_clear_spwm_modulator(mod);
+    ctl_disable_spwm_deadtime_compensation(mod);
+}

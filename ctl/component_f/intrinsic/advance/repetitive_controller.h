@@ -2,14 +2,290 @@
 /**
  * @file repetitive_controller.h
  * @brief Provides a discrete Repetitive Controller (RC) core module.
- * @details Float C profile of ctl/component/intrinsic/advance/repetitive_controller.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see _ctl_rc_wrap_index(), ctl_init_rc(), ctl_clear_rc()
- * @see ctl_step_rc(), ctl_enable_rc_integrating(), ctl_disable_rc_integrating()
- * @see ctl_get_rc_output(), ctl_set_rc_saturation(), ctl_set_rc_frequency()
- * @see ctl_set_rc_fs()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/repetitive_controller.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/repetitive_controller.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the Constant-Q Repetitive Controller core.
+ * @details A simplified version of FDRC where the Q(z) filter is replaced
+ * by a constant attenuation scalar (q_gain < 1.0).
+ */
+typedef struct _tag_repetitive_controller_t
+{
+    /**
+     * @brief Circular buffer to store past outputs (the delay line).
+     */
+    ctrl_gt* buffer;
+    /**
+     * @brief Total capacity of the allocated buffer array.
+     */
+    uint32_t buffer_capacity;
+    /**
+     * @brief Current write index for the circular buffer.
+     */
+    uint32_t buffer_index;
+    /**
+     * @brief Phase lead steps to compensate for plant delay.
+     */
+    int32_t phase_lead_k;
+    /**
+     * @brief Constant Q factor (e.g., 0.95) for robustness.
+     */
+    ctrl_gt q_gain;
+    /**
+     * @brief Learning gain of the RC.
+     */
+    ctrl_gt k_rc;
+    /**
+     * @brief Controller frequency, Hz
+     */
+    parameter_gt fs;
+    /**
+     * @brief Rated minimum frequency, Hz
+     */
+    parameter_gt f_min_rated;
+    /**
+     * @brief Tracked frequency.
+     */
+    parameter_gt tracked_freq;
+    /**
+     * @brief Delay integer.
+     */
+    uint32_t delay_integer;
+    /**
+     * @brief Delay fraction.
+     */
+    ctrl_gt delay_fraction;
+    /**
+     * @brief Maximum output limit for anti-windup.
+     */
+    ctrl_gt out_max;
+    /**
+     * @brief Minimum output limit for anti-windup.
+     */
+    ctrl_gt out_min;
+    /**
+     * @brief The last calculated controller output.
+     */
+    ctrl_gt output;
+    /**
+     * @brief Flag to enable/disable integrating new errors.
+     */
+    fast_gt flag_enable_rc_integrating;
+} ctl_rc_t;
+
+/**
+ * @brief Fast circular buffer index wrapping for ctl_rc_t.
+ * @param[in] index Zero-based element index.
+ * @param[in] capacity Storage capacity in sample elements.
+ * @return Ctl repetitive controller wrap index result.
+ */
+static inline uint32_t _ctl_rc_wrap_index(int32_t index, uint32_t capacity)
+{
+    if (index < 0)
+    {
+        return (uint32_t)(index + (int32_t)capacity);
+    }
+    else if ((uint32_t)index >= capacity)
+    {
+        return (uint32_t)(index - (int32_t)capacity);
+    }
+    return (uint32_t)index;
+}
+
+/**
+ * @brief Clears the internal states and memory buffer of the RC.
+ * @param[in,out] obj Repetitive controller instance.
+ */
+static inline void ctl_clear_rc(ctl_rc_t* obj)
+{
+    uint32_t i;
+    obj->buffer_index = 0;
+    obj->output = 0.0f;
+    if (obj->buffer != NULL)
+    {
+        for (i = 0; i < obj->buffer_capacity; i++)
+        {
+            obj->buffer[i] = 0.0f;
+        }
+    }
+}
+
+/**
+ * @brief Executes one step of the Constant-Q Repetitive Controller.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] error Signed difference between reference and feedback.
+ * @return Repetitive compensation for this sample.
+ */
+static inline ctrl_gt ctl_step_rc(ctl_rc_t* obj, ctrl_gt error)
+{
+    int32_t n_int = (int32_t)obj->delay_integer;
+    ctrl_gt d_ctrl = obj->delay_fraction;
+    ctrl_gt one_minus_d = 1.0f - d_ctrl;
+    int32_t target_depth = n_int - obj->phase_lead_k;
+    if (target_depth < 1)
+    {
+        target_depth = 1;
+    }
+    else if ((uint32_t)target_depth >= (obj->buffer_capacity - 1U))
+    {
+        target_depth = (int32_t)(obj->buffer_capacity - 2U);
+    }
+    uint32_t read_idx_1 = _ctl_rc_wrap_index((int32_t)obj->buffer_index - target_depth, obj->buffer_capacity);
+    uint32_t read_idx_2 = _ctl_rc_wrap_index((int32_t)obj->buffer_index - target_depth - 1, obj->buffer_capacity);
+    ctrl_gt past_error = (one_minus_d * obj->buffer[read_idx_1]) + (d_ctrl * obj->buffer[read_idx_2]);
+    ctrl_gt q_out = obj->q_gain * past_error;
+    ctrl_gt raw_output = obj->k_rc * q_out;
+    if (raw_output > obj->out_max)
+    {
+        obj->output = obj->out_max;
+    }
+    else if (raw_output < obj->out_min)
+    {
+        obj->output = obj->out_min;
+    }
+    else
+    {
+        obj->output = raw_output;
+    }
+    if (obj->flag_enable_rc_integrating != 0)
+    {
+        obj->buffer[obj->buffer_index] = error + q_out;
+    }
+    else
+    {
+        obj->buffer[obj->buffer_index] = q_out;
+    }
+    obj->buffer_index++;
+    if (obj->buffer_index >= obj->buffer_capacity)
+    {
+        obj->buffer_index = 0;
+    }
+    return obj->output;
+}
+
+/**
+ * @brief Enable the repetitive controller integrating.
+ * @param[in,out] obj Repetitive controller instance.
+ */
+static inline void ctl_enable_rc_integrating(ctl_rc_t* obj)
+{
+    obj->flag_enable_rc_integrating = 1;
+}
+
+/**
+ * @brief Disable the repetitive controller integrating.
+ * @param[in,out] obj Repetitive controller instance.
+ */
+static inline void ctl_disable_rc_integrating(ctl_rc_t* obj)
+{
+    obj->flag_enable_rc_integrating = 0;
+}
+
+/**
+ * @brief Read the repetitive controller output.
+ * @param[in] obj Repetitive controller instance.
+ * @return Repetitive controller output result.
+ */
+static inline ctrl_gt ctl_get_rc_output(ctl_rc_t* obj)
+{
+    return obj->output;
+}
+
+/**
+ * @brief Set the repetitive controller saturation.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] out_min Lower clamp in output units.
+ * @param[in] out_max Upper clamp in output units.
+ */
+static inline void ctl_set_rc_saturation(ctl_rc_t* obj, ctrl_gt out_min, ctrl_gt out_max)
+{
+    obj->out_min = out_min;
+    obj->out_max = out_max;
+}
+
+/**
+ * @brief Set the repetitive controller frequency.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] measured_freq Measured fundamental frequency in Hz.
+ */
+static inline void ctl_set_rc_frequency(ctl_rc_t* obj, parameter_gt measured_freq)
+{
+    parameter_gt n_real;
+    uint32_t n_int;
+    if (measured_freq < obj->f_min_rated)
+        measured_freq = obj->f_min_rated;
+    n_real = obj->fs / measured_freq;
+    n_int = (uint32_t)n_real;
+    if (n_int >= obj->buffer_capacity - 1U)
+        n_int = obj->buffer_capacity - 2U;
+    obj->tracked_freq = measured_freq;
+    obj->delay_integer = n_int;
+    obj->delay_fraction = n_real - (float)n_int;
+}
+
+/**
+ * @brief Set the repetitive controller fs.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_set_rc_fs(ctl_rc_t* obj, parameter_gt fs)
+{
+    obj->fs = fs;
+    ctl_set_rc_frequency(obj, obj->tracked_freq);
+}
+
+#ifndef COMPONENT_F_CTL_RC_CALC_MIN_CAPACITY_DEFINED
+#define COMPONENT_F_CTL_RC_CALC_MIN_CAPACITY_DEFINED
+/**
+ * @brief Size the repetitive-control delay line with a ten-sample indexing margin.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] f_min Minimum tracked fundamental frequency in Hz, strictly positive.
+ * @return Whole samples in the longest period plus ten extra elements.
+ */
+static inline uint32_t ctl_rc_calc_min_capacity(float fs, float f_min)
+{
+    return (uint32_t)(fs / f_min) + 10U;
+}
+#endif
+
+/**
+ * @brief Initializes the Constant-Q Repetitive Controller instance.
+ * @param[out] obj Pointer to the RC controller instance.
+ * @param[in] buffer Pointer to the externally allocated memory buffer.
+ * @param[in] capacity Size of the provided buffer.
+ * @param[in] fs Sampling frequency in Hz.
+ * @param[in] f_min Minimum expected fundamental frequency in Hz.
+ * @param[in] q_gain Constant Q attenuation factor (typically 0.90 ~ 0.99).
+ * @param[in] k_rc Learning gain.
+ * @param[in] phase_lead_k Phase lead step count.
+ */
+static inline void ctl_init_rc(ctl_rc_t* obj,
+    ctrl_gt* buffer,
+    uint32_t capacity,
+    parameter_gt fs,
+    parameter_gt f_min,
+    parameter_gt q_gain,
+    parameter_gt k_rc,
+    int32_t phase_lead_k)
+{
+    assert(buffer != NULL);
+    assert(fs > 0.0f);
+    assert(f_min > 0.0f);
+    assert(capacity >= ((uint32_t)(fs / f_min) + 10U));
+    obj->buffer = buffer;
+    obj->buffer_capacity = capacity;
+    obj->phase_lead_k = phase_lead_k;
+    obj->q_gain = q_gain;
+    obj->k_rc = k_rc;
+    obj->out_max = 1.0f;
+    obj->out_min = -1.0f;
+    obj->fs = fs;
+    obj->f_min_rated = f_min;
+    ctl_set_rc_frequency(obj, f_min);
+    ctl_enable_rc_integrating(obj);
+    ctl_clear_rc(obj);
+}

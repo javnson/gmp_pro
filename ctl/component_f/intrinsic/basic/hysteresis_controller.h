@@ -2,12 +2,96 @@
 /**
  * @file hysteresis_controller.h
  * @brief Provides a hysteresis (bang-bang) controller.
- * @details Float C profile of ctl/component/intrinsic/basic/hysteresis_controller.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_hysteresis_controller(), ctl_step_hysteresis_controller(), ctl_set_hysteresis_target()
- * @see ctl_get_hysteresis_output()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/basic/hysteresis_controller.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/basic/hysteresis_controller.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the hysteresis controller.
+ */
+typedef struct _tag_hysteresis_controller_t
+{
+    /**
+     * @brief The center of the hysteresis band.
+     */
+    ctrl_gt target;
+    /**
+     * @brief The half-width of the hysteresis band (h).
+     */
+    ctrl_gt half_width;
+    /**
+     * @brief The last input value, for reference.
+     */
+    ctrl_gt current;
+    /**
+     * @brief The current digital output state (0 or 1).
+     */
+    fast_gt switch_out;
+    /**
+     * @brief Determines the output state polarity (0 or 1).
+     */
+    fast_gt flag_polarity;
+} ctl_hysteresis_controller_t;
+
+/**
+ * @brief Executes one step of the hysteresis controller.
+ * @details Compares the input against the upper (target + half_width) and lower
+ * (target - half_width) bounds and updates the switch output accordingly.
+ * The output state is latched until the opposite boundary is crossed.
+ * @param[in,out] hcc Pointer to the hysteresis controller instance.
+ * @param[in] input The current signal to be controlled (e.g., measured current).
+ * @return fast_gt The new digital output state (0 or 1).
+ */
+static inline fast_gt ctl_step_hysteresis_controller(ctl_hysteresis_controller_t* hcc, ctrl_gt input)
+{
+    hcc->current = input;
+    if (hcc->current >= (hcc->target + hcc->half_width))
+    {
+        hcc->switch_out = hcc->flag_polarity;
+    }
+    else if (hcc->current <= (hcc->target - hcc->half_width))
+    {
+        hcc->switch_out = 1 - hcc->flag_polarity;
+    }
+    return hcc->switch_out;
+}
+
+/**
+ * @brief Sets a new target (center) for the hysteresis band.
+ * @param[out] hcc Pointer to the hysteresis controller instance.
+ * @param[in] target The new target value.
+ */
+static inline void ctl_set_hysteresis_target(ctl_hysteresis_controller_t* hcc, ctrl_gt target)
+{
+    hcc->target = target;
+}
+
+/**
+ * @brief Gets the current output state of the controller.
+ * @param[in] hcc Pointer to the hysteresis controller instance.
+ * @return fast_gt The current switch output (0 or 1).
+ */
+static inline fast_gt ctl_get_hysteresis_output(ctl_hysteresis_controller_t* hcc)
+{
+    return hcc->switch_out;
+}
+
+/**
+ * @brief Initializes the hysteresis controller.
+ * @param[out] hcc Pointer to the hysteresis controller instance.
+ * @param[in] flag_polarity The output state when the input exceeds the upper band.
+ * If 1, output becomes 1. If 0, output becomes 0.
+ * @param[in] half_width The half-width of the hysteresis band.
+ */
+static inline void ctl_init_hysteresis_controller(ctl_hysteresis_controller_t* hcc,
+    fast_gt flag_polarity,
+    ctrl_gt half_width)
+{
+    hcc->flag_polarity = flag_polarity;
+    hcc->half_width = half_width;
+    hcc->target = 0;
+    hcc->current = 0;
+    hcc->switch_out = 1 - flag_polarity;
+}

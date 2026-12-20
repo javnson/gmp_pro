@@ -2,12 +2,249 @@
 /**
  * @file pmsm_hfi.h
  * @brief Implements the Pulsating Sinusoidal High-Frequency Injection (HFI) Observer.
- * @details Float C profile of ctl/component/motor_control/observer/pmsm_hfi.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_hfi(), ctl_init_pmsm_hfi_consultant(), ctl_clear_pmsm_hfi()
- * @see ctl_enable_pmsm_hfi(), ctl_disable_pmsm_hfi(), ctl_step_pmsm_hfi()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/observer/pmsm_hfi.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/observer/pmsm_hfi.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+#include "../consultant/pmsm_consultant.h"
+#include "../consultant/pu_consultant.h"
+#include "../interface/motor_universal_interface.h"
+#include "ato_pll.h"
+
+/**
+ * @brief Raw initialization structure for the HFI Observer.
+ */
+typedef struct _tag_pmsm_hfi_init_t
+{
+    /**
+     * @brief Injection voltage amplitude (PU).
+     */
+    parameter_gt v_inj_pu;
+    /**
+     * @brief Injection frequency (Hz). Typically 500Hz ~ 2000Hz.
+     */
+    parameter_gt f_inj_hz;
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Cutoff freq for extracting fundamental Iq (Hz). Used for HPF equivalence.
+     */
+    parameter_gt f_lpf_iq_hz;
+    /**
+     * @brief Cutoff freq for the demodulated error signal (Hz).
+     */
+    parameter_gt f_lpf_demod_hz;
+    /**
+     * @brief Bandwidth for the ATO/PLL (Hz).
+     */
+    parameter_gt ato_bw_hz;
+    /**
+     * @brief Electrical angular-speed base (rad/s).
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Phase delay compensation for the demodulation carrier (Radians).
+     */
+    parameter_gt delay_comp_rad;
+    /**
+     * @brief Scale factor to normalize the demodulated error to roughly 1.0 PU at max error.
+     */
+    parameter_gt err_gain_sf;
+} ctl_pmsm_hfi_init_t;
+
+/**
+ * @brief Main state structure for the PMSM HFI controller.
+ */
+typedef struct _tag_pmsm_hfi_t
+{
+    /**
+     * @brief Position output.
+     */
+    rotation_ift pos_out;
+    /**
+     * @brief Speed output.
+     */
+    velocity_ift spd_out;
+    /**
+     * @brief Output: The HF voltage to be ADDED to the d-axis voltage command (PU).
+     */
+    ctrl_gt v_d_inj_out;
+    /**
+     * @brief Ato PLL.
+     */
+    ctl_ato_pll_t ato_pll;
+    /**
+     * @brief LPF to isolate fundamental Iq (used to create HPF).
+     */
+    ctl_filter_IIR1_t lpf_iq;
+    /**
+     * @brief LPF to smooth the demodulated angle error.
+     */
+    ctl_filter_IIR1_t lpf_demod;
+    /**
+     * @brief High-frequency carrier angle (PU).
+     */
+    ctrl_gt carrier_angle_pu;
+    /**
+     * @brief Carrier phasor [cos(wh*t), sin(wh*t)].
+     */
+    ctl_vector2_t carrier_phasor;
+    /**
+     * @brief Phase-shifted carrier for demodulation [cos(wh*t + phi), sin(wh*t + phi)].
+     */
+    ctl_vector2_t demod_phasor;
+    /**
+     * @brief Step size per tick for the injection carrier (PU).
+     */
+    ctrl_gt sf_carrier_step;
+    /**
+     * @brief Amplitude of the injected voltage (PU).
+     */
+    ctrl_gt v_inj_amp;
+    /**
+     * @brief Phase delay compensation angle (PU).
+     */
+    ctrl_gt sf_delay_comp_pu;
+    /**
+     * @brief Gain to normalize the extracted error signal.
+     */
+    ctrl_gt sf_err_gain;
+    /**
+     * @brief Nonzero when enable is active.
+     */
+    fast_gt flag_enable;
+} ctl_pmsm_hfi_t;
+
+/**
+ * @brief Reset the PMSM HFI.
+ * @param[in,out] hfi PMSM HFI instance.
+ */
+static inline void ctl_clear_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
+{
+    hfi->carrier_angle_pu = 0.0f;
+    hfi->v_d_inj_out = 0.0f;
+    ctl_clear_filter_iir1(&hfi->lpf_iq);
+    ctl_clear_filter_iir1(&hfi->lpf_demod);
+    ctl_clear_ato_pll(&hfi->ato_pll);
+    hfi->pos_out.elec_position = 0.0f;
+    hfi->spd_out.speed = 0.0f;
+}
+
+/**
+ * @brief Enable the PMSM HFI.
+ * @param[in,out] hfi PMSM HFI instance.
+ */
+static inline void ctl_enable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
+{
+    hfi->flag_enable = 1;
+}
+
+/**
+ * @brief Disable the PMSM HFI.
+ * @param[in,out] hfi PMSM HFI instance.
+ */
+static inline void ctl_disable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
+{
+    hfi->flag_enable = 0;
+    hfi->v_d_inj_out = 0.0f;
+}
+
+/**
+ * @brief Executes one high-frequency step of the Pulsating HFI Observer.
+ * @details Generates the d-axis injection voltage and demodulates the q-axis current.
+ * @param[in,out] hfi Pointer to the HFI instance.
+ * @param[in] i_alpha Measured alpha-axis stator current (PU).
+ * @param[in] i_beta Measured beta-axis stator current (PU).
+ */
+static inline void ctl_step_pmsm_hfi(ctl_pmsm_hfi_t* hfi, ctrl_gt i_alpha, ctrl_gt i_beta)
+{
+    if (!hfi->flag_enable)
+    {
+        hfi->v_d_inj_out = 0.0f;
+        return;
+    }
+    hfi->carrier_angle_pu += hfi->sf_carrier_step;
+    hfi->carrier_angle_pu = hfi->carrier_angle_pu - ((int32_t)hfi->carrier_angle_pu);
+    ctl_set_phasor_via_angle(hfi->carrier_angle_pu, &hfi->carrier_phasor);
+    hfi->v_d_inj_out = hfi->v_inj_amp * hfi->carrier_phasor.dat[phasor_cos];
+    ctl_vector2_t rotor_phasor;
+    ctl_set_phasor_via_angle(hfi->ato_pll.elec_angle_pu, &rotor_phasor);
+    ctrl_gt i_q_est = -(i_alpha * rotor_phasor.dat[phasor_sin]) + (i_beta * rotor_phasor.dat[phasor_cos]);
+    ctrl_gt i_q_lf = ctl_step_filter_iir1(&hfi->lpf_iq, i_q_est);
+    ctrl_gt i_q_hf = i_q_est - i_q_lf;
+    ctrl_gt demod_angle_pu =
+        (hfi->carrier_angle_pu + hfi->sf_delay_comp_pu) - ((int32_t)(hfi->carrier_angle_pu + hfi->sf_delay_comp_pu));
+    ctl_set_phasor_via_angle(demod_angle_pu, &hfi->demod_phasor);
+    ctrl_gt err_raw = i_q_hf * hfi->demod_phasor.dat[phasor_sin];
+    err_raw = err_raw * hfi->sf_err_gain;
+    ctrl_gt err_dc = ctl_step_filter_iir1(&hfi->lpf_demod, err_raw);
+    ctl_step_ato_pll(&hfi->ato_pll, err_dc * (0.159154943091895335768883763373f / 2.0f));
+    hfi->pos_out.elec_position = hfi->ato_pll.elec_angle_pu;
+    hfi->spd_out.speed = hfi->ato_pll.elec_speed_pu;
+}
+
+/**
+ * @brief Initialize the PMSM HFI.
+ * @param[out] hfi PMSM HFI instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_pmsm_hfi(ctl_pmsm_hfi_t* hfi, const ctl_pmsm_hfi_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+    hfi->v_inj_amp = init->v_inj_pu;
+    hfi->sf_carrier_step = init->f_inj_hz / fs_safe;
+    hfi->sf_delay_comp_pu = init->delay_comp_rad / 6.283185307179586476925286766559f;
+    hfi->sf_err_gain = init->err_gain_sf;
+    parameter_gt f_iq_lpf = (init->f_lpf_iq_hz > 1.0f) ? init->f_lpf_iq_hz : (init->f_inj_hz / 10.0f);
+    ctl_init_filter_iir1_lpf(&hfi->lpf_iq, fs_safe, f_iq_lpf);
+    parameter_gt f_demod_lpf = (init->f_lpf_demod_hz > 1.0f) ? init->f_lpf_demod_hz : (init->f_inj_hz / 5.0f);
+    ctl_init_filter_iir1_lpf(&hfi->lpf_demod, fs_safe, f_demod_lpf);
+    ctl_init_ato_pll(&hfi->ato_pll, init->ato_bw_hz, 1.0f, init->omega_base, fs_safe, 0.2f, -0.2f);
+    ctl_clear_pmsm_hfi(hfi);
+    ctl_disable_pmsm_hfi(hfi);
+}
+
+/**
+ * @brief Advanced initialization function utilizing the Consultant models.
+ * @details Automatically calculates the optimal error normalization gain based on
+ * the motor's physical saliency (Lq - Ld).
+ * @param[out] hfi PMSM HFI instance.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] f_inj_hz Injection frequency in Hz.
+ * @param[in] v_inj_v Injection amplitude in V.
+ * @param[in] ato_bw_hz Angle tracking observer bandwidth in Hz.
+ */
+static inline void ctl_init_pmsm_hfi_consultant(ctl_pmsm_hfi_t* hfi,
+    const ctl_consultant_pmsm_t* motor,
+    const ctl_consultant_pu_pmsm_t* pu,
+    parameter_gt fs,
+    parameter_gt f_inj_hz,
+    parameter_gt v_inj_v,
+    parameter_gt ato_bw_hz)
+{
+    ctl_pmsm_hfi_init_t bare_init;
+    bare_init.fs = fs;
+    bare_init.f_inj_hz = f_inj_hz;
+    bare_init.v_inj_pu = v_inj_v / pu->V_base;
+    bare_init.ato_bw_hz = ato_bw_hz;
+    bare_init.omega_base = pu->W_base;
+    bare_init.f_lpf_iq_hz = f_inj_hz / 10.0f;
+    bare_init.f_lpf_demod_hz = f_inj_hz / 5.0f;
+    parameter_gt w_h = 6.283185307179586476925286766559f * f_inj_hz;
+    parameter_gt L_diff = motor->Lq - motor->Ld;
+    if (L_diff < 1e-6f)
+        L_diff = 1e-6f;
+    parameter_gt I_q_hf_max_phy = (v_inj_v * L_diff) / (2.0f * w_h * motor->Ld * motor->Lq);
+    parameter_gt I_q_hf_max_pu = I_q_hf_max_phy / pu->I_base;
+    parameter_gt expected_dc_peak = I_q_hf_max_pu * 0.5f;
+    bare_init.err_gain_sf = 1.0f / expected_dc_peak;
+    parameter_gt T_sample = 1.0f / fs;
+    bare_init.delay_comp_rad = w_h * (1.5f * T_sample);
+    ctl_init_pmsm_hfi(hfi, &bare_init);
+}

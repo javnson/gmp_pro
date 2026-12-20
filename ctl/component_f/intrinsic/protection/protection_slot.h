@@ -2,14 +2,467 @@
 /**
  * @file protection_slot.h
  * @brief Specialized Power Electronics Protection Library.
- * @details Float C profile of ctl/component/intrinsic/protection/protection_slot.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_prot_single(), ctl_step_prot_single_high_peak(), ctl_step_prot_single_low_snap()
- * @see ctl_step_prot_single_sym_peak(), ctl_init_prot_window(), ctl_step_prot_window_snap()
- * @see ctl_init_prot_vector(), ctl_step_prot_vector_circle(), ctl_step_prot_vector_box()
- * @see ctl_init_prot_thermal(), ctl_step_prot_thermal_i2t(), ctl_step_prot_stress_it()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/protection/protection_slot.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/protection/protection_slot.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Protection node for single-variable, single-threshold monitoring.
+ */
+typedef struct _tag_prot_single_t
+{
+    /**
+     * @brief Master enable flag.
+     */
+    fast_gt is_enabled;
+    /**
+     * @brief The target threshold.
+     */
+    ctrl_gt threshold;
+    /**
+     * @brief Debounce limit.
+     */
+    uint16_t trip_limit_count;
+    /**
+     * @brief Current violation counter.
+     */
+    uint16_t current_count;
+    /**
+     * @brief Global error bitmask.
+     */
+    uint32_t status_bit;
+    /**
+     * @brief Recorded snapshot/peak value.
+     */
+    ctrl_gt fault_record_val;
+} ctl_prot_single_t;
+
+/**
+ * @brief Protection node for windowed monitoring [inf, sup].
+ */
+typedef struct _tag_prot_window_t
+{
+    /**
+     * @brief Is enabled.
+     */
+    fast_gt is_enabled;
+    /**
+     * @brief Upper bound.
+     */
+    ctrl_gt sup;
+    /**
+     * @brief Lower bound.
+     */
+    ctrl_gt inf;
+    /**
+     * @brief Trip limit count.
+     */
+    uint16_t trip_limit_count;
+    /**
+     * @brief Current count.
+     */
+    uint16_t current_count;
+    /**
+     * @brief Protection status bit being tested or updated.
+     */
+    uint32_t status_bit;
+    /**
+     * @brief Fault record value.
+     */
+    ctrl_gt fault_record_val;
+} ctl_prot_window_t;
+
+/**
+ * @brief Protection node for 2D vectors.
+ */
+typedef struct _tag_prot_vector_t
+{
+    /**
+     * @brief Is enabled.
+     */
+    fast_gt is_enabled;
+    /**
+     * @brief Radius (circle) or Half-width (box).
+     */
+    ctrl_gt threshold;
+    /**
+     * @brief Pre-calculated square of threshold (DSP optimization).
+     */
+    ctrl_gt threshold_sq;
+    /**
+     * @brief Trip limit count.
+     */
+    uint16_t trip_limit_count;
+    /**
+     * @brief Current count.
+     */
+    uint16_t current_count;
+    /**
+     * @brief Protection status bit being tested or updated.
+     */
+    uint32_t status_bit;
+    /**
+     * @brief Records the vector that triggered the fault.
+     */
+    ctl_vector2_t fault_record_val;
+} ctl_prot_vector_t;
+
+/**
+ * @brief Protection node for inverse-time accumulations.
+ */
+typedef struct _tag_prot_thermal_t
+{
+    /**
+     * @brief Is enabled.
+     */
+    fast_gt is_enabled;
+    /**
+     * @brief Nominal rating (current or power).
+     */
+    ctrl_gt rated_value;
+    /**
+     * @brief Maximum accumulated integral before trip.
+     */
+    ctrl_gt thermal_limit;
+    /**
+     * @brief Real-time running accumulator.
+     */
+    ctrl_gt thermal_acc;
+    /**
+     * @brief Protection status bit being tested or updated.
+     */
+    uint32_t status_bit;
+    /**
+     * @brief Peak physical value that pushed it over the edge.
+     */
+    ctrl_gt fault_record_val;
+} ctl_prot_thermal_t;
+
+/**
+ * @brief Step: High Limit Protection (Peak Mode).
+ * @param[in,out] node Prot single instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_single_high_peak(ctl_prot_single_t* node, ctrl_gt value)
+{
+    if (!node->is_enabled)
+        return 0;
+    if (value > node->threshold)
+    {
+        if (node->current_count < node->trip_limit_count)
+            node->current_count++;
+        if (node->current_count >= node->trip_limit_count)
+        {
+            if (abs_static_inline(value) > abs_static_inline(node->fault_record_val))
+            {
+                node->fault_record_val = value;
+            }
+            return node->status_bit;
+        }
+    }
+    else
+    {
+        node->current_count = 0;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Low Limit Protection (Snapshot Mode).
+ * @param[in,out] node Prot single instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_single_low_snap(ctl_prot_single_t* node, ctrl_gt value)
+{
+    if (!node->is_enabled)
+        return 0;
+    if (value < node->threshold)
+    {
+        if (node->current_count < node->trip_limit_count)
+            node->current_count++;
+        if (node->current_count >= node->trip_limit_count)
+        {
+            if (node->fault_record_val == 0.0f)
+            {
+                node->fault_record_val = value;
+            }
+            return node->status_bit;
+        }
+    }
+    else
+    {
+        node->current_count = 0;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Symmetric Absolute Limit Protection (Peak Mode).
+ * @param[in,out] node Prot single instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_single_sym_peak(ctl_prot_single_t* node, ctrl_gt value)
+{
+    if (!node->is_enabled)
+        return 0;
+    if (abs_static_inline(value) > node->threshold)
+    {
+        if (node->current_count < node->trip_limit_count)
+            node->current_count++;
+        if (node->current_count >= node->trip_limit_count)
+        {
+            if (abs_static_inline(value) > abs_static_inline(node->fault_record_val))
+            {
+                node->fault_record_val = value;
+            }
+            return node->status_bit;
+        }
+    }
+    else
+    {
+        node->current_count = 0;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Window Protection (Snapshot Mode).
+ * @details Trips if the value wanders outside the [inf, sup] boundary.
+ * @param[in,out] node Prot window instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_window_snap(ctl_prot_window_t* node, ctrl_gt value)
+{
+    if (!node->is_enabled)
+        return 0;
+    if ((value > node->sup) || (value < node->inf))
+    {
+        if (node->current_count < node->trip_limit_count)
+            node->current_count++;
+        if (node->current_count >= node->trip_limit_count)
+        {
+            if (node->fault_record_val == 0.0f)
+            {
+                node->fault_record_val = value;
+            }
+            return node->status_bit;
+        }
+    }
+    else
+    {
+        node->current_count = 0;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Circular Limit Protection (Magnitude).
+ * @details Evaluates x^2 + y^2 > r^2. Avoids expensive sqrt() calculation.
+ * @param[in,out] node Prot vector instance.
+ * @param[in] vector Vector2 interface for vector.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_vector_circle(ctl_prot_vector_t* node, const ctl_vector2_t* vector)
+{
+    if (!node->is_enabled)
+        return 0;
+    ctrl_gt sq_sum = ((float)vector->dat[0] * vector->dat[0]) + ((float)vector->dat[1] * vector->dat[1]);
+    if (sq_sum > node->threshold_sq)
+    {
+        if (node->current_count < node->trip_limit_count)
+            node->current_count++;
+        if (node->current_count >= node->trip_limit_count)
+        {
+            if (node->fault_record_val.dat[0] == 0.0f && node->fault_record_val.dat[1] == 0.0f)
+            {
+                node->fault_record_val = *vector;
+            }
+            return node->status_bit;
+        }
+    }
+    else
+    {
+        node->current_count = 0;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Square/Box Limit Protection.
+ * @details Evaluates |x| > threshold OR |y| > threshold.
+ * @param[in,out] node Prot vector instance.
+ * @param[in] vector Vector2 interface for vector.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_vector_box(ctl_prot_vector_t* node, const ctl_vector2_t* vector)
+{
+    if (!node->is_enabled)
+        return 0;
+    if ((abs_static_inline(vector->dat[0]) > node->threshold) || (abs_static_inline(vector->dat[1]) > node->threshold))
+    {
+        if (node->current_count < node->trip_limit_count)
+            node->current_count++;
+        if (node->current_count >= node->trip_limit_count)
+        {
+            if (node->fault_record_val.dat[0] == 0.0f && node->fault_record_val.dat[1] == 0.0f)
+            {
+                node->fault_record_val = *vector;
+            }
+            return node->status_bit;
+        }
+    }
+    else
+    {
+        node->current_count = 0;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Thermal Protection (I^2 * t).
+ * @details Integrates the Joule heating equivalent: (I^2 - I_rated^2).
+ * @param[in,out] node Prot thermal instance.
+ * @param[in] current Instantaneous current on the same base as the rated current.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_thermal_i2t(ctl_prot_thermal_t* node, ctrl_gt current)
+{
+    if (!node->is_enabled)
+        return 0;
+    ctrl_gt i_sq = current * current;
+    ctrl_gt rated_sq = node->rated_value * node->rated_value;
+    ctrl_gt stress = i_sq - rated_sq;
+    node->thermal_acc += stress;
+    if (node->thermal_acc < 0.0f)
+    {
+        node->thermal_acc = 0.0f;
+    }
+    if (node->thermal_acc > node->thermal_limit)
+    {
+        if (abs_static_inline(current) > abs_static_inline(node->fault_record_val))
+        {
+            node->fault_record_val = current;
+        }
+        return node->status_bit;
+    }
+    return 0;
+}
+
+/**
+ * @brief Step: Linear Stress Protection (I * t).
+ * @details Integrates the absolute overload: (|I| - I_rated).
+ * @param[in,out] node Prot thermal instance.
+ * @param[in] current Instantaneous current on the same base as the rated current.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
+static inline uint32_t ctl_step_prot_stress_it(ctl_prot_thermal_t* node, ctrl_gt current)
+{
+    if (!node->is_enabled)
+        return 0;
+    ctrl_gt stress = abs_static_inline(current) - node->rated_value;
+    node->thermal_acc += stress;
+    if (node->thermal_acc < 0.0f)
+    {
+        node->thermal_acc = 0.0f;
+    }
+    if (node->thermal_acc > node->thermal_limit)
+    {
+        if (abs_static_inline(current) > abs_static_inline(node->fault_record_val))
+        {
+            node->fault_record_val = current;
+        }
+        return node->status_bit;
+    }
+    return 0;
+}
+
+/**
+ * @brief Initializes a single-threshold protection node.
+ * @param[out] node Prot single instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] threshold Trip level in the monitored signal units.
+ * @param[in] trip_limit Number of fault samples required to trip.
+ */
+static inline void ctl_init_prot_single(ctl_prot_single_t* node,
+    uint32_t status_bit,
+    parameter_gt threshold,
+    uint16_t trip_limit)
+{
+    node->is_enabled = 0;
+    node->threshold = threshold;
+    node->trip_limit_count = trip_limit;
+    node->current_count = 0;
+    node->status_bit = status_bit;
+    node->fault_record_val = 0.0f;
+}
+
+/**
+ * @brief Initializes a window protection node.
+ * @param[out] node Prot window instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] sup Upper boundary of the permitted interval.
+ * @param[in] inf Lower boundary of the permitted interval.
+ * @param[in] trip_limit Number of fault samples required to trip.
+ */
+static inline void ctl_init_prot_window(ctl_prot_window_t* node,
+    uint32_t status_bit,
+    parameter_gt sup,
+    parameter_gt inf,
+    uint16_t trip_limit)
+{
+    node->is_enabled = 0;
+    node->sup = sup;
+    node->inf = inf;
+    node->trip_limit_count = trip_limit;
+    node->current_count = 0;
+    node->status_bit = status_bit;
+    node->fault_record_val = 0.0f;
+}
+
+/**
+ * @brief Initializes a vector protection node.
+ * @param[out] node Prot vector instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] threshold Trip level in the monitored signal units.
+ * @param[in] trip_limit Number of fault samples required to trip.
+ */
+static inline void ctl_init_prot_vector(ctl_prot_vector_t* node,
+    uint32_t status_bit,
+    parameter_gt threshold,
+    uint16_t trip_limit)
+{
+    node->is_enabled = 0;
+    node->threshold = threshold;
+    node->threshold_sq = node->threshold * node->threshold;
+    node->trip_limit_count = trip_limit;
+    node->current_count = 0;
+    node->status_bit = status_bit;
+    ctl_vector2_clear(&node->fault_record_val);
+}
+
+/**
+ * @brief Initializes a thermal/stress protection node.
+ * @note No trip_limit_count is used here, as the time aspect is embedded in the integral.
+ * @param[out] node Prot thermal instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] rated_value Rated current on the same base as the instantaneous samples.
+ * @param[in] thermal_limit Trip threshold for the accumulated stress at the selected sampling rate.
+ */
+static inline void ctl_init_prot_thermal(ctl_prot_thermal_t* node,
+    uint32_t status_bit,
+    parameter_gt rated_value,
+    parameter_gt thermal_limit)
+{
+    node->is_enabled = 0;
+    node->rated_value = rated_value;
+    node->thermal_limit = thermal_limit;
+    node->thermal_acc = 0.0f;
+    node->status_bit = status_bit;
+    node->fault_record_val = 0.0f;
+}

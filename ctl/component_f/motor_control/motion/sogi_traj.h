@@ -2,12 +2,324 @@
 /**
  * @file sogi_traj.h
  * @brief Implements a State-Variable Filter (SOGI) based Trajectory Planner.
- * @details Float C profile of ctl/component/motor_control/motion/sogi_traj.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_sogi_planner(), ctl_calc_pos_err_4param(), ctl_attach_sogi_planner()
- * @see ctl_sync_sogi_planner(), ctl_set_sogi_target(), ctl_step_sogi_planner_tdm()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/motion/sogi_traj.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/motion/sogi_traj.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/basic/divider.h"
+#include "../../intrinsic/discrete/discrete_sogi.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Initialization parameters for the SOGI Trajectory Planner.
+ */
+typedef struct _tag_sogi_planner_init
+{
+    /**
+     * @brief Execution frequency of the motion layer (Hz).
+     */
+    parameter_gt fs_motion;
+    /**
+     * @brief Base mechanical speed (rad/s) for PU conversion.
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Maximum cruising velocity (PU, 1.0 = omega_base).
+     */
+    parameter_gt max_vel_pu;
+    /**
+     * @brief Maximum acceleration (PU/s).
+     */
+    parameter_gt max_accel_pu;
+    /**
+     * @brief Max allowed following error (Revolutions).
+     */
+    parameter_gt tracking_err_limit;
+    /**
+     * @brief Time threshold to trigger divergence fault (ms).
+     */
+    parameter_gt fault_time_ms;
+} ctl_sogi_planner_init_t;
+
+/**
+ * @brief Main structure for the SOGI trajectory planner.
+ */
+typedef struct _tag_sogi_planner
+{
+    /**
+     * @brief Real position feedback.
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Shared system divider for TDM.
+     */
+    ctl_divider_t* div_shared;
+    /**
+     * @brief SOGI object used as a 2nd-order critically damped LPF.
+     */
+    discrete_sogi_t sogi_core;
+    /**
+     * @brief Absolute limit for PU velocity.
+     */
+    ctrl_gt max_vel_limit;
+    /**
+     * @brief Convert PU speed to Delta Revs per tick.
+     */
+    ctrl_gt scale_v_to_rev;
+    /**
+     * @brief SOGI natural frequency. Used to extract Accel: A = w0 * D(s).
+     */
+    ctrl_gt omega_0_pu;
+    /**
+     * @brief Braking coefficient for current velocity state.
+     */
+    ctrl_gt coef_brake_v;
+    /**
+     * @brief Braking coefficient for current acceleration state.
+     */
+    ctrl_gt coef_brake_a;
+    /**
+     * @brief Tolerance for exact target snap.
+     */
+    ctrl_gt arrival_tol_revs;
+    /**
+     * @brief Tolerance for zero-velocity snap.
+     */
+    ctrl_gt arrival_tol_vel;
+    /**
+     * @brief Ideal planned position (Full revolutions).
+     */
+    int32_t planner_revs;
+    /**
+     * @brief Ideal planned position (Fractional angle 0~1).
+     */
+    ctrl_gt planner_angle;
+    /**
+     * @brief Ideal planned velocity (PU).
+     */
+    ctrl_gt planner_vel_pu;
+    /**
+     * @brief Ideal planned acceleration (PU/s) extracted NOISE-FREE from SOGI.
+     */
+    ctrl_gt planner_acc_pu;
+    /**
+     * @brief Whole turns of the position reference.
+     */
+    int32_t target_revs;
+    /**
+     * @brief Fractional turn of the commanded mechanical position.
+     */
+    ctrl_gt target_angle;
+    /**
+     * @brief Tracking error limit.
+     */
+    ctrl_gt tracking_err_limit;
+    /**
+     * @brief Divergence count.
+     */
+    uint32_t divergence_cnt;
+    /**
+     * @brief Divergence limit.
+     */
+    uint32_t divergence_limit;
+    /**
+     * @brief Nonzero when enable is active.
+     */
+    fast_gt flag_enable;
+    /**
+     * @brief Nonzero when fault divergence is active.
+     */
+    fast_gt flag_fault_divergence;
+    /**
+     * @brief Nonzero when target reached is active.
+     */
+    fast_gt flag_target_reached;
+} ctl_sogi_planner_t;
+
+#ifndef COMPONENT_F_CTL_CALC_POS_ERR_4PARAM_DEFINED
+#define COMPONENT_F_CTL_CALC_POS_ERR_4PARAM_DEFINED
+/**
+ * @brief Safely calculates pure position difference (Target - Feedback).
+ * @param[in] t_revs Whole turns of the position reference.
+ * @param[in] t_ang Fractional turn of the commanded mechanical position.
+ * @param[in] f_revs Whole turns of the measured position.
+ * @param[in] f_ang Fractional turn of the measured mechanical position.
+ * @return Calculation position error 4param result.
+ */
+static inline ctrl_gt ctl_calc_pos_err_4param(int32_t t_revs, ctrl_gt t_ang, int32_t f_revs, ctrl_gt f_ang)
+{
+    int32_t d_revs = t_revs - f_revs;
+    if (d_revs > 100)
+        return 100.0f;
+    if (d_revs < -100)
+        return -100.0f;
+    return ((float)d_revs) + (t_ang - f_ang);
+}
+#endif
+
+/**
+ * @brief Connect the SOGI planner.
+ * @param[in,out] planner SOGI planner instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] div_shared Divider interface for div shared.
+ */
+static inline void ctl_attach_sogi_planner(ctl_sogi_planner_t* planner, rotation_ift* pos_if, ctl_divider_t* div_shared)
+{
+    assert(pos_if != NULL);
+    assert(div_shared != NULL);
+    assert(div_shared->target >= 3);
+    planner->pos_if = pos_if;
+    planner->div_shared = div_shared;
+}
+
+/**
+ * @brief Bumpless Sync: Snaps the planner's states to the actual motor feedback.
+ * @param[in,out] planner SOGI planner instance.
+ */
+static inline void ctl_sync_sogi_planner(ctl_sogi_planner_t* planner)
+{
+    if (planner->pos_if)
+    {
+        planner->planner_revs = planner->pos_if->revolutions;
+        planner->planner_angle = planner->pos_if->position;
+        planner->target_revs = planner->planner_revs;
+        planner->target_angle = planner->planner_angle;
+    }
+    planner->planner_vel_pu = 0.0f;
+    planner->planner_acc_pu = 0.0f;
+    ctl_clear_discrete_sogi(&planner->sogi_core);
+    planner->divergence_cnt = 0;
+    planner->flag_fault_divergence = 0;
+    planner->flag_target_reached = 1;
+}
+
+/**
+ * @brief Set the SOGI target.
+ * @param[in,out] planner SOGI planner instance.
+ * @param[in] target_revs Whole turns of the position reference.
+ * @param[in] target_angle Fractional turn of the commanded mechanical position.
+ */
+static inline void ctl_set_sogi_target(ctl_sogi_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
+{
+    planner->target_revs = target_revs;
+    planner->target_angle = target_angle;
+    planner->flag_target_reached = 0;
+}
+
+/**
+ * @brief Executes Time-Division Multiplexed (TDM) SOGI Trajectory Planning.
+ * @param[in,out] planner SOGI planner instance.
+ */
+static inline void ctl_step_sogi_planner_tdm(ctl_sogi_planner_t* planner)
+{
+    if (!planner->flag_enable || planner->flag_fault_divergence)
+        return;
+    uint32_t cur_slot = ctl_divider_get_cnt(planner->div_shared);
+    if (cur_slot == 1)
+    {
+        ctrl_gt dist_to_go = ctl_calc_pos_err_4param(planner->target_revs,
+            planner->target_angle,
+            planner->planner_revs,
+            planner->planner_angle);
+        ctrl_gt abs_v = (planner->planner_vel_pu > 0.0f) ? planner->planner_vel_pu : -planner->planner_vel_pu;
+        ctrl_gt abs_dist = (dist_to_go > 0.0f) ? dist_to_go : -dist_to_go;
+        if (abs_dist <= planner->arrival_tol_revs && abs_v <= planner->arrival_tol_vel)
+        {
+            planner->planner_vel_pu = 0.0f;
+            planner->planner_acc_pu = 0.0f;
+            planner->planner_revs = planner->target_revs;
+            planner->planner_angle = planner->target_angle;
+            ctl_clear_discrete_sogi(&planner->sogi_core);
+            planner->flag_target_reached = 1;
+            return;
+        }
+        ctrl_gt accel_sgn_v = (planner->planner_vel_pu >= 0.0f) ? planner->planner_acc_pu : -planner->planner_acc_pu;
+        ctrl_gt s_brake = (planner->coef_brake_v * abs_v) + (planner->coef_brake_a * accel_sgn_v);
+        if (s_brake < 0.0f)
+            s_brake = 0.0f;
+        ctrl_gt raw_speed_ref = 0.0f;
+        ctrl_gt direction = (dist_to_go > 0.0f) ? 1.0f : (-1.0f);
+        ctrl_gt dir_judge = dist_to_go * planner->planner_vel_pu;
+        fast_gt moving_towards = (dir_judge >= 0.0f) ? 1 : 0;
+        if (moving_towards && (abs_dist <= s_brake))
+        {
+            raw_speed_ref = 0.0f;
+        }
+        else
+        {
+            raw_speed_ref = direction * planner->max_vel_limit;
+        }
+        ctl_step_discrete_sogi(&planner->sogi_core, raw_speed_ref);
+        planner->planner_vel_pu = ctl_get_discrete_sogi_qs(&planner->sogi_core);
+        ctrl_gt sogi_ds = ctl_get_discrete_sogi_ds(&planner->sogi_core);
+        planner->planner_acc_pu = sogi_ds * planner->omega_0_pu;
+        ctrl_gt delta_angle = planner->planner_vel_pu * planner->scale_v_to_rev;
+        planner->planner_angle += delta_angle;
+        while (planner->planner_angle >= 1.0f)
+        {
+            planner->planner_angle -= 1.0f;
+            planner->planner_revs++;
+        }
+        while (planner->planner_angle < 0.0f)
+        {
+            planner->planner_angle += 1.0f;
+            planner->planner_revs--;
+        }
+    }
+    else if (cur_slot == 2)
+    {
+        ctrl_gt following_error = ctl_calc_pos_err_4param(planner->planner_revs,
+            planner->planner_angle,
+            planner->pos_if->revolutions,
+            planner->pos_if->position);
+        ctrl_gt abs_err = (following_error > 0.0f) ? following_error : -following_error;
+        if (abs_err > planner->tracking_err_limit)
+        {
+            planner->divergence_cnt++;
+            if (planner->divergence_cnt >= planner->divergence_limit)
+            {
+                planner->flag_fault_divergence = 1;
+                planner->planner_vel_pu = 0.0f;
+                planner->planner_acc_pu = 0.0f;
+                ctl_clear_discrete_sogi(&planner->sogi_core);
+            }
+        }
+        else
+        {
+            if (planner->divergence_cnt > 0)
+                planner->divergence_cnt--;
+        }
+    }
+}
+
+/**
+ * @brief Initialize the SOGI planner.
+ * @param[out] planner SOGI planner instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_sogi_planner(ctl_sogi_planner_t* planner, const ctl_sogi_planner_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs_motion > 1.0e-12f) ? init->fs_motion : 1000.0f;
+    parameter_gt omega_base = (init->omega_base > 1.0e-12f) ? init->omega_base : 1.0f;
+    parameter_gt e_const = 2.7182818f;
+    parameter_gt w0 = (init->max_accel_pu * e_const) / init->max_vel_pu;
+    parameter_gt fn = w0 / 6.283185307179586476925286766559f;
+    ctl_init_discrete_sogi(&planner->sogi_core, 2.0f, fn, fs_safe);
+    planner->max_vel_limit = init->max_vel_pu;
+    planner->omega_0_pu = w0;
+    parameter_gt scale_time_to_rev = omega_base / 6.283185307179586476925286766559f;
+    planner->scale_v_to_rev = scale_time_to_rev / fs_safe;
+    parameter_gt k_v = (2.0f / w0) * scale_time_to_rev;
+    parameter_gt k_a = (1.0f / (w0 * w0)) * scale_time_to_rev;
+    planner->coef_brake_v = k_v;
+    planner->coef_brake_a = k_a;
+    planner->arrival_tol_vel = init->max_vel_pu * 0.005f;
+    planner->arrival_tol_revs = k_v * init->max_vel_pu * 0.01f;
+    planner->tracking_err_limit = init->tracking_err_limit;
+    planner->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+    if (planner->divergence_limit < 1)
+        planner->divergence_limit = 1;
+    ctl_sync_sogi_planner(planner);
+    planner->flag_enable = 0;
+}

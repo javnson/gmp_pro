@@ -2,13 +2,235 @@
 /**
  * @file smc_mech_ctrl.h
  * @brief Implements a Sliding Mode Controller (SMC) for Mechanical Position/Velocity Loop in PU System.
- * @details Float C profile of ctl/component/motor_control/mechanical_loop/smc_mech_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_autotuning_smc_mech_ctrl(), ctl_init_smc_mech_ctrl(), ctl_attach_smc_mech_ctrl()
- * @see ctl_enable_smc_mech_ctrl(), ctl_disable_smc_mech_ctrl(), ctl_step_smc_mech_ctrl()
- * @see ctl_get_smc_mech_cmd()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/mechanical_loop/smc_mech_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/mechanical_loop/smc_mech_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/advance/smc.h"
+#include "../../intrinsic/basic/divider.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Initialization parameters for the SMC Mechanical Controller.
+ */
+typedef struct _tag_smc_mech_init
+{
+    /**
+     * @brief Execution frequency of the inner current loop (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Number of current-loop updates per mechanical-loop update.
+     */
+    uint32_t mech_division;
+    /**
+     * @brief Total system inertia J (kg*m^2).
+     */
+    parameter_gt inertia;
+    /**
+     * @brief Motor torque constant Kt (Nm/A).
+     */
+    parameter_gt torque_const;
+    /**
+     * @brief Base mechanical speed for per-unit conversion (rad/s).
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Absolute maximum current/torque output reference (PU).
+     */
+    parameter_gt cur_limit;
+    /**
+     * @brief Target sliding surface decay bandwidth (Hz).
+     */
+    parameter_gt target_bw;
+    /**
+     * @brief Max disturbance torque to reject (Nm). Determines switching gain rho.
+     */
+    parameter_gt dist_reject_torque;
+    /**
+     * @brief PU Sliding surface slope.
+     */
+    parameter_gt lambda;
+    /**
+     * @brief Pos Error gain (PU).
+     */
+    parameter_gt eta11;
+    /**
+     * @brief Pos Error gain (PU).
+     */
+    parameter_gt eta12;
+    /**
+     * @brief Vel Error gain (PU).
+     */
+    parameter_gt eta21;
+    /**
+     * @brief Vel Error gain (PU).
+     */
+    parameter_gt eta22;
+    /**
+     * @brief Switching gain for sgn(s) term (PU).
+     */
+    parameter_gt rho;
+    /**
+     * @brief Feedforward gain for external acceleration (PU).
+     */
+    parameter_gt k_ff;
+} ctl_smc_mech_init_t;
+
+/**
+ * @brief Main structure for the SMC Mechanical Controller.
+ */
+typedef struct _tag_smc_mech_ctrl
+{
+    /**
+     * @brief Position feedback interface (PU).
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Velocity feedback interface (PU).
+     */
+    velocity_ift* spd_if;
+    /**
+     * @brief The core Sliding Mode Controller instance.
+     */
+    ctl_smc_t smc_core;
+    /**
+     * @brief Divider to down-sample execution.
+     */
+    ctl_divider_t div_mech;
+    /**
+     * @brief Real-time Acceleration Feedforward Gain (PU).
+     */
+    ctrl_gt k_ff;
+    /**
+     * @brief Output saturation limit (PU).
+     */
+    ctrl_gt cur_limit;
+    /**
+     * @brief The final calculated current command (PU).
+     */
+    ctrl_gt cur_output;
+    /**
+     * @brief Nonzero enables the mechanical controller output.
+     */
+    fast_gt flag_enable;
+} ctl_smc_mech_ctrl_t;
+
+/**
+ * @brief Attaches feedback interfaces to the SMC mechanical controller.
+ * @param[in,out] ctrl SMC mechanical controller instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
+ */
+static inline void ctl_attach_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl, rotation_ift* pos_if, velocity_ift* spd_if)
+{
+    ctrl->pos_if = pos_if;
+    ctrl->spd_if = spd_if;
+}
+
+/**
+ * @brief Enables the SMC mechanical controller.
+ * @param[in,out] ctrl SMC mechanical controller instance.
+ */
+static inline void ctl_enable_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl)
+{
+    ctrl->flag_enable = 1;
+}
+
+/**
+ * @brief Disables the SMC controller and zeroes output.
+ * @param[in,out] ctrl SMC mechanical controller instance.
+ */
+static inline void ctl_disable_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl)
+{
+    ctrl->flag_enable = 0;
+    ctrl->cur_output = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the SMC mechanical loop entirely in PU.
+ * @param[in,out] ctrl Pointer to the controller.
+ * @param[in] target_revs Target position (Full revolutions).
+ * @param[in] target_angle_pu Fractional mechanical turn of the position target, in [0, 1).
+ * @param[in] vel_ref_pu Target velocity (PU).
+ * @param[in] acc_ref_pu Target acceleration (PU/s).
+ */
+static inline void ctl_step_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl,
+    int32_t target_revs,
+    ctrl_gt target_angle_pu,
+    ctrl_gt vel_ref_pu,
+    ctrl_gt acc_ref_pu)
+{
+    if (!ctrl->flag_enable)
+    {
+        ctrl->cur_output = 0.0f;
+        return;
+    }
+    if (ctl_step_divider(&ctrl->div_mech))
+    {
+        assert(ctrl->pos_if != NULL);
+        assert(ctrl->spd_if != NULL);
+        ctrl_gt x1 = ctl_calc_position_error(target_revs, target_angle_pu, ctrl->pos_if);
+        ctrl_gt x2 = vel_ref_pu - ctrl->spd_if->speed;
+        ctrl_gt u_smc = ctl_step_smc(&ctrl->smc_core, x1, x2);
+        ctrl_gt u_ff = acc_ref_pu * ctrl->k_ff;
+        ctrl_gt total_cmd = u_smc + u_ff;
+        ctrl->cur_output = saturation_static_inline(total_cmd, ctrl->cur_limit, -ctrl->cur_limit);
+    }
+}
+
+/**
+ * @brief Gets the calculated current/torque command (PU).
+ * @param[in] ctrl SMC mechanical controller instance.
+ * @return Torque request in the controller output domain.
+ */
+static inline ctrl_gt ctl_get_smc_mech_cmd(const ctl_smc_mech_ctrl_t* ctrl)
+{
+    return ctrl->cur_output;
+}
+
+/**
+ * @brief Tune the SMC mechanical controller.
+ * @param[in,out] init Initialization parameters read during configuration.
+ */
+static inline void ctl_autotuning_smc_mech_ctrl(ctl_smc_mech_init_t* init)
+{
+    parameter_gt kt = (init->torque_const > 1.0e-12f) ? init->torque_const : 1.0f;
+    parameter_gt i_base = (init->i_base > 1.0e-12f) ? init->i_base : 1.0f;
+    parameter_gt w_base = (init->omega_base > 1.0e-12f) ? init->omega_base : 1.0f;
+    parameter_gt lambda_phy = 6.283185307179586476925286766559f * init->target_bw;
+    parameter_gt eta2_phy = (init->inertia * lambda_phy) / kt;
+    parameter_gt rho_phy = init->dist_reject_torque / kt;
+    parameter_gt k_ff_phy = init->inertia / kt;
+    parameter_gt scale_vel_to_pu = w_base / i_base;
+    init->lambda = lambda_phy * (6.283185307179586476925286766559f / w_base);
+    init->eta11 = 0.0f;
+    init->eta12 = 0.0f;
+    parameter_gt eta2_pu = eta2_phy * scale_vel_to_pu;
+    init->eta21 = eta2_pu;
+    init->eta22 = eta2_pu;
+    init->rho = rho_phy / i_base;
+    init->k_ff = k_ff_phy * scale_vel_to_pu;
+}
+
+/**
+ * @brief Initialize the SMC mechanical controller.
+ * @param[out] ctrl SMC mechanical controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl, const ctl_smc_mech_init_t* init)
+{
+    ctl_init_smc(&ctrl->smc_core, init->eta11, init->eta12, init->eta21, init->eta22, init->rho, init->lambda, 0.001f);
+    ctrl->cur_limit = init->cur_limit;
+    ctrl->k_ff = init->k_ff;
+    ctl_init_divider(&ctrl->div_mech, init->mech_division);
+    ctrl->pos_if = NULL;
+    ctrl->spd_if = NULL;
+    ctrl->flag_enable = 0;
+    ctrl->cur_output = 0.0f;
+}

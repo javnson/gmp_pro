@@ -2,13 +2,243 @@
 /**
  * @file ladrc_spd_ctrl.h
  * @brief Implements a 1st-Order LADRC-based Mechanical Speed Controller (PU System).
- * @details Float C profile of ctl/component/motor_control/mechanical_loop/ladrc_spd_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_autotuning_ladrc_spd_ctrl(), ctl_attach_ladrc_spd_ctrl(), ctl_clear_ladrc_spd_ctrl()
- * @see ctl_set_ladrc_spd_mode(), ctl_set_ladrc_target_velocity(), ctl_step_ladrc_spd_ctrl()
- * @see ctl_get_ladrc_spd_cmd(), ctl_get_ladrc_spd_disturbance()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/mechanical_loop/ladrc_spd_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/mechanical_loop/ladrc_spd_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/basic/divider.h"
+#include "../../intrinsic/basic/slope_limiter.h"
+#include "../../intrinsic/continuous/ladrc1.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Available operating modes for the LADRC speed controller.
+ */
+typedef enum
+{
+    /**
+     * @brief Disable mechanical control and command zero torque.
+     */
+    LADRC_SPD_MODE_DISABLE = 0,
+    /**
+     * @brief Velocity control mode (LADRC active).
+     */
+    LADRC_SPD_MODE_ENABLE = 1
+} ctl_ladrc_spd_mode_e;
+
+/**
+ * @brief Initialization parameters for the LADRC Speed Controller.
+ */
+typedef struct _tag_ladrc_spd_init
+{
+    /**
+     * @brief Execution frequency of the inner current loop (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Number of current-loop updates per mechanical-loop update.
+     */
+    uint32_t mech_division;
+    /**
+     * @brief Total system inertia J (kg*m^2).
+     */
+    parameter_gt inertia;
+    /**
+     * @brief Motor torque constant Kt (Nm/A).
+     */
+    parameter_gt torque_const;
+    /**
+     * @brief Base mechanical speed for per-unit conversion (rad/s).
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Absolute maximum speed reference (PU).
+     */
+    parameter_gt speed_limit;
+    /**
+     * @brief Maximum velocity slew rate (PU/s).
+     */
+    parameter_gt speed_slope_limit;
+    /**
+     * @brief Absolute maximum current/torque output reference (PU).
+     */
+    parameter_gt cur_limit;
+    /**
+     * @brief Controller bandwidth (Hz) -> Determines tracking speed.
+     */
+    parameter_gt target_wc;
+    /**
+     * @brief Observer bandwidth (Hz) -> Determines disturbance rejection speed (Typically 3~5x wc).
+     */
+    parameter_gt target_wo;
+} ctl_ladrc_spd_init_t;
+
+/**
+ * @brief Main structure for the LADRC Speed Controller.
+ */
+typedef struct _tag_ladrc_spd_ctrl
+{
+    /**
+     * @brief Velocity feedback interface (PU).
+     */
+    velocity_ift* spd_if;
+    /**
+     * @brief Current operating mode.
+     */
+    ctl_ladrc_spd_mode_e active_mode;
+    /**
+     * @brief Core 1st-order LADRC algorithm.
+     */
+    ctl_ladrc1_t ladrc_core;
+    /**
+     * @brief Velocity trajectory/profile generator.
+     */
+    ctl_slope_limiter_t vel_traj;
+    /**
+     * @brief Divider to down-sample execution.
+     */
+    ctl_divider_t div_mech;
+    /**
+     * @brief Raw target velocity (PU).
+     */
+    ctrl_gt target_velocity;
+    /**
+     * @brief Dynamic speed saturation limit (PU).
+     */
+    ctrl_gt speed_limit;
+    /**
+     * @brief Current/Torque limit (PU).
+     */
+    ctrl_gt cur_limit;
+    /**
+     * @brief The final calculated current/torque command (PU).
+     */
+    ctrl_gt torque_cmd;
+} ctl_ladrc_spd_ctrl_t;
+
+/**
+ * @brief Attaches velocity feedback interface.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
+ */
+static inline void ctl_attach_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl, velocity_ift* spd_if)
+{
+    ctrl->spd_if = spd_if;
+}
+
+/**
+ * @brief Clears the internal states of the controller.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ */
+static inline void ctl_clear_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
+{
+    ctl_clear_ladrc1(&ctrl->ladrc_core);
+    ctl_clear_slope_limiter(&ctrl->vel_traj);
+    ctl_clear_divider(&ctrl->div_mech);
+    ctrl->torque_cmd = 0.0f;
+}
+
+/**
+ * @brief Sets the operating mode with Bumpless Transfer.
+ * @param[in] current_iq_fbk Measured q-axis current in p.u. used to preload the observer.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ * @param[in] mode Enable LADRC speed control or disable the torque output.
+ */
+static inline void ctl_set_ladrc_spd_mode(ctl_ladrc_spd_ctrl_t* ctrl, ctl_ladrc_spd_mode_e mode, ctrl_gt current_iq_fbk)
+{
+    if (ctrl->active_mode == mode)
+        return;
+    if (mode == LADRC_SPD_MODE_ENABLE)
+    {
+        ctrl_gt actual_spd = (ctrl->spd_if != NULL) ? ctrl->spd_if->speed : 0.0f;
+        ctl_set_slope_limiter_current(&ctrl->vel_traj, actual_spd);
+        ctrl->target_velocity = actual_spd;
+        ctl_set_ladrc1_states(&ctrl->ladrc_core, actual_spd, current_iq_fbk);
+    }
+    else
+    {
+        ctl_clear_ladrc_spd_ctrl(ctrl);
+    }
+    ctrl->active_mode = mode;
+}
+
+/**
+ * @brief Sets the target velocity.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ * @param[in] spd_pu Speed in p.u.
+ */
+static inline void ctl_set_ladrc_target_velocity(ctl_ladrc_spd_ctrl_t* ctrl, ctrl_gt spd_pu)
+{
+    ctrl->target_velocity = saturation_static_inline(spd_pu, ctrl->speed_limit, -ctrl->speed_limit);
+}
+
+/**
+ * @brief Executes one step of the LADRC speed control loop.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ */
+static inline void ctl_step_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
+{
+    if (ctrl->active_mode == LADRC_SPD_MODE_DISABLE)
+    {
+        ctrl->torque_cmd = 0.0f;
+        return;
+    }
+    if (ctl_step_divider(&ctrl->div_mech))
+    {
+        assert(ctrl->spd_if != NULL);
+        ctrl_gt smoothed_vel_cmd_pu = ctl_step_slope_limiter(&ctrl->vel_traj, ctrl->target_velocity);
+        ctrl->torque_cmd = ctl_step_ladrc1(&ctrl->ladrc_core, smoothed_vel_cmd_pu, ctrl->spd_if->speed);
+    }
+}
+
+/**
+ * @brief Gets the calculated current/torque command (PU).
+ * @param[in] ctrl LADRC speed controller instance.
+ * @return Torque request in the controller output domain.
+ */
+static inline ctrl_gt ctl_get_ladrc_spd_cmd(const ctl_ladrc_spd_ctrl_t* ctrl)
+{
+    return ctrl->torque_cmd;
+}
+
+/**
+ * @brief Gets the estimated total disturbance equivalent current (PU).
+ * @details Can be used to detect sudden load impacts or monitor friction.
+ * @param[in] ctrl LADRC speed controller instance.
+ * @return Estimated total speed-loop disturbance expressed as equivalent q-axis current in p.u.
+ */
+static inline ctrl_gt ctl_get_ladrc_spd_disturbance(const ctl_ladrc_spd_ctrl_t* ctrl)
+{
+    return ctl_get_ladrc1_disturbance_pu(&ctrl->ladrc_core);
+}
+
+/**
+ * @brief Tune the LADRC speed controller.
+ * @param[in] init Motor data, per-unit bases, loop rates and tuning targets.
+ * @param[out] ctrl Destination for the initialized LADRC speed controller.
+ */
+static inline void ctl_autotuning_ladrc_spd_ctrl(ctl_ladrc_spd_init_t* init, ctl_ladrc_spd_ctrl_t* ctrl)
+{
+    parameter_gt kt = (init->torque_const > 1.0e-12f) ? init->torque_const : 1.0f;
+    parameter_gt i_base = (init->i_base > 1.0e-12f) ? init->i_base : 1.0f;
+    parameter_gt w_base = (init->omega_base > 1.0e-12f) ? init->omega_base : 1.0f;
+    parameter_gt fs_mech = init->fs / (float)init->mech_division;
+    parameter_gt b0_phy = kt / init->inertia;
+    parameter_gt b0_pu = b0_phy * (i_base / w_base);
+    ctl_init_ladrc1(&ctrl->ladrc_core, b0_pu, init->target_wc, init->target_wo, fs_mech);
+    ctl_set_ladrc1_limit(&ctrl->ladrc_core, init->cur_limit, -init->cur_limit);
+    parameter_gt slope_per_tick = init->speed_slope_limit / fs_mech;
+    ctl_init_slope_limiter(&ctrl->vel_traj, slope_per_tick, -slope_per_tick, 1.0f);
+    ctl_set_slope_limiter_slopes(&ctrl->vel_traj, slope_per_tick, -slope_per_tick);
+    ctl_init_divider(&ctrl->div_mech, init->mech_division);
+    ctrl->speed_limit = init->speed_limit;
+    ctrl->cur_limit = init->cur_limit;
+    ctrl->active_mode = LADRC_SPD_MODE_DISABLE;
+    ctrl->spd_if = NULL;
+    ctl_clear_ladrc_spd_ctrl(ctrl);
+}

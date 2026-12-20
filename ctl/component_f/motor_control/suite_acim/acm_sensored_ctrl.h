@@ -2,17 +2,537 @@
 /**
  * @file acm_sensored_ctrl.h
  * @brief Implements a complete sensored Field-Oriented Control (FOC) for AC Induction Motors (ACM).
- * @details Float C profile of ctl/component/motor_control/suite_acim/acm_sensored_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_acm_sensored_bare_controller(), ctl_attach_acm_sensored_bare_output(), ctl_attach_acm_sensored_bare_rotor_postion()
- * @see ctl_clear_acm_sensored_ctrl(), ctl_step_acm_sensored_ctrl(), ctl_enable_acm_sensored_ctrl()
- * @see ctl_disable_acm_sensored_ctrl(), ctl_enable_acm_sensored_ctrl_output(), ctl_disable_acm_sensored_ctrl_output()
- * @see ctl_enable_acm_sensored_ctrl_flux_est(), ctl_disable_acm_sensored_ctrl_flux_est(), ctl_acm_sensored_ctrl_valphabeta_mode()
- * @see ctl_set_acm_sensored_ctrl_valphabeta(), ctl_acm_sensored_ctrl_voltage_mode(), ctl_set_acm_sensored_ctrl_vdq_ff()
- * @see ctl_acm_sensored_ctrl_current_mode(), ctl_set_acm_sensored_ctrl_idq_ff(), ctl_acm_sensored_ctrl_velocity_mode()
- * @see ctl_set_acm_sensored_ctrl_speed()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/suite_acim/acm_sensored_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/suite_acim/acm_sensored_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/continuous/track_pid.h"
+#include "../basic/vf_generator.h"
+#include "../interface/encoder.h"
+#include "../interface/motor_universal_interface.h"
+#include "../observer/acim_pos_calc.h"
+
+/**
+ * @brief Main data structure for the sensored ACM controller.
+ */
+typedef struct _tag_acm_sensored_bare_controller
+{
+    /**
+     * @brief Universal motor interface for sensors (flux position, rotor velocity).
+     */
+    mtr_ift mtr_interface;
+    /**
+     * @brief Direct interface to the rotor position encoder.
+     */
+    rotation_ift* rotor_pos;
+    /**
+     * @brief Output interface for PWM signals.
+     */
+    tri_pwm_ift* pwm_out;
+    /**
+     * @brief Continuous PID controllers for d and q axis currents.
+     */
+    ctl_pid_t current_ctrl[2];
+    /**
+     * @brief Continuous tracking PID controller for speed.
+     */
+    ctl_tracking_continuous_pid_t spd_ctrl;
+    /**
+     * @brief Rotor speed calculator.
+     */
+    spd_calculator_t spd_enc;
+    /**
+     * @brief Flux speed and angle calculator.
+     */
+    ctl_im_pos_calc_t flux_calc;
+    /**
+     * @brief Ramp generator for smooth frequency changes.
+     */
+    ctl_slope_f_controller rg;
+    /**
+     * @brief Scale factor from speed (p.u.) to ramp generator frequency.
+     */
+    ctrl_gt speed_pu_rg_sf;
+    /**
+     * @brief Stationary frame currents (alpha, beta, 0).
+     */
+    vector3_gt iab0;
+    /**
+     * @brief Rotating frame currents (d, q, 0).
+     */
+    vector3_gt idq0;
+    /**
+     * @brief Stationary frame voltages (alpha, beta, 0).
+     */
+    vector3_gt uab0;
+    /**
+     * @brief Rotating frame voltages (d, q, 0).
+     */
+    vector3_gt udq0;
+    /**
+     * @brief Feedforward currents (d, q).
+     */
+    vector2_gt idq_ff;
+    /**
+     * @brief Feedforward voltages (d, q).
+     */
+    vector2_gt vdq_ff;
+    /**
+     * @brief Speed reference (p.u.).
+     */
+    ctrl_gt speed_set;
+    /**
+     * @brief Current references (d, q).
+     */
+    vector2_gt idq_set;
+    /**
+     * @brief Voltage references (d, q, 0).
+     */
+    vector3_gt vdq_set;
+    /**
+     * @brief Stationary frame voltage references (alpha, beta, 0).
+     */
+    vector3_gt vab0_set;
+    /**
+     * @brief ISR execution counter.
+     */
+    fast16_gt isr_tick;
+    /**
+     * @brief Master enable for the entire controller.
+     */
+    fast_gt flag_enable_controller;
+    /**
+     * @brief Enables PWM output generation.
+     */
+    fast_gt flag_enable_output;
+    /**
+     * @brief Enables the inverse Park and SVPWM stages.
+     */
+    fast_gt flag_enable_modulation;
+    /**
+     * @brief Enables the current control loop.
+     */
+    fast_gt flag_enable_current_ctrl;
+    /**
+     * @brief Enables the speed control loop.
+     */
+    fast_gt flag_enable_velocity_ctrl;
+    /**
+     * @brief Enables the flux estimator.
+     */
+    fast_gt flag_enable_flux_est;
+} acm_sensored_bare_controller_t;
+
+/**
+ * @brief Initialization structure for the sensored ACM controller.
+ */
+typedef struct _tag_acm_sensored_bare_controller_init
+{
+    /**
+     * @brief Controller execution frequency in Hz.
+     */
+    parameter_gt fs;
+    /**
+     * @brief Proportional gain (Kp) for the current controller.
+     */
+    parameter_gt current_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the current controller.
+     */
+    parameter_gt current_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the current controller.
+     */
+    parameter_gt current_Td;
+    /**
+     * @brief Upper saturation limit for the current controller output (voltage).
+     */
+    parameter_gt voltage_limit_max;
+    /**
+     * @brief Lower saturation limit for the current controller output (voltage).
+     */
+    parameter_gt voltage_limit_min;
+    /**
+     * @brief Proportional gain (Kp) for the speed controller.
+     */
+    parameter_gt spd_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the speed controller.
+     */
+    parameter_gt spd_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the speed controller.
+     */
+    parameter_gt spd_Td;
+    /**
+     * @brief Upper saturation limit for the speed controller output (current).
+     */
+    parameter_gt current_limit_max;
+    /**
+     * @brief Lower saturation limit for the speed controller output (current).
+     */
+    parameter_gt current_limit_min;
+    /**
+     * @brief Upper saturation limit for the tracking integral (acceleration).
+     */
+    parameter_gt acc_limit_max;
+    /**
+     * @brief Lower saturation limit for the tracking integral (deceleration).
+     */
+    parameter_gt acc_limit_min;
+    /**
+     * @brief Execution frequency divider for the speed controller.
+     */
+    uint32_t spd_ctrl_div;
+    /**
+     * @brief Rotor inductance (H).
+     */
+    parameter_gt Lr;
+    /**
+     * @brief Rotor resistance (Ohm).
+     */
+    parameter_gt Rr;
+    /**
+     * @brief Stator base frequency (Hz).
+     */
+    parameter_gt base_freq;
+    /**
+     * @brief Rotor base speed (rpm).
+     */
+    parameter_gt base_spd;
+    /**
+     * @brief Number of motor pole pairs.
+     */
+    uint16_t pole_pairs;
+    /**
+     * @brief Frequency slope for the open-loop ramp generator (Hz/s).
+     */
+    parameter_gt target_freq_slope;
+} acm_sensored_bare_controller_init_t;
+
+/**
+ * @brief Resets the internal states of the PID controllers.
+ * @param[in,out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_clear_acm_sensored_ctrl(acm_sensored_bare_controller_t* ctrl)
+{
+    ctl_clear_pid(&ctrl->current_ctrl[phase_d]);
+    ctl_clear_pid(&ctrl->current_ctrl[phase_q]);
+    ctl_clear_tracking_continuous_pid(&ctrl->spd_ctrl);
+}
+
+/**
+ * @brief Executes one step of the sensored ACM control algorithm.
+ * This function should be called periodically in the main control ISR.
+ * @param[in,out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_step_acm_sensored_ctrl(acm_sensored_bare_controller_t* ctrl)
+{
+    ctl_vector2_t phasor;
+    ctrl_gt etheta;
+    ctrl->isr_tick++;
+    ctl_step_slope_f(&ctrl->rg);
+    ctl_ct_clarke_2ph((ctl_vector2_t*)&ctrl->mtr_interface.iabc->value, (ctl_vector2_t*)&ctrl->iab0);
+    ctrl->iab0.dat[phase_0] = 0;
+    etheta = ctl_get_mtr_elec_theta(&ctrl->mtr_interface);
+    ctl_set_phasor_via_angle(etheta, &phasor);
+    ctl_ct_park(&ctrl->iab0, &phasor, &ctrl->idq0);
+    ctl_step_spd_calc(&ctrl->spd_enc);
+    if (ctrl->flag_enable_controller)
+    {
+        if (ctrl->flag_enable_flux_est)
+        {
+            ctl_step_im_pos_calc(&ctrl->flux_calc,
+                ctrl->idq0.dat[phase_d],
+                ctrl->idq0.dat[phase_q],
+                ctl_get_mtr_velocity(&ctrl->mtr_interface));
+        }
+        if (ctrl->flag_enable_velocity_ctrl)
+        {
+            ctrl->rg.target_frequency = ctrl->flux_calc.w_sync_pu * ctrl->speed_pu_rg_sf;
+        }
+        else
+        {
+            ctrl->rg.target_frequency = ctrl->speed_set * ctrl->speed_pu_rg_sf;
+        }
+        if (ctrl->flag_enable_velocity_ctrl)
+        {
+            ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+            ctrl->idq_set.dat[phase_q] = ctl_step_tracking_continuous_pid(&ctrl->spd_ctrl,
+                                             ctrl->speed_set,
+                                             ctl_get_mtr_velocity(&ctrl->mtr_interface)) +
+                                         ctrl->idq_ff.dat[phase_q];
+        }
+        else
+        {
+            ctl_vector2_copy(&ctrl->idq_set, &ctrl->idq_ff);
+        }
+        if (ctrl->flag_enable_current_ctrl)
+        {
+            ctrl->vdq_set.dat[phase_d] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_d], ctrl->idq_set.dat[phase_d] - ctrl->idq0.dat[phase_d]) +
+                ctrl->vdq_ff.dat[phase_d];
+            ctrl->vdq_set.dat[phase_q] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_q], ctrl->idq_set.dat[phase_q] - ctrl->idq0.dat[phase_q]) +
+                ctrl->vdq_ff.dat[phase_q];
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        else
+        {
+            ctl_vector2_copy((ctl_vector2_t*)&ctrl->vdq_set, &ctrl->vdq_ff);
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        if (ctrl->flag_enable_modulation)
+        {
+            ctl_ct_ipark(&ctrl->vdq_set, &phasor, &ctrl->vab0_set);
+        }
+        if (ctrl->flag_enable_output)
+        {
+            ctl_ct_svpwm_calc(&ctrl->vab0_set, &ctrl->pwm_out->value);
+        }
+        else
+        {
+            ctl_vector3_set(&ctrl->pwm_out->value, 0.5f);
+        }
+    }
+    else
+    {
+        ctl_vector3_clear(&ctrl->pwm_out->value);
+        ctl_clear_acm_sensored_ctrl(ctrl);
+    }
+}
+
+/**
+ * @brief Enables the entire controller.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_enable_acm_sensored_ctrl(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 1;
+}
+
+/**
+ * @brief Disables the entire controller.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_disable_acm_sensored_ctrl(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 0;
+}
+
+/**
+ * @brief Enables the PWM output.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_enable_acm_sensored_ctrl_output(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+}
+
+/**
+ * @brief Disables the PWM output.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_disable_acm_sensored_ctrl_output(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 0;
+}
+
+/**
+ * @brief Enables the flux estimator.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_enable_acm_sensored_ctrl_flux_est(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_flux_est = 1;
+}
+
+/**
+ * @brief Disables the flux estimator.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_disable_acm_sensored_ctrl_flux_est(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_flux_est = 0;
+}
+
+/**
+ * @brief Sets the controller to Valpha-Vbeta open-loop mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_acm_sensored_ctrl_valphabeta_mode(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 0;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target Valpha and Vbeta voltages.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] valpha Stationary alpha-axis voltage in p.u.
+ * @param[in] vbeta Stationary beta-axis voltage in p.u.
+ */
+static inline void ctl_set_acm_sensored_ctrl_valphabeta(acm_sensored_bare_controller_t* ctrl,
+    ctrl_gt valpha,
+    ctrl_gt vbeta)
+{
+    ctrl->vab0_set.dat[phase_alpha] = valpha;
+    ctrl->vab0_set.dat[phase_beta] = vbeta;
+    ctrl->vab0_set.dat[phase_0] = 0;
+}
+
+/**
+ * @brief Sets the controller to Vd-Vq open-loop voltage mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_acm_sensored_ctrl_voltage_mode(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+}
+
+/**
+ * @brief Sets the feedforward/reference Vd and Vq voltages.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] vd Direct-axis voltage in p.u.
+ * @param[in] vq Quadrature-axis voltage in p.u.
+ */
+static inline void ctl_set_acm_sensored_ctrl_vdq_ff(acm_sensored_bare_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
+{
+    ctrl->vdq_ff.dat[phase_d] = vd;
+    ctrl->vdq_ff.dat[phase_q] = vq;
+}
+
+/**
+ * @brief Sets the controller to Id-Iq closed-loop current mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_acm_sensored_ctrl_current_mode(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 0;
+}
+
+/**
+ * @brief Sets the feedforward/reference Id and Iq currents.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] id Direct-axis current in p.u.
+ * @param[in] iq Quadrature-axis current in p.u.
+ */
+static inline void ctl_set_acm_sensored_ctrl_idq_ff(acm_sensored_bare_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
+{
+    ctrl->idq_ff.dat[phase_d] = id;
+    ctrl->idq_ff.dat[phase_q] = iq;
+}
+
+/**
+ * @brief Sets the controller to closed-loop velocity mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
+static inline void ctl_acm_sensored_ctrl_velocity_mode(acm_sensored_bare_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+}
+
+/**
+ * @brief Sets the target speed reference.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] spd Speed.
+ */
+static inline void ctl_set_acm_sensored_ctrl_speed(acm_sensored_bare_controller_t* ctrl, ctrl_gt spd)
+{
+    ctrl->speed_set = spd;
+}
+
+/**
+ * @brief Initializes the sensored ACM controller.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] init Pointer to the initialization parameters.
+ */
+static inline void ctl_init_acm_sensored_bare_controller(acm_sensored_bare_controller_t* ctrl,
+    acm_sensored_bare_controller_init_t* init)
+{
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_d],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_d], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_q],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_tracking_continuous_pid(&ctrl->spd_ctrl,
+        init->spd_pid_gain,
+        init->spd_Ti,
+        init->spd_Td,
+        init->current_limit_max,
+        init->current_limit_min,
+        init->acc_limit_max,
+        init->acc_limit_min,
+        init->spd_ctrl_div,
+        init->fs);
+    {
+        ctl_im_pos_calc_init_t flux_init;
+        flux_init.sf_lpf_kr = init->Rr / (init->Rr + init->Lr * init->fs);
+        flux_init.sf_slip_const = init->Rr / (init->Lr * 6.283185307179586476925286766559f * init->base_freq);
+        flux_init.sf_mech_to_elec = init->base_spd * init->pole_pairs / (60.0f * init->base_freq);
+        flux_init.sf_w_to_angle = init->base_freq / init->fs;
+        flux_init.i_md_min_limit_pu = 1.0e-3f;
+        ctl_init_im_pos_calc(&ctrl->flux_calc, &flux_init);
+        ctl_enable_im_pos_calc(&ctrl->flux_calc);
+    }
+    ctl_vector3_clear(&ctrl->iab0);
+    ctl_vector3_clear(&ctrl->uab0);
+    ctl_vector3_clear(&ctrl->idq0);
+    ctl_vector3_clear(&ctrl->udq0);
+    ctl_vector2_clear(&ctrl->idq_ff);
+    ctl_vector2_clear(&ctrl->vdq_ff);
+    ctl_vector3_clear(&ctrl->vab0_set);
+    ctl_vector3_clear(&ctrl->vdq_set);
+    ctl_vector2_clear(&ctrl->idq_set);
+    ctrl->speed_set = 0;
+    ctrl->speed_pu_rg_sf = init->base_spd * init->pole_pairs / 60.0f / init->fs;
+    ctl_attach_mtr_position(&ctrl->mtr_interface, &ctrl->rg.enc);
+    ctl_init_spd_calculator(&ctrl->spd_enc, ctrl->rotor_pos, init->fs, init->spd_ctrl_div, init->base_spd, 150);
+    ctl_attach_mtr_velocity(&ctrl->mtr_interface, &ctrl->spd_enc.encif);
+    ctl_init_const_slope_f_controller(&ctrl->rg, 0, init->target_freq_slope, init->fs);
+    ctl_enable_acm_sensored_ctrl_flux_est(ctrl);
+    ctl_disable_acm_sensored_ctrl(ctrl);
+    ctl_acm_sensored_ctrl_valphabeta_mode(ctrl);
+}
+
+/**
+ * @brief Attaches the PWM output interface to the controller.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] _pwm_out Pointer to the PWM interface.
+ */
+static inline void ctl_attach_acm_sensored_bare_output(acm_sensored_bare_controller_t* ctrl, tri_pwm_ift* _pwm_out)
+{
+    ctrl->pwm_out = _pwm_out;
+}
+
+/**
+ * @brief Attaches the rotor position encoder interface to the controller.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] rotor_enc Pointer to the rotor position encoder interface.
+ */
+static inline void ctl_attach_acm_sensored_bare_rotor_postion(acm_sensored_bare_controller_t* ctrl,
+    rotation_ift* rotor_enc)
+{
+    ctrl->rotor_pos = rotor_enc;
+}

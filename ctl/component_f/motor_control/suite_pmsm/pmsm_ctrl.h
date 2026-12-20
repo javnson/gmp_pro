@@ -2,16 +2,467 @@
 /**
  * @file pmsm_ctrl.h
  * @brief Provides a cross-platform core implementation of Field-Oriented Control (FOC) for PMSM.
- * @details Float C profile of ctl/component/motor_control/suite_pmsm/pmsm_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_controller(), ctl_attach_pmsm_output(), ctl_clear_pmsm_ctrl()
- * @see ctl_step_pmsm_ctrl(), ctl_enable_pmsm_ctrl(), ctl_disable_pmsm_ctrl()
- * @see ctl_enable_pmsm_ctrl_output(), ctl_disable_pmsm_ctrl_output(), ctl_pmsm_ctrl_valphabeta_mode()
- * @see ctl_set_pmsm_ctrl_valphabeta(), ctl_pmsm_ctrl_voltage_mode(), ctl_set_pmsm_ctrl_vdq_ff()
- * @see ctl_pmsm_ctrl_current_mode(), ctl_set_pmsm_ctrl_idq_ff(), ctl_pmsm_ctrl_velocity_mode()
- * @see ctl_set_pmsm_ctrl_speed(), ctl_pmsm_ctrl_position_mode(), set_pmsm_ctrl_position()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/suite_pmsm/pmsm_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/continuous/track_pid.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Core data structure for the PMSM bare-metal controller.
+ */
+typedef struct _tag_pmsm_controller
+{
+    /**
+     * @brief Universal motor input interface (ADC, encoder, etc.).
+     */
+    mtr_ift mtr_interface;
+    /**
+     * @brief Three-phase PWM output interface.
+     */
+    tri_pwm_ift* pwm_out;
+    /**
+     * @brief d/q-axis continuous PID current controllers.
+     */
+    ctl_pid_t current_ctrl[2];
+    /**
+     * @brief Continuous PID velocity controller.
+     */
+    ctl_tracking_continuous_pid_t spd_ctrl;
+    /**
+     * @brief Current in the 3-phase stationary frame (i_alpha, i_beta, i_0).
+     */
+    vector3_gt iab0;
+    /**
+     * @brief Current in the 2-phase rotating frame (i_d, i_q, i_0).
+     */
+    vector3_gt idq0;
+    /**
+     * @brief Voltage in the 3-phase stationary frame (v_alpha, v_beta, v_0).
+     */
+    vector3_gt uab0;
+    /**
+     * @brief Voltage in the 2-phase rotating frame (v_d, v_q, v_0).
+     */
+    vector3_gt udq0;
+    /**
+     * @brief d/q-axis current feedforward values.
+     */
+    vector2_gt idq_ff;
+    /**
+     * @brief d/q-axis voltage feedforward values.
+     */
+    vector2_gt vdq_ff;
+    /**
+     * @brief Target position revolution count.
+     */
+    int32_t revolution_set;
+    /**
+     * @brief Target position fractional part within a revolution [0, 1).
+     */
+    ctrl_gt pos_set;
+    /**
+     * @brief Target velocity (per-unit).
+     */
+    ctrl_gt speed_set;
+    /**
+     * @brief d/q-axis current target values.
+     */
+    vector2_gt idq_set;
+    /**
+     * @brief d/q-axis voltage target values.
+     */
+    vector3_gt vdq_set;
+    /**
+     * @brief @f( \alpha-\beta@f) -axis voltage target values.
+     */
+    vector3_gt vab0_set;
+    /**
+     * @brief Interrupt counter for frequency division.
+     */
+    fast16_gt isr_tick;
+    /**
+     * @brief Master enable flag for the controller.
+     */
+    fast_gt flag_enable_controller;
+    /**
+     * @brief PWM output enable flag.
+     */
+    fast_gt flag_enable_output;
+    /**
+     * @brief Modulation enable flag (IPark and SVPWM).
+     */
+    fast_gt flag_enable_modulation;
+    /**
+     * @brief Current loop enable flag.
+     */
+    fast_gt flag_enable_current_ctrl;
+    /**
+     * @brief Velocity loop enable flag.
+     */
+    fast_gt flag_enable_velocity_ctrl;
+    /**
+     * @brief Position loop enable flag.
+     */
+    fast_gt flag_enable_position_ctrl;
+} pmsm_controller_t;
+
+/**
+ * @brief Initialization parameters structure for the PMSM bare-metal controller.
+ */
+typedef struct _tag_pmsm_controller_init
+{
+    /**
+     * @brief Controller operating frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Current loop proportional gain (Kp).
+     */
+    parameter_gt current_pid_gain;
+    /**
+     * @brief Current loop integral time constant (s).
+     */
+    parameter_gt current_Ti;
+    /**
+     * @brief Current loop derivative time constant (s).
+     */
+    parameter_gt current_Td;
+    /**
+     * @brief Current loop output saturation upper limit (Vdq voltage in p.u.).
+     */
+    parameter_gt voltage_limit_max;
+    /**
+     * @brief Current loop output saturation lower limit (Vdq voltage in p.u.).
+     */
+    parameter_gt voltage_limit_min;
+    /**
+     * @brief Velocity loop proportional gain (Kp).
+     */
+    parameter_gt spd_pid_gain;
+    /**
+     * @brief Velocity loop integral time constant (s).
+     */
+    parameter_gt spd_Ti;
+    /**
+     * @brief Velocity loop derivative time constant (s).
+     */
+    parameter_gt spd_Td;
+    /**
+     * @brief Velocity loop output saturation upper limit (Iq current in p.u.).
+     */
+    parameter_gt current_limit_max;
+    /**
+     * @brief Velocity loop output saturation lower limit (Iq current in p.u.).
+     */
+    parameter_gt current_limit_min;
+    /**
+     * @brief Maximum acceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_max;
+    /**
+     * @brief Minimum acceleration (max deceleration) limit (p.u./s).
+     */
+    parameter_gt acc_limit_min;
+    /**
+     * @brief Velocity loop execution frequency divider (relative to the main ISR).
+     */
+    uint32_t spd_ctrl_div;
+} pmsm_controller_init_t;
+
+/**
+ * @brief Clears the internal states and integral terms of all PID controllers.
+ * @param[in,out] ctrl Pointer to the PMSM controller instance.
+ */
+static inline void ctl_clear_pmsm_ctrl(pmsm_controller_t* ctrl)
+{
+    ctl_clear_pid(&ctrl->current_ctrl[phase_d]);
+    ctl_clear_pid(&ctrl->current_ctrl[phase_q]);
+    ctl_clear_tracking_continuous_pid(&ctrl->spd_ctrl);
+}
+
+/**
+ * @brief Executes one step of the PMSM controller calculation.
+ * @param[in,out] ctrl Pointer to the PMSM controller instance.
+ */
+static inline void ctl_step_pmsm_ctrl(pmsm_controller_t* ctrl)
+{
+    ctl_vector2_t phasor;
+    ctrl_gt etheta;
+    ctrl_gt vq_limit = 1.0f;
+    ctrl->isr_tick++;
+    if (ctrl->flag_enable_controller)
+    {
+        ctl_ct_clarke(&ctrl->mtr_interface.iabc->value, &ctrl->iab0);
+        etheta = ctl_get_mtr_elec_theta(&ctrl->mtr_interface);
+        ctl_set_phasor_via_angle(etheta, &phasor);
+        ctl_ct_park(&ctrl->iab0, &phasor, &ctrl->idq0);
+        if (ctrl->flag_enable_position_ctrl)
+        {
+        }
+        if (ctrl->flag_enable_velocity_ctrl)
+        {
+            ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+            ctrl->idq_set.dat[phase_q] = ctl_step_tracking_continuous_pid(&ctrl->spd_ctrl,
+                                             ctrl->speed_set,
+                                             ctl_get_mtr_velocity(&ctrl->mtr_interface)) +
+                                         ctrl->idq_ff.dat[phase_q];
+        }
+        else
+        {
+            ctl_vector2_copy(&ctrl->idq_set, &ctrl->idq_ff);
+        }
+        if (ctrl->flag_enable_current_ctrl)
+        {
+            ctrl->vdq_set.dat[phase_d] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_d], ctrl->idq_set.dat[phase_d] - ctrl->idq0.dat[phase_d]) +
+                ctrl->vdq_ff.dat[phase_d];
+            vq_limit = sqrtf(1.0f - ((float)ctrl->vdq_set.dat[phase_d] * ctrl->vdq_set.dat[phase_d]));
+            ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], vq_limit, -vq_limit);
+            ctrl->vdq_set.dat[phase_q] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_q], ctrl->idq_set.dat[phase_q] - ctrl->idq0.dat[phase_q]) +
+                ctrl->vdq_ff.dat[phase_q];
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        else
+        {
+            ctl_vector2_copy((ctl_vector2_t*)&ctrl->vdq_set, &ctrl->vdq_ff);
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        if (ctrl->flag_enable_modulation)
+        {
+            ctl_ct_ipark(&ctrl->vdq_set, &phasor, &ctrl->vab0_set);
+        }
+        if (ctrl->flag_enable_output)
+        {
+            ctl_ct_svpwm_calc(&ctrl->vab0_set, &ctrl->pwm_out->value);
+        }
+        else
+        {
+            ctl_vector3_set(&ctrl->pwm_out->value, 0.5f);
+        }
+    }
+    else
+    {
+        ctl_vector3_set(&ctrl->pwm_out->value, 0.5f);
+    }
+}
+
+/**
+ * @brief Enables the master switch for the controller.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_enable_pmsm_ctrl(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 1;
+}
+
+/**
+ * @brief Disables the master switch for the controller.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_disable_pmsm_ctrl(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 0;
+}
+
+/**
+ * @brief Enables the PWM output stage.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_enable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+}
+
+/**
+ * @brief Disables the PWM output stage.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_disable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 0;
+}
+
+/**
+ * @brief Switches to Vαβ open-loop mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_pmsm_ctrl_valphabeta_mode(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 0;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target Vα and Vβ voltages.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] valpha Stationary alpha-axis voltage in p.u.
+ * @param[in] vbeta Stationary beta-axis voltage in p.u.
+ */
+static inline void ctl_set_pmsm_ctrl_valphabeta(pmsm_controller_t* ctrl, ctrl_gt valpha, ctrl_gt vbeta)
+{
+    ctrl->vab0_set.dat[phase_alpha] = valpha;
+    ctrl->vab0_set.dat[phase_beta] = vbeta;
+    ctrl->vab0_set.dat[phase_0] = 0;
+}
+
+/**
+ * @brief Switches to Vdq open-loop voltage mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_pmsm_ctrl_voltage_mode(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target Vd and Vq voltages.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] vd Direct-axis voltage in p.u.
+ * @param[in] vq Quadrature-axis voltage in p.u.
+ */
+static inline void ctl_set_pmsm_ctrl_vdq_ff(pmsm_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
+{
+    ctrl->vdq_ff.dat[phase_d] = vd;
+    ctrl->vdq_ff.dat[phase_q] = vq;
+}
+
+/**
+ * @brief Switches to Idq closed-loop current mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_pmsm_ctrl_current_mode(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target Id and Iq currents.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] id Direct-axis current in p.u.
+ * @param[in] iq Quadrature-axis current in p.u.
+ */
+static inline void ctl_set_pmsm_ctrl_idq_ff(pmsm_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
+{
+    ctrl->idq_ff.dat[phase_d] = id;
+    ctrl->idq_ff.dat[phase_q] = iq;
+}
+
+/**
+ * @brief Switches to closed-loop velocity mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_pmsm_ctrl_velocity_mode(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target velocity.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] spd Speed command in p.u. on the motor speed base.
+ */
+static inline void ctl_set_pmsm_ctrl_speed(pmsm_controller_t* ctrl, ctrl_gt spd)
+{
+    ctrl->speed_set = spd;
+}
+
+/**
+ * @brief Switches to closed-loop position mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
+static inline void ctl_pmsm_ctrl_position_mode(pmsm_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+    ctrl->flag_enable_position_ctrl = 1;
+}
+
+/**
+ * @brief Sets the target position.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] revolution Whole mechanical turns of the reference.
+ * @param[in] pos Fractional mechanical turn, 1.0 == 2*pi rad.
+ */
+static inline void set_pmsm_ctrl_position(pmsm_controller_t* ctrl, int32_t revolution, ctrl_gt pos)
+{
+    ctrl->revolution_set = revolution;
+    ctrl->pos_set = pos;
+}
+
+/**
+ * @brief Initialize the PMSM controller.
+ * @param[out] ctrl PMSM controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_pmsm_controller(pmsm_controller_t* ctrl, pmsm_controller_init_t* init)
+{
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_d],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_d], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_q],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_tracking_continuous_pid(&ctrl->spd_ctrl,
+        init->spd_pid_gain,
+        init->spd_Ti,
+        init->spd_Td,
+        init->current_limit_max,
+        init->current_limit_min,
+        init->acc_limit_max,
+        init->acc_limit_min,
+        init->spd_ctrl_div,
+        init->fs);
+    ctl_vector3_clear(&ctrl->iab0);
+    ctl_vector3_clear(&ctrl->uab0);
+    ctl_vector3_clear(&ctrl->idq0);
+    ctl_vector3_clear(&ctrl->udq0);
+    ctl_vector2_clear(&ctrl->idq_ff);
+    ctl_vector2_clear(&ctrl->vdq_ff);
+    ctl_vector3_clear(&ctrl->vab0_set);
+    ctl_vector3_clear(&ctrl->vdq_set);
+    ctl_vector2_clear(&ctrl->idq_set);
+    ctrl->speed_set = 0;
+    ctrl->pos_set = 0;
+    ctrl->revolution_set = 0;
+    ctl_disable_pmsm_ctrl(ctrl);
+    ctl_pmsm_ctrl_valphabeta_mode(ctrl);
+}
+
+/**
+ * @brief Connect the PMSM output.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[out] pwm Three-phase PWM interface that receives the compare commands.
+ */
+static inline void ctl_attach_pmsm_output(pmsm_controller_t* ctrl, tri_pwm_ift* pwm)
+{
+    ctrl->pwm_out = pwm;
+}

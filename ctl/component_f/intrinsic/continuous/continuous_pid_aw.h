@@ -2,12 +2,219 @@
 /**
  * @file continuous_pid_aw.h
  * @brief Provides implementations for high-performance continuous-form discrete PID controllers with anti-windup.
- * @details Float C profile of ctl/component/intrinsic/continuous/continuous_pid_aw.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pid_aw_par(), ctl_init_pid_aw_ser(), ctl_step_pid_aw_par()
- * @see ctl_step_pid_aw_ser(), ctl_clear_pid_aw(), ctl_set_pid_aw_back_gain()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/continuous/continuous_pid_aw.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/continuous/continuous_pid_aw.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for a PID controller with back-calculation anti-windup
+ * and derivative low-pass filtering.
+ */
+typedef struct _tag_pid_anti_windup
+{
+    /**
+     * @brief Proportional gain coefficient.
+     */
+    ctrl_gt kp;
+    /**
+     * @brief Integral gain coefficient.
+     */
+    ctrl_gt ki;
+    /**
+     * @brief Derivative gain coefficient.
+     */
+    ctrl_gt kd;
+    /**
+     * @brief Back-calculation gain for anti-windup.
+     */
+    ctrl_gt kc;
+    /**
+     * @brief Low-pass filter coefficient for the derivative term.
+     */
+    ctrl_gt alpha_d;
+    /**
+     * @brief Maximum output limit.
+     */
+    ctrl_gt out_max;
+    /**
+     * @brief Minimum output limit.
+     */
+    ctrl_gt out_min;
+    /**
+     * @brief The current, saturated controller output.
+     */
+    ctrl_gt out;
+    /**
+     * @brief The integrator sum.
+     */
+    ctrl_gt sn;
+    /**
+     * @brief The previous input value for the derivative term, e(n-1).
+     */
+    ctrl_gt dn;
+    /**
+     * @brief The previous filtered derivative result.
+     */
+    ctrl_gt d_term;
+    /**
+     * @brief The unsaturated output, used for back-calculation.
+     */
+    ctrl_gt out_without_sat;
+} ctl_pid_aw_t;
+
+/**
+ * @brief Executes one step of the parallel-form anti-windup PID controller.
+ * @details Math: U = Kp*e + Ki/s*e + Kd*s/(Tf*s+1)*e
+ * @param[in,out] hpid Pointer to the PID anti-windup instance.
+ * @param[in] input The current input error, e(n).
+ * @return ctrl_gt The calculated saturated controller output.
+ */
+static inline ctrl_gt ctl_step_pid_aw_par(ctl_pid_aw_t* hpid, ctrl_gt input)
+{
+    ctrl_gt d_raw = (input - hpid->dn) * hpid->kd;
+    hpid->d_term = hpid->d_term + (hpid->alpha_d * (d_raw - hpid->d_term));
+    hpid->out_without_sat = (input * hpid->kp) + hpid->sn + hpid->d_term;
+    hpid->out = saturation_static_inline(hpid->out_without_sat, hpid->out_max, hpid->out_min);
+    ctrl_gt back_calc_term = (hpid->out_without_sat - hpid->out) * hpid->kc;
+    hpid->sn = hpid->sn + (input * hpid->ki) - back_calc_term;
+    hpid->dn = input;
+    return hpid->out;
+}
+
+/**
+ * @brief Executes one step of the series-form anti-windup PID controller.
+ * @details Math: U = Kp * [ e + 1/(Ti*s)*e + Td*s/(Tf*s+1)*e ]
+ * @param[in,out] hpid Pointer to the PID anti-windup instance.
+ * @param[in] input The current input error, e(n).
+ * @return ctrl_gt The calculated saturated controller output.
+ */
+static inline ctrl_gt ctl_step_pid_aw_ser(ctl_pid_aw_t* hpid, ctrl_gt input)
+{
+    ctrl_gt d_raw = (input - hpid->dn) * hpid->kd;
+    hpid->d_term = hpid->d_term + (hpid->alpha_d * (d_raw - hpid->d_term));
+    hpid->out_without_sat = (input + hpid->sn + hpid->d_term) * hpid->kp;
+    hpid->out = saturation_static_inline(hpid->out_without_sat, hpid->out_max, hpid->out_min);
+    ctrl_gt back_calc_term = (hpid->out_without_sat - hpid->out) * hpid->kc;
+    hpid->sn = hpid->sn + (input * hpid->ki) - back_calc_term;
+    hpid->dn = input;
+    return hpid->out;
+}
+
+/**
+ * @brief Clears the internal states of the anti-windup PID controller.
+ * @param[out] hpid Pointer to the PID anti-windup instance.
+ */
+static inline void ctl_clear_pid_aw(ctl_pid_aw_t* hpid)
+{
+    hpid->dn = 0.0f;
+    hpid->sn = 0.0f;
+    hpid->d_term = 0.0f;
+    hpid->out = 0.0f;
+    hpid->out_without_sat = 0.0f;
+}
+
+/**
+ * @brief Sets the back-calculation gain for the anti-windup mechanism.
+ * @param[out] hpid Pointer to the PID anti-windup instance.
+ * @param[in] back_gain The new back-calculation gain (kc).
+ */
+static inline void ctl_set_pid_aw_back_gain(ctl_pid_aw_t* hpid, ctrl_gt back_gain)
+{
+    hpid->kc = back_gain;
+}
+
+/**
+ * @brief Initializes a parallel-form PID controller with anti-windup.
+ * @warning MUST be used with `ctl_step_pid_aw_par` during execution.
+ * @param[out] hpid Pointer to the PID anti-windup instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] Ti Integral time constant (seconds).
+ * @param[in] Td Derivative time constant (seconds).
+ * @param[in] Tf Derivative low-pass filter time constant (seconds). Set to 0 to disable filtering.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_pid_aw_par(ctl_pid_aw_t* hpid,
+    parameter_gt kp,
+    parameter_gt Ti,
+    parameter_gt Td,
+    parameter_gt Tf,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    hpid->kp = kp;
+    if (Ti <= 0.000001f)
+    {
+        hpid->ki = 0.0f;
+    }
+    else
+    {
+        hpid->ki = kp / (fs * Ti);
+    }
+    hpid->kd = kp * fs * Td;
+    if (Tf <= 0.0f)
+    {
+        hpid->alpha_d = 1.0f;
+    }
+    else
+    {
+        hpid->alpha_d = (1.0f / fs) / (Tf + (1.0f / fs));
+    }
+    if (kp < 0.7f)
+        hpid->kc = 1.3f;
+    else if (kp > 2.0f)
+        hpid->kc = 0.5f;
+    else
+        hpid->kc = 1.0f / kp;
+    hpid->out_min = -1.0f;
+    hpid->out_max = 1.0f;
+    ctl_clear_pid_aw(hpid);
+}
+
+/**
+ * @brief Initializes a series-form PID controller with anti-windup.
+ * @warning MUST be used with `ctl_step_pid_aw_ser` during execution.
+ * @param[out] hpid Pointer to the PID anti-windup instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] Ti Integral time constant (seconds).
+ * @param[in] Td Derivative time constant (seconds).
+ * @param[in] Tf Derivative low-pass filter time constant (seconds). Set to 0 to disable filtering.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_pid_aw_ser(ctl_pid_aw_t* hpid,
+    parameter_gt kp,
+    parameter_gt Ti,
+    parameter_gt Td,
+    parameter_gt Tf,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    hpid->kp = kp;
+    if (Ti <= 0.000001f)
+    {
+        hpid->ki = 0.0f;
+    }
+    else
+    {
+        hpid->ki = 1.0f / (fs * Ti);
+    }
+    hpid->kd = fs * Td;
+    if (Tf <= 0.0f)
+    {
+        hpid->alpha_d = 1.0f;
+    }
+    else
+    {
+        hpid->alpha_d = (1.0f / fs) / (Tf + (1.0f / fs));
+    }
+    if (kp < 0.7f)
+        hpid->kc = 1.3f;
+    else if (kp > 2.0f)
+        hpid->kc = 0.5f;
+    else
+        hpid->kc = 1.0f / kp;
+    hpid->out_min = -1.0f;
+    hpid->out_max = 1.0f;
+    ctl_clear_pid_aw(hpid);
+}

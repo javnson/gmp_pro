@@ -10,10 +10,22 @@ from pathlib import Path
 from framework_generate_cmake import (
     _collect_legacy_include_dirs,
     _collect_registered_include_dirs,
+    _render_include_path,
 )
 
 
 class FrameworkGenerateCMakeTests(unittest.TestCase):
+    def test_in_tree_mirror_can_move_with_exported_project(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary).resolve()
+            project = repo / "ctl/suite/demo"
+            manager = project / "gmp_src_mgr"
+            local = manager / "gmp_inc/ctl/component_f"
+            self.assertEqual(_render_include_path(str(local), manager, project, manager, repo),
+                             "${CMAKE_CURRENT_LIST_DIR}/gmp_inc/ctl/component_f")
+            self.assertEqual(_render_include_path(str(repo), manager, project, manager, repo),
+                             "${GMP_PRO_ROOT}")
+
     def test_src_only_resolves_selected_and_dependency_include_dirs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -2,11 +2,81 @@
 /**
  * @file virtual_imp.h
  * @brief Header-only library for a virtual RL impedance.
- * @details Float C profile of ctl/component/digital_power/basic/virtual_imp.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_vir_imp(), ctl_clear_vir_imp(), ctl_step_vir_imp()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/basic/virtual_imp.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/basic/virtual_imp.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/discrete/biquad_filter.h"
+#include "protectoion_strategy.h"
+
+/**
+ * @brief Virtual Impedance Module.
+ * @details Implements @f[ Z(s) = R + sL @f].
+ * Since pure 's' is noisy, we implement sL as:@f[ L \times (s / (s/wc + 1)) @f]
+ */
+typedef struct _tag_vir_imp
+{
+    /**
+     * @brief Proportional gain (R).
+     */
+    ctrl_gt gain_R;
+    /**
+     * @brief Diff filter.
+     */
+    ctl_biquad_filter_t diff_filter;
+    /**
+     * @brief Calculated voltage drop (V_inj).
+     */
+    ctrl_gt out;
+} vir_imp_t;
+
+/**
+ * @brief Reset the virtual impedance.
+ * @param[in,out] imp Virtual impedance instance.
+ */
+static inline void ctl_clear_vir_imp(vir_imp_t* imp)
+{
+    ctl_clear_biquad_filter(&imp->diff_filter);
+}
+
+/**
+ * @brief Executes one step of the Virtual Impedance simulation.
+ * @param[in,out] imp Virtual impedance with differentiator state.
+ * @param[in] input_current Sampled current in A, or p.u. on the matching impedance base.
+ * @return Series voltage drop in V, or p.u. for a per-unit impedance model.
+ */
+static inline ctrl_gt ctl_step_vir_imp(vir_imp_t* imp, ctrl_gt input_current)
+{
+    ctrl_gt v_r = input_current * imp->gain_R;
+    ctrl_gt v_l = ctl_step_biquad_filter(&imp->diff_filter, input_current);
+    imp->out = v_r + v_l;
+    return imp->out;
+}
+
+/**
+ * @brief Initializes the Virtual Impedance module.
+ * @param[out] imp Virtual impedance instance.
+ * @param[in] R_vir Virtual series resistance in ohms.
+ * @param[in] L_vir Virtual series inductance in H.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_init_vir_imp(vir_imp_t* imp, const parameter_gt R_vir, const parameter_gt L_vir, parameter_gt fs)
+{
+    assert(imp);
+    imp->gain_R = R_vir;
+    if (fabsf(L_vir) > 1.0e-12f)
+    {
+        _ctl_init_biquad_differentiator(&imp->diff_filter, fs, L_vir, fs / 10);
+    }
+    else
+    {
+        ctl_clear_biquad_filter(&imp->diff_filter);
+        imp->diff_filter.b[0] = 0;
+        imp->diff_filter.b[1] = 0;
+        imp->diff_filter.b[2] = 0;
+        imp->diff_filter.a[0] = 0;
+        imp->diff_filter.a[1] = 0;
+    }
+    imp->out = 0.0f;
+}

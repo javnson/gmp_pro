@@ -2,12 +2,314 @@
 /**
  * @file sinv_core.h
  * @brief Header-only library for a preset single-phase DC/AC inverter controller.
- * @details Float C profile of ctl/component/digital_power/sinv/sinv_core.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_auto_tuning_sinv_core(), ctl_init_sinv_core(), ctl_attach_sinv_core()
- * @see ctl_clear_sinv_core(), ctl_step_sinv_core()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/sinv/sinv_core.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/sinv/sinv_core.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/discrete/lead_lag.h"
+#include "../../intrinsic/discrete/proportional_resonant.h"
+
+/**
+ * @brief Auto-tuning initialization structure for the QPR + QR SINV core.
+ */
+typedef struct _tag_sinv_core_init_t
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Nominal DC Bus voltage (V).
+     */
+    parameter_gt v_bus;
+    /**
+     * @brief Base voltage for per-unit conversion (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Nominal grid frequency (e.g., 50.0 or 60.0 Hz).
+     */
+    parameter_gt freq_grid;
+    /**
+     * @brief Total AC side inductance (H).
+     */
+    parameter_gt L_ac;
+    /**
+     * @brief Total AC side equivalent resistance (Ohm).
+     */
+    parameter_gt R_ac;
+    /**
+     * @brief Target current loop bandwidth (Hz).
+     */
+    parameter_gt current_loop_bw;
+    /**
+     * @brief Legacy field name for the QPR/QR cutoff frequency (Hz).
+     */
+    parameter_gt qpr_wi;
+    /**
+     * @brief Phase lead steps for grid voltage feedforward (typically 1.5).
+     */
+    parameter_gt vgrid_lead_steps;
+    /**
+     * @brief Maximum output voltage limit in PU.
+     */
+    parameter_gt v_out_max_pu;
+    /**
+     * @brief Analytically tuned Proportional gain.
+     */
+    parameter_gt kp_tuned;
+    /**
+     * @brief Analytically tuned Resonant gain for the fundamental frequency.
+     */
+    parameter_gt kr_fund_tuned;
+    /**
+     * @brief Analytically tuned Resonant gain for harmonic frequencies.
+     */
+    parameter_gt kr_harm_tuned;
+} ctl_sinv_core_init_t;
+
+/**
+ * @brief Main structure for the QPR + QR control core.
+ */
+typedef struct _tag_sinv_core_t
+{
+    /**
+     * @brief Controller Tick counter.
+     */
+    uint32_t isr_tick;
+    /**
+     * @brief AC current reference (from Ref Generator).
+     */
+    ctrl_gt i_ref;
+    /**
+     * @brief Grid voltage feedback interface pointer (from ADC).
+     */
+    adc_ift* v_grid_fdbk;
+    /**
+     * @brief DC bus voltage feedback interface pointer (from ADC, PU).
+     */
+    adc_ift* v_bus_fdbk;
+    /**
+     * @brief AC current feedback interface pointer (from ADC).
+     */
+    adc_ift* i_fdbk;
+    /**
+     * @brief Real-time current tracking error.
+     */
+    ctrl_gt current_error;
+    /**
+     * @brief Fundamental QPR output.
+     */
+    ctrl_gt u_qpr_base;
+    /**
+     * @brief Sum of all harmonic QR outputs.
+     */
+    ctrl_gt u_qr_harm;
+    /**
+     * @brief Grid Feedforward output.
+     */
+    ctrl_gt u_ff;
+    /**
+     * @brief Final unified voltage reference (Duty cycle equivalent).
+     */
+    ctrl_gt v_out_ref;
+    /**
+     * @brief Fundamental (1st) tracking.
+     */
+    ctl_qpr_t qpr_base;
+    /**
+     * @brief 3rd harmonic rejection.
+     */
+    qr_ctrl_t qr_h3;
+    /**
+     * @brief 5th harmonic rejection.
+     */
+    qr_ctrl_t qr_h5;
+    /**
+     * @brief 7th harmonic rejection.
+     */
+    qr_ctrl_t qr_h7;
+    /**
+     * @brief 9th harmonic rejection.
+     */
+    qr_ctrl_t qr_h9;
+    /**
+     * @brief 11th harmonic rejection.
+     */
+    qr_ctrl_t qr_h11;
+    /**
+     * @brief 13th harmonic rejection.
+     */
+    qr_ctrl_t qr_h13;
+    /**
+     * @brief 15th harmonic rejection.
+     */
+    qr_ctrl_t qr_h15;
+    /**
+     * @brief Lead compensator for grid feedforward.
+     */
+    ctrl_lead_t vgrid_lead;
+    /**
+     * @brief Max output voltage limit (anti-windup limit).
+     */
+    ctrl_gt v_out_max;
+    /**
+     * @brief Master enable flag for the inner loop.
+     */
+    fast_gt flag_enable_ctrl;
+    /**
+     * @brief Master switch for the harmonic QR bank.
+     */
+    fast_gt flag_enable_harm_ctrl;
+    /**
+     * @brief Master switch for Grid Voltage Feedforward Phase-Lead.
+     */
+    fast_gt flag_enable_lead_comp;
+} ctl_sinv_core_t;
+
+/**
+ * @brief Binds ADC interfaces to the Core for zero-copy data fetching.
+ * @note Mirrors `ctl_attach_sinv_rc`.
+ * @param[in,out] core SINV core instance.
+ * @param[in] _u_dc Live DC-link voltage sample in p.u.
+ * @param[in] _u_ac Live AC terminal voltage sample in p.u.
+ * @param[in] _i_ac Live inverter AC current sample in p.u.
+ */
+static inline void ctl_attach_sinv_core(ctl_sinv_core_t* core, adc_ift* _u_dc, adc_ift* _u_ac, adc_ift* _i_ac)
+{
+    core->i_fdbk = _i_ac;
+    core->v_bus_fdbk = _u_dc;
+    core->v_grid_fdbk = _u_ac;
+}
+
+/**
+ * @brief Clears history states of all internal filters and controllers.
+ * @param[in,out] core SINV core instance.
+ */
+static inline void ctl_clear_sinv_core(ctl_sinv_core_t* core)
+{
+    ctl_clear_qpr_controller(&core->qpr_base);
+    ctl_clear_qr_controller(&core->qr_h3);
+    ctl_clear_qr_controller(&core->qr_h5);
+    ctl_clear_qr_controller(&core->qr_h7);
+    ctl_clear_qr_controller(&core->qr_h9);
+    ctl_clear_qr_controller(&core->qr_h11);
+    ctl_clear_qr_controller(&core->qr_h13);
+    ctl_clear_qr_controller(&core->qr_h15);
+    ctl_clear_lead(&core->vgrid_lead);
+    core->current_error = 0.0f;
+    core->v_out_ref = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the QPR + QR single-phase core.
+ * @details Uses one fundamental QPR branch and a parallel harmonic QR bank.
+ *
+ * @param[in,out] core Pointer to the core instance.
+ * @param[in] i_ref Instantaneous AC current reference command (PU).
+ * @return ctrl_gt Final output voltage reference (duty cycle PU) after DC bus compensation.
+ */
+static inline ctrl_gt ctl_step_sinv_core(ctl_sinv_core_t* core, ctrl_gt i_ref)
+{
+    core->isr_tick++;
+    if (!core->flag_enable_ctrl)
+    {
+        return core->v_out_ref;
+    }
+    core->i_ref = i_ref;
+    core->current_error = core->i_ref - core->i_fdbk->value;
+    core->u_qpr_base = ctl_step_qpr_controller(&core->qpr_base, core->current_error);
+    core->u_qr_harm = 0.0f;
+    if (core->flag_enable_harm_ctrl)
+    {
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h3, core->current_error);
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h5, core->current_error);
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h7, core->current_error);
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h9, core->current_error);
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h11, core->current_error);
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h13, core->current_error);
+        core->u_qr_harm += ctl_step_qr_controller(&core->qr_h15, core->current_error);
+    }
+    if (core->flag_enable_lead_comp)
+    {
+        core->u_ff = ctl_step_lead(&core->vgrid_lead, core->v_grid_fdbk->value);
+    }
+    else
+    {
+        core->u_ff = core->v_grid_fdbk->value;
+    }
+    ctrl_gt v_ref_total = core->u_qpr_base + core->u_qr_harm + core->u_ff;
+    ctrl_gt v_bus_safe = (core->v_bus_fdbk->value > 0.1f) ? core->v_bus_fdbk->value : 0.1f;
+    ctrl_gt v_out_comp = v_ref_total / v_bus_safe;
+    core->v_out_ref = saturation_static_inline(v_out_comp, core->v_out_max, -core->v_out_max);
+    return core->v_out_ref;
+}
+
+/**
+ * @brief Auto-tunes the SINV Core parameters based on rigorous analytical models.
+ * @param[in,out] init Pointer to the init structure.
+ */
+static inline void ctl_auto_tuning_sinv_core(ctl_sinv_core_init_t* init)
+{
+    if (init->current_loop_bw <= 1.0e-3f)
+        init->current_loop_bw = init->fs / 15.0f;
+    if (init->qpr_wi <= 1.0e-3f)
+        init->qpr_wi = 2.0f;
+    if (init->vgrid_lead_steps <= 1.0e-3f)
+        init->vgrid_lead_steps = 1.5f;
+    if (init->v_out_max_pu <= 1.0e-3f)
+        init->v_out_max_pu = 1.0f;
+    parameter_gt z_base = init->v_base / init->i_base;
+    parameter_gt wc = 6.283185307179586476925286766559f * init->current_loop_bw;
+    parameter_gt kp_si = init->L_ac * wc;
+    init->kp_tuned = kp_si / z_base;
+    parameter_gt kr_si = init->R_ac * wc;
+    init->kr_fund_tuned = kr_si / z_base;
+    if (init->kr_fund_tuned < (init->kp_tuned * 0.1f))
+    {
+        init->kr_fund_tuned = init->kp_tuned * 5.0f;
+    }
+    init->kr_harm_tuned = init->kr_fund_tuned * 0.5f;
+}
+
+/**
+ * @brief Initializes the SINV Core using the tuned parameters.
+ * @note Unlike sinv_rc_core, this does NOT require an external buffer injection.
+ * @param[out] core Pointer to the core structure.
+ * @param[in] init Pointer to the populated and tuned init structure.
+ */
+static inline void ctl_init_sinv_core(ctl_sinv_core_t* core, const ctl_sinv_core_init_t* init)
+{
+    ctl_init_qpr_controller(&core->qpr_base,
+        init->kp_tuned,
+        init->kr_fund_tuned,
+        init->freq_grid,
+        init->qpr_wi,
+        init->fs);
+    ctl_init_qr_controller(&core->qr_h3, init->kr_harm_tuned, init->freq_grid * 3.0f, init->qpr_wi, init->fs);
+    ctl_init_qr_controller(&core->qr_h5, init->kr_harm_tuned, init->freq_grid * 5.0f, init->qpr_wi, init->fs);
+    ctl_init_qr_controller(&core->qr_h7, init->kr_harm_tuned, init->freq_grid * 7.0f, init->qpr_wi, init->fs);
+    ctl_init_qr_controller(&core->qr_h9, init->kr_harm_tuned, init->freq_grid * 9.0f, init->qpr_wi, init->fs);
+    ctl_init_qr_controller(&core->qr_h11, init->kr_harm_tuned, init->freq_grid * 11.0f, init->qpr_wi, init->fs);
+    ctl_init_qr_controller(&core->qr_h13, init->kr_harm_tuned, init->freq_grid * 13.0f, init->qpr_wi, init->fs);
+    ctl_init_qr_controller(&core->qr_h15, init->kr_harm_tuned, init->freq_grid * 15.0f, init->qpr_wi, init->fs);
+    parameter_gt vgrid_phase_delay =
+        init->vgrid_lead_steps * (1.0f / init->fs) * init->freq_grid * 6.283185307179586476925286766559f;
+    ctl_init_lead_form3(&core->vgrid_lead, vgrid_phase_delay, init->freq_grid, init->fs);
+    core->v_out_max = init->v_out_max_pu;
+    core->flag_enable_ctrl = 0;
+    core->flag_enable_harm_ctrl = 0;
+    core->flag_enable_lead_comp = 0;
+    core->v_grid_fdbk = NULL;
+    core->v_bus_fdbk = NULL;
+    core->i_fdbk = NULL;
+    core->current_error = 0.0f;
+    core->v_out_ref = 0.0f;
+    core->isr_tick = 0;
+}

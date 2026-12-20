@@ -2,12 +2,164 @@
 /**
  * @file ilc.h
  * @brief Implements an Iterative Learning Controller (ILC) for SISO systems.
- * @details Float C profile of ctl/component/intrinsic/advance/ilc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_ilc(), ctl_clear_ilc(), ctl_step_ilc()
- * @see ctl_finish_ilc_iteration(), ctl_enable_ilc_learning(), ctl_disable_ilc_learning()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/ilc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/ilc.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Initialization parameters for the ILC module.
+ */
+typedef struct
+{
+    /**
+     * @brief The learning gain (L).
+     */
+    parameter_gt learning_gain;
+    /**
+     * @brief The total number of time steps (N) in one iteration.
+     */
+    uint32_t trajectory_length;
+    /**
+     * @brief Pointer to a buffer to store the current iteration's control signal.
+     */
+    ctrl_gt* u_k_buffer;
+    /**
+     * @brief Pointer to a buffer storing the previous iteration's control signal.
+     */
+    ctrl_gt* u_k_minus_1_buffer;
+    /**
+     * @brief Pointer to a buffer storing the previous iteration's error signal.
+     */
+    ctrl_gt* e_k_minus_1_buffer;
+} ctl_ilc_init_t;
+
+/**
+ * @brief Main structure for the ILC controller.
+ */
+typedef struct _tag_ilc_t
+{
+    /**
+     * @brief Pointer to buffer for current control signal
+     */
+    ctrl_gt* u_k;
+    /**
+     * @brief Pointer to buffer for previous control signal
+     */
+    ctrl_gt* u_k_minus_1;
+    /**
+     * @brief Pointer to buffer for previous error signal
+     */
+    ctrl_gt* e_k_minus_1;
+    /**
+     * @brief Learning gain (L)
+     */
+    ctrl_gt learning_gain;
+    /**
+     * @brief Total number of samples in one iteration
+     */
+    uint32_t trajectory_length;
+    /**
+     * @brief Current sample index
+     */
+    uint32_t time_step;
+    /**
+     * @brief Flag to enable/disable learning
+     */
+    fast_gt is_learning;
+    /**
+     * @brief Current output
+     */
+    ctrl_gt u_out;
+} ctl_ilc_controller_t;
+
+/**
+ * @brief Resets the ILC controller to its initial state.
+ * @details This function clears all stored trajectory data and resets the time step.
+ * It should be called before starting a new learning sequence from scratch.
+ * @param[out] ilc Pointer to the ILC structure.
+ */
+static inline void ctl_clear_ilc(ctl_ilc_controller_t* ilc)
+{
+    ilc->u_out = 0.0f;
+    ilc->time_step = 0;
+}
+
+/**
+ * @brief Executes one step of the Iterative Learning Control algorithm.
+ * @param[out] ilc Pointer to the ILC structure.
+ * @param[in] r The reference command for the current time step.
+ * @param[in] y_p The measured output from the plant for the current time step.
+ * @return The calculated control signal `u` for the current time step.
+ */
+static inline ctrl_gt ctl_step_ilc(ctl_ilc_controller_t* ilc, ctrl_gt r, ctrl_gt y_p)
+{
+    if (ilc->time_step >= ilc->trajectory_length)
+    {
+        return ilc->u_out;
+    }
+    if (ilc->is_learning)
+    {
+        ilc->u_out = ilc->u_k_minus_1[ilc->time_step] + (ilc->learning_gain * ilc->e_k_minus_1[ilc->time_step]);
+    }
+    else
+    {
+        ilc->u_out = ilc->u_k_minus_1[ilc->time_step];
+    }
+    ctrl_gt current_error = r - y_p;
+    ilc->e_k_minus_1[ilc->time_step] = current_error;
+    ilc->u_k[ilc->time_step] = ilc->u_out;
+    ilc->time_step++;
+    return ilc->u_out;
+}
+
+/**
+ * @brief Completes the current iteration and prepares for the next one (Epoch Swap).
+ * @details Swap the two history buffers in constant time once at the end of every trajectory period.
+ * @param[in,out] ilc ILC controller instance.
+ */
+static inline void ctl_finish_ilc_iteration(ctl_ilc_controller_t* ilc)
+{
+    ctrl_gt* temp_ptr = ilc->u_k_minus_1;
+    ilc->u_k_minus_1 = ilc->u_k;
+    ilc->u_k = temp_ptr;
+    ilc->time_step = 0;
+}
+
+/**
+ * @brief Enables the learning process.
+ * @param[out] ilc Pointer to the ILC structure.
+ */
+static inline void ctl_enable_ilc_learning(ctl_ilc_controller_t* ilc)
+{
+    ilc->is_learning = 1;
+}
+
+/**
+ * @brief Disables the learning process.
+ * @details When disabled, the ILC acts as a feedforward controller using the
+ * last learned trajectory. This is useful after the error has converged.
+ * @param[out] ilc Pointer to the ILC structure.
+ */
+static inline void ctl_disable_ilc_learning(ctl_ilc_controller_t* ilc)
+{
+    ilc->is_learning = 0;
+}
+
+/**
+ * @brief Initializes the ILC module.
+ * @details Assigns the user-provided buffers and sets the controller parameters.
+ * @param[out] ilc Pointer to the ILC structure.
+ * @param[in] init Pointer to the initialization parameters.
+ */
+static inline void ctl_init_ilc(ctl_ilc_controller_t* ilc, const ctl_ilc_init_t* init)
+{
+    ilc->u_k = init->u_k_buffer;
+    ilc->u_k_minus_1 = init->u_k_minus_1_buffer;
+    ilc->e_k_minus_1 = init->e_k_minus_1_buffer;
+    ilc->learning_gain = init->learning_gain;
+    ilc->trajectory_length = init->trajectory_length;
+    ilc->is_learning = 1;
+    ctl_clear_ilc(ilc);
+}

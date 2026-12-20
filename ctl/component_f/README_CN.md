@@ -1,29 +1,37 @@
-# 单精度 C 控制组件
+# 独立单精度 C 控制库
 
-本目录下的 `hardware_preset` 只保留历史接口和原标定。请在 [SDPE](../../tools/SDPE_v2/README_CN.md) 维护新硬件，并从 `ctl/hardware_preset` 引用生成的 `.h` 或 `.hpp`。
+[English](README.md) · [浮点配置](config.h) · [数学与坐标运算](detail/control_math.h) · [双轴 PI](intrinsic/complex/dq_pi.h)
 
-[English](README.md) · [原始 C](../component/readme_cn.md) · [C++17](../../cctl/ctl_component/README_CN.md) · [数值测试](../../cctl/tb/ctl_component_test/README_CN.md)
+将整个 `component_f` 文件夹复制到应用，允许改名。将复制后的目录加入头文件搜索路径，保持内部相对布局。编译需 C99 或更新版本、标准 C 库、数学函数和 binary32 `float`。无需 GMP 仓库、平台宏、生成器、外部控制源码、堆分配或启动框架。使用 FPU 时，按照目标器件配置编译器和浮点 ABI。
 
-此目录提供与 `ctl/component` 相同的相对路径和 C 函数名。`ctrl_gt` 和 `parameter_gt` 都固定为 `float`。包装头先校验数值配置，再引入原始 C 声明。控制公式和具名 C 实现只有一份。
+## 最小验证
 
-## 如何使用
-
-在[资源管理器](../../tools/facilities_generator/src_mgr/README_CN.md)中按 Ctrl+F 搜索 `dual_loop`，用 Variants 选择 `component_f`，再勾选需要的模块。要手工构建可移植程序，应在**全部** C 编译单元定义 `GMP_CTL_PORTABLE`，并把 `ctl/component_f` 放在仓库根目录和其他工程配置目录之前。也可对每个编译单元强制包含 `ctl/component_f/config.h`。有外部函数时，还要编译其原始 `.c` 和传递依赖。资源管理器会选择这些源文件。
+将下例保存为 `check.c`。假设目录改名为 `flight_ctrl`，在支持单独链接数学库的平台可运行 `cc -std=c99 -O2 -Iflight_ctrl check.c -lm -o check`。程序成功返回 0。
 
 ```c
-#include <ctl/component_f/intrinsic/complex/dq_pi.h>
+#include "intrinsic/complex/dq_pi.h"
 
-void configure_current_loop(ctl_dq_pi_t *loop)
+int main(void)
 {
-    ctl_init_dq_pi(loop, 0.2f, 15.0f, 0.2f, 15.0f, 20000.0f);
+    ctl_dq_pi_t loop = {0};
+    ctl_vector2_t ref = {{0.25f, -0.5f}}, measured = {{0.0f, 0.0f}}, output;
+    ctl_init_dq_pi(&loop, 0.2f, 15.0f, 0.2f, 15.0f, 20000.0f);
+    ctl_step_dq_pi(&loop, &ref, &measured, NULL, &output);
+    return fabsf(output.dat[0] - 0.0501875f) < 1e-7f &&
+           fabsf(output.dat[1] + 0.1003750f) < 1e-7f ? 0 : 1;
 }
 ```
 
-本例的增益仅演示参数顺序。两轴 PI 共用向量限幅。电压环和电流环各自需要独立的状态。20 kHz 对应 50 µs 的更新间隔。
+示例使用并联 PI，给定和反馈均为标幺值。20 kHz 对应 50 µs 的采样间隔。实际应用在初始化阶段设定参数，每拍只调用一次更新函数，并跨拍保存控制器实例。电压环和电流环各需一份状态。示例增益仅用于核对首拍结果。
 
-## 配置约束
+## 移植约定
 
-- 完整平台工程可定义 `GMP_COMPONENT_F_USE_PLATFORM`，并让平台配置选择两种浮点类型。Data Link Scope 还要求完整的 GMP 时钟、临界区和数据链服务。
-- 在同一 C 链接目标中保持统一 ABI。请勿将已为 double 或定点编译的对象与单精度入口混用。同进程双精度对照可用 C++ 模板。
-- 数值预设保留原宏。硬件不存在的采样通道不能当成零值。启用板级默认值前请检查对应预设的 `@warning`。
-- 在原始 C 声明处维护 API 文档和单位。此目录的 Doxygen `@see` 会指向原始声明。变更后按[生成与验收步骤](../../tools/facilities_generator/control_variants/README_CN.md)更新。
+- 149 个算法头覆盖 `intrinsic`、`digital_power`、`motor_control`、`interface` 和 `dsa`。`ctrl_gt`、`parameter_gt`、`real_gt` 均为 `float`。计数器和 ADC、PWM 编码保留整数类型。数学函数使用 `sqrtf` 等单精度入口。可变参数录波受 C 默认提升规则约束，如需避免 double 提升，请使用定通道数接口。
+- [FIR](intrinsic/discrete/fir_filter.h) 由调用者提供系数和独占历史数组。`ctl_init_fir_filter(&fir, n, taps, samples, capacity)` 的容量以 float 元素计，至少为 n。保存这两个数组直至最后一次更新结束，初始化失败后不得对未初始化实例执行更新。没有堆申请和销毁步骤。
+- [触发录波](dsa/dsa_dl_scope.h) 的 `ctl_init_dsa_dl_scope_workspace(&scope, data, 16, 2, 20000)` 将 16 个 float 分为两半，前半区按通道存储 2 路各 4 点，后半区保留触发前历史。初始化后在采样时调用 `ctl_step_dsa_dl_scope_2ch`，默认在第 0 路零值上升沿触发。`CTL_SCOPE_READY` 时可读取数据，或在初始化后绑定 `scope.publish` 和 `scope.context`。回调同步执行。由应用负责并发保护与传输，读完后调用 `ctl_dsa_dl_scope_arm`。
+- [PMSM 离线辨识](motor_control/pmsm_offline_id/pmsm_offline_id_sm.h) 驱动真实硬件时，应用必须实现头内声明的 `ctl_id_*` 和 `ctl_disable_pmsm_offline_id` 外部函数，负责采样、PWM 和校准写入。[ACIM 观测器](motor_control/observer/acim_smo.h) 可使用带显式参数的 `ctl_init_im_smo`。如需 `ctl_init_im_smo_consultant`，自动整定规则由应用提供。
+- `hardware_preset` 含 33 份历史标定快照。不同电机的通用宏可能重名，请分开使用。硬件型号标识、可选换算和未布线通道以预设中的说明为准。切勿把缺失标定当成零值。新增硬件请在原仓库的 SDPE 中维护。
+
+## 维护说明
+
+部署只需本目录。维护仓库时，带生成标记的 147 个算法头及数学头由 `tools/facilities_generator/control_variants/generate.py` 的 `standalone.py` 从算法源与 Doxygen 契约导出。独立配置、FIR 工作区及采集回调在本目录直接维护。名称相同的旧版可配置 C 控制器与本库没有二进制兼容承诺，请在同一编译单元内选择一种。

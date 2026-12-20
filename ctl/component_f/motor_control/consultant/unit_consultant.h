@@ -2,10 +2,26 @@
 /**
  * @file unit_consultant.h
  * @brief Convert motor nameplate speed constants to flux linkage.
- * @details Float C profile of ctl/component/motor_control/consultant/unit_consultant.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
+ * @details Standalone float C implementation derived from ctl/component/motor_control/consultant/unit_consultant.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/consultant/unit_consultant.h>
+#include "../../detail/control_math.h"
+
+/** @brief Motor param calculate flux by kv. */
+#define MOTOR_PARAM_CALCULATE_FLUX_BY_KV(kv, pole_pairs) (60.0f / (10.882796185405308f * (kv) * (pole_pairs)))
+
+/**
+ * @brief Calculates permanent magnet flux linkage (Wb) from motor Kv rating.
+ * @details
+ * Assumption: Kv is defined as RPM / V_peak_line_to_line.
+ * Formula: @f[ Flux = 60 / (2 * pi * sqrt(3) * Kv * PolePairs) @f]
+ * Constant: @f[ 60 / (2 * pi * sqrt(3)) \approx 5.51328895422 @f]
+ * @param[in] kv Motor velocity constant (RPM/V)
+ * @param[in] pole_pairs Number of pole pairs
+ * @return Permanent magnet flux linkage in Webers (Wb)
+ */
+static inline float motor_param_calculate_flux_by_kv(float kv, float pole_pairs)
+{
+    return 60.0f / (10.882796185405308f * kv * pole_pairs);
+}

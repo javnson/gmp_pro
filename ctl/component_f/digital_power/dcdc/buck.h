@@ -2,11 +2,180 @@
 /**
  * @file buck.h
  * @brief Provides a generic cascaded PID controller for a Buck converter.
- * @details Float C profile of ctl/component/digital_power/dcdc/buck.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_dcdc_blueprint_buck_cascade(), ctl_init_buck_modulator(), ctl_step_buck_modulator()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/dcdc/buck.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/dcdc/buck.h>
+#include "../../detail/control_math.h"
+#include "../../interface/pwm_channel.h"
+#include "dcdc_core.h"
+
+/**
+ * @brief Complete hardware, specification, and target dynamics for Buck auto-tuning.
+ */
+typedef struct _tag_buck_hardware_t
+{
+    /**
+     * @brief System sampling and loop execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Nominal input DC link voltage (V).
+     */
+    parameter_gt v_in_nominal;
+    /**
+     * @brief Main storage power inductor value (Henry).
+     */
+    parameter_gt L_henry;
+    /**
+     * @brief Inductor equivalent series resistance (Ohm).
+     */
+    parameter_gt R_esr_ohm;
+    /**
+     * @brief Total output filter parallel capacitance (Farad).
+     */
+    parameter_gt C_farad;
+    /**
+     * @brief Nominal rated equivalent resistive load (Ohm).
+     */
+    parameter_gt R_load_nominal;
+    /**
+     * @brief ADC Voltage normalization base (V corresponding to 1.0 PU).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief ADC Current normalization base (A corresponding to 1.0 PU).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Target voltage soft-start ramp rate (PU/sec).
+     */
+    parameter_gt slope_v_pu_s;
+    /**
+     * @brief Target current protection ramp rate (PU/sec).
+     */
+    parameter_gt slope_i_pu_s;
+    /**
+     * @brief Explicit maximum positive current saturation limit (PU).
+     */
+    ctrl_gt i_out_max;
+    /**
+     * @brief Explicit maximum reverse current saturation limit (PU).
+     */
+    ctrl_gt i_out_min;
+    /**
+     * @brief Target cross-over frequency for the inner current loop (Hz).
+     */
+    parameter_gt fc_current_loop;
+    /**
+     * @brief Target cross-over frequency for the outer voltage loop (Hz).
+     */
+    parameter_gt fc_voltage_loop;
+} ctl_buck_hardware_t;
+
+/**
+ * @brief Data structure for the Buck Modulator.
+ */
+typedef struct _tag_buck_modulator_t
+{
+    /**
+     * @brief PWM.
+     */
+    pwm_channel_t pwm;
+    /**
+     * @brief Max duty to ensure bottom switch turns on for bootstrap.
+     */
+    ctrl_gt duty_max;
+    /**
+     * @brief Min duty to ensure top switch minimum ON time.
+     */
+    ctrl_gt duty_min;
+} buck_modulator_t;
+
+/**
+ * @brief Initialize the buck modulator.
+ * @param[out] mod Buck modulator instance.
+ * @param[in] full_scale Timer count representing full modulation.
+ * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
+ * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
+ */
+static inline void ctl_init_buck_modulator(buck_modulator_t* mod, pwm_gt full_scale, ctrl_gt duty_max, ctrl_gt duty_min)
+{
+    ctl_init_pwm_channel(&mod->pwm, 0, full_scale);
+    mod->duty_max = duty_max;
+    mod->duty_min = duty_min;
+}
+
+/**
+ * @brief Advance the buck modulator once per update.
+ * @param[in,out] mod Buck modulator instance.
+ * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+ * @param[in] v_in Measured input voltage in p.u.
+ * @return PWM compare value in timer counts.
+ */
+static inline pwm_gt ctl_step_buck_modulator(buck_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_in)
+{
+    ctrl_gt v_in_safe = (v_in > 0.1f) ? v_in : 0.1f;
+    ctrl_gt duty = v_req / v_in_safe;
+    duty = saturation_static_inline(duty, mod->duty_max, mod->duty_min);
+    return ctl_step_pwm_channel(&mod->pwm, duty);
+}
+
+/**
+ * @brief Clamps cutoff frequency below Nyquist limit, or forces pure bypass if limits exceeded.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] target_fc Requested measurement-filter cutoff in Hz.
+ * @return Cutoff in Hz. A nonpositive request selects 0.45 fs. A request at or above Nyquist returns fs.
+ */
+static inline parameter_gt ctl_buck_calc_safe_fc(parameter_gt fs, parameter_gt target_fc)
+{
+    parameter_gt nyquist = fs * 0.5f;
+    if (target_fc <= 0.0f)
+    {
+        return nyquist * 0.9f;
+    }
+    if (target_fc >= nyquist)
+    {
+        return fs;
+    }
+    return target_fc;
+}
+
+/**
+ * @brief Computes exact PID coefficients mapped from physical plant assets and load specifications.
+ * @param[out] init_config Pointer to the destination configuration profile to be populated.
+ * @param[in] hw Pointer to the comprehensive hardware asset boundary structure.
+ */
+static inline void ctl_dcdc_blueprint_buck_cascade(ctl_dcdc_core_init_t* init_config, const ctl_buck_hardware_t* hw)
+{
+    assert(init_config != NULL);
+    assert(hw != NULL);
+    assert(hw->fs > 0.0f);
+    assert(hw->v_base > 0.0f && hw->i_base > 0.0f);
+    init_config->fs = hw->fs;
+    init_config->fc_v_in = ctl_buck_calc_safe_fc(hw->fs, hw->fc_voltage_loop * 20.0f);
+    init_config->fc_v_out = ctl_buck_calc_safe_fc(hw->fs, hw->fc_voltage_loop * 15.0f);
+    init_config->fc_i_L = ctl_buck_calc_safe_fc(hw->fs, hw->fc_current_loop * 10.0f);
+    init_config->fc_i_load = ctl_buck_calc_safe_fc(hw->fs, hw->fc_current_loop * 5.0f);
+    init_config->slope_v_pu_s = hw->slope_v_pu_s;
+    init_config->slope_i_pu_s = hw->slope_i_pu_s;
+    parameter_gt raw_i_kp = (6.283185307179586476925286766559f * hw->fc_current_loop * hw->L_henry) / hw->v_in_nominal;
+    init_config->i_kp = raw_i_kp * (hw->i_base / hw->v_base);
+    init_config->i_ki = init_config->i_kp * (hw->R_esr_ohm / hw->L_henry);
+    init_config->i_kd = 0.0f;
+    init_config->i_out_max = hw->i_out_max;
+    init_config->i_out_min = hw->i_out_min;
+    parameter_gt raw_v_kp = 6.283185307179586476925286766559f * hw->fc_voltage_loop * hw->C_farad;
+    init_config->v_kp = raw_v_kp * (hw->v_base / hw->i_base);
+    if (hw->R_load_nominal > 0.0f)
+    {
+        init_config->v_ki = init_config->v_kp / (hw->R_load_nominal * hw->C_farad);
+    }
+    else
+    {
+        init_config->v_ki = init_config->v_kp * (hw->fc_voltage_loop * 0.5f);
+    }
+    init_config->v_kd = 0.0f;
+    init_config->v_out_max = hw->i_out_max;
+    init_config->v_out_min = hw->i_out_min;
+}

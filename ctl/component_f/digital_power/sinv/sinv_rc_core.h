@@ -2,13 +2,389 @@
 /**
  * @file sinv_rc_core.h
  * @brief Single-Phase Inverter/Rectifier Resonant Control Core.
- * @details Float C profile of ctl/component/digital_power/sinv/sinv_rc_core.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_auto_tuning_sinv_rc(), ctl_init_sinv_rc_core(), ctl_attach_sinv_rc()
- * @see ctl_clear_sinv_rc_core(), ctl_enable_sinv_rc_fdrc(), ctl_disable_sinv_rc_fdrc()
- * @see ctl_step_sinv_rc_core(), ctl_set_sinv_rc_fundamental_frequency()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/sinv/sinv_rc_core.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/sinv/sinv_rc_core.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/advance/fdrc.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+#include "../../intrinsic/discrete/lead_lag.h"
+#include "../../intrinsic/discrete/proportional_resonant.h"
+
+/**
+ * @brief Auto-tuning initialization structure for the SINV RC Core.
+ * @details Users populate physical parameters and buffer pointers here.
+ * If tuning targets are left as 0, the auto-tuner will analytically calculate optimal defaults.
+ */
+typedef struct _tag_sinv_rc_init_t
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Nominal DC Bus voltage (V).
+     */
+    parameter_gt v_bus;
+    /**
+     * @brief Base voltage for per-unit conversion (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Nominal grid frequency (e.g., 50.0 or 60.0 Hz).
+     */
+    parameter_gt freq_grid;
+    /**
+     * @brief Total AC side inductance (H).
+     */
+    parameter_gt L_ac;
+    /**
+     * @brief Total AC side equivalent resistance (Ohm).
+     */
+    parameter_gt R_ac;
+    /**
+     * @brief Target current loop bandwidth (Hz).
+     */
+    parameter_gt current_loop_bw;
+    /**
+     * @brief Legacy field name for the QPR cutoff frequency (Hz).
+     */
+    parameter_gt qpr_wi;
+    /**
+     * @brief Cutoff frequency for FDRC Q(z) low-pass filter (Hz).
+     */
+    parameter_gt fdrc_q_fc;
+    /**
+     * @brief Minimum tracked fundamental frequency (Hz).
+     */
+    parameter_gt fdrc_min_freq;
+    /**
+     * @brief Phase lead step count for FDRC to compensate plant delay.
+     */
+    parameter_gt fdrc_lead_steps;
+    /**
+     * @brief Phase lead steps for grid voltage feedforward (typically 1.5).
+     */
+    parameter_gt vgrid_lead_steps;
+    /**
+     * @brief Cutoff frequency for transient detection filter (Hz).
+     */
+    parameter_gt err_lpf_fc;
+    /**
+     * @brief Maximum output voltage limit in PU.
+     */
+    parameter_gt v_out_max_pu;
+    /**
+     * @brief Analytically tuned Proportional gain.
+     */
+    parameter_gt kp_tuned;
+    /**
+     * @brief Analytically tuned Resonant gain.
+     */
+    parameter_gt kr_tuned;
+    /**
+     * @brief Tuned FDRC learning gain.
+     */
+    parameter_gt fdrc_gain;
+    /**
+     * @brief Tuned transient error threshold (PU) to freeze FDRC.
+     */
+    parameter_gt err_threshold;
+} ctl_sinv_rc_init_t;
+
+/**
+ * @brief Main structure for the Single-Phase Resonant Control Core.
+ */
+typedef struct _tag_sinv_rc_core_t
+{
+    /**
+     * @brief Controller Tick counter.
+     */
+    uint32_t isr_tick;
+    /**
+     * @brief AC current reference (from Ref Generator).
+     */
+    ctrl_gt i_ref;
+    /**
+     * @brief Grid voltage feedback interface pointer (from ADC).
+     */
+    adc_ift* v_grid_fdbk;
+    /**
+     * @brief DC bus voltage feedback interface pointer (from ADC, PU).
+     */
+    adc_ift* v_bus_fdbk;
+    /**
+     * @brief AC current feedback interface pointer (from ADC).
+     */
+    adc_ift* i_fdbk;
+    /**
+     * @brief Real-time current tracking error.
+     */
+    ctrl_gt current_error;
+    /**
+     * @brief Filtered absolute error for transient detection.
+     */
+    ctrl_gt error_lpf_abs;
+    /**
+     * @brief QPR controller output.
+     */
+    ctrl_gt u_qpr;
+    /**
+     * @brief FDRC controller output.
+     */
+    ctrl_gt u_fdrc;
+    /**
+     * @brief Grid Feedforward output.
+     */
+    ctrl_gt u_ff;
+    /**
+     * @brief DC-bus-compensated command before saturation.
+     */
+    ctrl_gt v_out_unsat;
+    /**
+     * @brief Final unified voltage reference (Duty cycle equivalent).
+     */
+    ctrl_gt v_out_ref;
+    /**
+     * @brief QPR controller instance.
+     */
+    ctl_qpr_t qpr_ctrl;
+    /**
+     * @brief Repetitive controller instance.
+     */
+    ctl_fdrc_t fdrc_ctrl;
+    /**
+     * @brief Lead compensator for grid feedforward.
+     */
+    ctrl_lead_t vgrid_lead;
+    /**
+     * @brief LPF for transient detection (absolute error).
+     */
+    ctl_filter_IIR1_t err_filter;
+    /**
+     * @brief Max output voltage limit (anti-windup limit).
+     */
+    ctrl_gt v_out_max;
+    /**
+     * @brief Threshold for filtering absolute error to freeze FDRC learning.
+     */
+    ctrl_gt fdrc_err_th;
+    /**
+     * @brief Last frequency applied through the slow FDRC update path (Hz).
+     */
+    parameter_gt fundamental_freq;
+    /**
+     * @brief Master enable flag for the inner loop.
+     */
+    fast_gt flag_enable_ctrl;
+    /**
+     * @brief Master switch for FDRC algorithm output.
+     */
+    fast_gt flag_enable_fdrc;
+    /**
+     * @brief Master switch for Grid Voltage Feedforward Phase-Lead.
+     */
+    fast_gt flag_enable_lead_comp;
+} ctl_sinv_rc_core_t;
+
+/**
+ * @brief Binds ADC interfaces to the RC Core for zero-copy data fetching.
+ * @note This MUST be called during system initialization before `ctl_step_sinv_rc_core` is executed.
+ *
+ * @param[in,out] core Pointer to the RC core structure.
+ * @param[in] _u_dc Pointer to the DC bus voltage interface.
+ * @param[in] _u_ac Pointer to the Grid AC voltage interface.
+ * @param[in] _i_ac Pointer to the Inverter AC current interface.
+ */
+static inline void ctl_attach_sinv_rc(ctl_sinv_rc_core_t* core, adc_ift* _u_dc, adc_ift* _u_ac, adc_ift* _i_ac)
+{
+    core->i_fdbk = _i_ac;
+    core->v_bus_fdbk = _u_dc;
+    core->v_grid_fdbk = _u_ac;
+}
+
+/**
+ * @brief Reset the SINV repetitive controller core.
+ * @param[in,out] core SINV repetitive controller core instance.
+ */
+static inline void ctl_clear_sinv_rc_core(ctl_sinv_rc_core_t* core)
+{
+    ctl_clear_qpr_controller(&core->qpr_ctrl);
+    ctl_clear_fdrc(&core->fdrc_ctrl);
+    ctl_clear_lead(&core->vgrid_lead);
+    ctl_clear_filter_iir1(&core->err_filter);
+    core->isr_tick = 0;
+    core->i_ref = 0.0f;
+    core->current_error = 0.0f;
+    core->error_lpf_abs = 0.0f;
+    core->u_qpr = 0.0f;
+    core->u_fdrc = 0.0f;
+    core->u_ff = 0.0f;
+    core->v_out_unsat = 0.0f;
+    core->v_out_ref = 0.0f;
+}
+
+/**
+ * @brief Enables FDRC only when the selected ctrl_gt backend supports it.
+ * @param[in,out] core Pointer to the single-phase inverter RC core.
+ */
+static inline void ctl_enable_sinv_rc_fdrc(ctl_sinv_rc_core_t* core)
+{
+    core->flag_enable_fdrc = (fast_gt)1;
+}
+
+/**
+ * @brief Disables FDRC output and learning.
+ * @param[in,out] core Pointer to the single-phase inverter RC core.
+ */
+static inline void ctl_disable_sinv_rc_fdrc(ctl_sinv_rc_core_t* core)
+{
+    core->flag_enable_fdrc = 0;
+    ctl_disable_fdrc_integrating(&core->fdrc_ctrl);
+}
+
+/**
+ * @brief Executes one step of the Single-Phase RC Core.
+ * @details Fetches data directly via bound ADC interface pointers. If the controller
+ * is disabled, it bypasses the calculation and retains the previous (or zeroed) output.
+ *
+ * @param[in,out] core Pointer to the RC core instance.
+ * @param[in] i_ref Instantaneous AC current reference command (PU).
+ * @return ctrl_gt Final output voltage reference (duty cycle PU) after DC bus compensation.
+ */
+static inline ctrl_gt ctl_step_sinv_rc_core(ctl_sinv_rc_core_t* core, ctrl_gt i_ref)
+{
+    core->isr_tick++;
+    if (!core->flag_enable_ctrl)
+    {
+        core->i_ref = 0.0f;
+        core->current_error = 0.0f;
+        core->u_qpr = 0.0f;
+        core->u_fdrc = 0.0f;
+        core->u_ff = 0.0f;
+        core->v_out_unsat = 0.0f;
+        core->v_out_ref = 0.0f;
+        return core->v_out_ref;
+    }
+    core->i_ref = i_ref;
+    core->current_error = core->i_ref - core->i_fdbk->value;
+    ctrl_gt abs_err = abs_static_inline(core->current_error);
+    core->error_lpf_abs = ctl_step_filter_iir1(&core->err_filter, abs_err);
+    core->u_qpr = ctl_step_qpr_controller(&core->qpr_ctrl, core->current_error);
+    core->u_fdrc = 0.0f;
+    if (core->flag_enable_fdrc)
+    {
+        if (core->error_lpf_abs > core->fdrc_err_th)
+        {
+            ctl_disable_fdrc_integrating(&core->fdrc_ctrl);
+        }
+        else
+        {
+            ctl_enable_fdrc_integrating(&core->fdrc_ctrl);
+        }
+        core->u_fdrc = ctl_step_fdrc(&core->fdrc_ctrl, core->current_error);
+    }
+    if (core->flag_enable_lead_comp)
+    {
+        core->u_ff = ctl_step_lead(&core->vgrid_lead, core->v_grid_fdbk->value);
+    }
+    else
+    {
+        core->u_ff = core->v_grid_fdbk->value;
+    }
+    ctrl_gt v_ref_total = core->u_qpr + core->u_fdrc + core->u_ff;
+    ctrl_gt v_bus_safe = (core->v_bus_fdbk->value > 0.1f) ? core->v_bus_fdbk->value : 0.1f;
+    ctrl_gt v_out_comp = v_ref_total / v_bus_safe;
+    core->v_out_unsat = v_out_comp;
+    core->v_out_ref = saturation_static_inline(v_out_comp, core->v_out_max, -core->v_out_max);
+    return core->v_out_ref;
+}
+
+/**
+ * @brief Update the FDRC frequency cache outside the high-frequency control path.
+ * @param[in,out] core SINV repetitive controller core instance.
+ * @param[in] frequency_hz Electrical grid frequency in Hz for the repetitive-control delay.
+ */
+static inline void ctl_set_sinv_rc_fundamental_frequency(ctl_sinv_rc_core_t* core, parameter_gt frequency_hz)
+{
+    core->fundamental_freq = frequency_hz;
+    ctl_set_fdrc_frequency(&core->fdrc_ctrl, frequency_hz);
+}
+
+/**
+ * @brief Auto-tunes the SINV RC parameters based on rigorous analytical models.
+ * @param[in,out] init Pointer to the init structure.
+ */
+static inline void ctl_auto_tuning_sinv_rc(ctl_sinv_rc_init_t* init)
+{
+    if (init->current_loop_bw <= 1.0e-3f)
+        init->current_loop_bw = init->fs / 15.0f;
+    if (init->qpr_wi <= 1.0e-3f)
+        init->qpr_wi = 2.0f;
+    if (init->fdrc_q_fc <= 1.0e-3f)
+        init->fdrc_q_fc = init->fs / 10.0f;
+    if (init->fdrc_min_freq <= 1.0e-3f)
+        init->fdrc_min_freq = init->freq_grid * 0.9f;
+    if (init->fdrc_lead_steps <= 1.0e-3f)
+        init->fdrc_lead_steps = 3.0f;
+    if (init->vgrid_lead_steps <= 1.0e-3f)
+        init->vgrid_lead_steps = 1.5f;
+    if (init->err_lpf_fc <= 1.0e-3f)
+        init->err_lpf_fc = init->freq_grid;
+    if (init->v_out_max_pu <= 1.0e-3f)
+        init->v_out_max_pu = 1.0f;
+    parameter_gt z_base = init->v_base / init->i_base;
+    parameter_gt wc = 6.283185307179586476925286766559f * init->current_loop_bw;
+    parameter_gt kp_si = init->L_ac * wc;
+    init->kp_tuned = kp_si / z_base;
+    parameter_gt kr_si = init->R_ac * wc;
+    init->kr_tuned = kr_si / z_base;
+    if (init->kr_tuned < (init->kp_tuned * 0.1f))
+    {
+        init->kr_tuned = init->kp_tuned * 5.0f;
+    }
+    if (init->fdrc_gain <= 1.0e-3f)
+        init->fdrc_gain = 0.1f;
+    if (init->err_threshold <= 1.0e-3f)
+        init->err_threshold = 0.05f;
+}
+
+/**
+ * @brief Initializes the SINV RC core using the tuned parameters.
+ * @param[out] core Pointer to the core structure.
+ * @param[in] init Pointer to the populated and tuned init structure.
+ * @param[in] rc_buffer Pointer to the pre-allocated memory array for the FDRC delay line.
+ * @param[in] rc_buf_capacity The total number of elements allocated in the rc_buffer.
+ */
+static inline void ctl_init_sinv_rc_core(ctl_sinv_rc_core_t* core,
+    const ctl_sinv_rc_init_t* init,
+    ctrl_gt* rc_buffer,
+    uint32_t rc_buf_capacity)
+{
+    ctl_init_qpr_controller(&core->qpr_ctrl, init->kp_tuned, init->kr_tuned, init->freq_grid, init->qpr_wi, init->fs);
+    ctl_init_fdrc(&core->fdrc_ctrl,
+        rc_buffer,
+        rc_buf_capacity,
+        init->fs,
+        init->fdrc_min_freq,
+        init->fdrc_q_fc,
+        init->fdrc_gain,
+        (int32_t)init->fdrc_lead_steps);
+    parameter_gt vgrid_phase_delay =
+        init->vgrid_lead_steps * (1.0f / init->fs) * init->freq_grid * 6.283185307179586476925286766559f;
+    ctl_init_lead_form3(&core->vgrid_lead, vgrid_phase_delay, init->freq_grid, init->fs);
+    ctl_init_filter_iir1_lpf(&core->err_filter, init->fs, init->err_lpf_fc);
+    core->v_out_max = init->v_out_max_pu;
+    core->fdrc_err_th = init->err_threshold;
+    ctl_set_sinv_rc_fundamental_frequency(core, init->freq_grid);
+    core->flag_enable_ctrl = 0;
+    core->flag_enable_fdrc = 0;
+    core->flag_enable_lead_comp = 0;
+    ctl_clear_sinv_rc_core(core);
+}

@@ -2,13 +2,132 @@
 /**
  * @file dac_channel.h
  * @brief Provides a module for processing and scaling a single DAC channel.
- * @details Float C profile of ctl/component/interface/dac_channel.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_dac_channel(), ctl_set_dac_channel_input(), ctl_step_dac_channel()
- * @see ctl_get_dac_channel_value(), ctl_set_dac_channel_gain(), ctl_get_dac_channel_gain()
- * @see ctl_set_dac_channel_bias(), ctl_get_dac_channel_bias()
+ * @details Standalone float C implementation derived from ctl/component/interface/dac_channel.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/dac_channel.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Data structure for a single DAC channel.
+ */
+typedef struct _tag_dac_channel_t
+{
+    /**
+     * @brief INPUT: The target value to be output by the DAC, in control format (p.u. or IQ).
+     */
+    ctrl_gt raw;
+    /**
+     * @brief The resolution of the DAC in bits (e.g., 12 for a 12-bit DAC).
+     */
+    fast_gt resolution;
+    /**
+     * @brief The IQ format number for fixed-point representation (e.g., 24 for _IQ24).
+     */
+    fast_gt iqn;
+    /**
+     * @brief The gain applied to the raw input value.
+     */
+    ctrl_gt gain;
+    /**
+     * @brief The bias or offset added to the raw value after gain scaling.
+     */
+    ctrl_gt bias;
+    /**
+     * @brief OUTPUT: The final calculated raw integer value to be sent to the DAC hardware.
+     */
+    dac_gt value;
+} dac_channel_t;
+
+/**
+ * @brief Sets the input value for the DAC channel.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @param[in] raw_input The new raw input value in control format.
+ */
+static inline void ctl_set_dac_channel_input(dac_channel_t* dac, ctrl_gt raw_input)
+{
+    dac->raw = raw_input;
+}
+
+/**
+ * @brief Executes one step of the DAC conversion.
+ * @details This function takes the raw input, applies gain and bias, and calculates
+ * the final integer value for the DAC peripheral.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @return The final calculated raw integer value for the DAC.
+ */
+static inline dac_gt ctl_step_dac_channel(dac_channel_t* dac)
+{
+    ctrl_gt temp_val = ((float)dac->raw * dac->gain) + dac->bias;
+    dac->value = (dac_gt)(temp_val * (float)((1 << dac->resolution) - 1));
+    return dac->value;
+}
+
+/**
+ * @brief Gets the last calculated raw output value for the DAC.
+ * @param[in] dac Pointer to the DAC channel object.
+ * @return The raw integer value ready for the DAC hardware.
+ */
+static inline dac_gt ctl_get_dac_channel_value(dac_channel_t* dac)
+{
+    return dac->value;
+}
+
+/**
+ * @brief Sets the gain for the DAC channel.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @param[in] gain The new gain value.
+ */
+static inline void ctl_set_dac_channel_gain(dac_channel_t* dac, ctrl_gt gain)
+{
+    dac->gain = gain;
+}
+
+/**
+ * @brief Gets the current gain of the DAC channel.
+ * @param[in] dac Pointer to the DAC channel object.
+ * @return The current gain value.
+ */
+static inline ctrl_gt ctl_get_dac_channel_gain(dac_channel_t* dac)
+{
+    return dac->gain;
+}
+
+/**
+ * @brief Sets the bias for the DAC channel.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @param[in] bias The new bias value.
+ */
+static inline void ctl_set_dac_channel_bias(dac_channel_t* dac, ctrl_gt bias)
+{
+    dac->bias = bias;
+}
+
+/**
+ * @brief Gets the current bias of the DAC channel.
+ * @param[in] dac Pointer to the DAC channel object.
+ * @return The current bias value.
+ */
+static inline ctrl_gt ctl_get_dac_channel_bias(dac_channel_t* dac)
+{
+    return dac->bias;
+}
+
+/**
+ * @brief Initialize the DAC channel.
+ * @param[out] dac DAC channel instance.
+ * @param[in] gain Gain applied to the control input before adding the DAC bias.
+ * @param[in] bias Offset added after gain scaling in DAC full-scale p.u.
+ * @param[in] resolution Converter resolution in bits.
+ * @param[in] iqn Number of fractional bits for a fixed-point target.
+ */
+static inline void ctl_init_dac_channel(dac_channel_t* dac, ctrl_gt gain, ctrl_gt bias, fast_gt resolution, fast_gt iqn)
+{
+    assert(dac != NULL);
+    dac->raw = 0.0f;
+    dac->resolution = resolution;
+    dac->iqn = iqn;
+    dac->gain = gain;
+    dac->bias = bias;
+    dac->value = 0;
+}

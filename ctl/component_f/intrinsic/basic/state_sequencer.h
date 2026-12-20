@@ -2,12 +2,129 @@
 /**
  * @file state_sequencer.h
  * @brief Thread-safe state life-cycle manager for split ISR/Loop architectures.
- * @details Float C profile of ctl/component/intrinsic/basic/state_sequencer.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_state_seq(), ctl_step_state_seq(), ctl_loop_state_seq()
- * @see ctl_get_state_seq_progress(), ctl_get_state_seq_tick()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/basic/state_sequencer.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/basic/state_sequencer.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief State sequence enumeration for FSM life-cycle management.
+ */
+typedef enum _tag_state_seq
+{
+    /**
+     * @brief Triggered exactly once when entering a state.
+     */
+    CTL_ST_FIRST_ENTRY = 0,
+    /**
+     * @brief Triggered continuously while waiting for the target count.
+     */
+    CTL_ST_KEEP = 1,
+    /**
+     * @brief Triggered exactly once when the target count is reached.
+     */
+    CTL_ST_LEAVE = 2
+} ctl_state_seq_e;
+
+/**
+ * @brief Data structure for the dual-context state sequencer.
+ */
+typedef struct _tag_ctl_state_seq
+{
+    /**
+     * @brief Internal tick counter, stepped by the ISR.
+     */
+    time_gt counter;
+    /**
+     * @brief The target dwell time in ticks for LEAVE evaluation.
+     */
+    time_gt target_ticks;
+    /**
+     * @brief Independent flag for the background loop's first entry.
+     */
+    fast_gt flag_is_first_loop;
+} ctl_state_seq_t;
+
+/**
+ * @brief Clears and arms the state sequencer for a new state.
+ * @details MUST be called exactly once before transitioning to the new state.
+ * It resets the ISR counter and arms the independent loop flag.
+ * @param[in,out] obj Pointer to the state sequencer instance.
+ * @param[in] target_ticks The total duration the state should dwell (in ISR ticks).
+ */
+static inline void ctl_clear_state_seq(ctl_state_seq_t* obj, time_gt target_ticks)
+{
+    obj->counter = 0;
+    obj->target_ticks = target_ticks;
+    obj->flag_is_first_loop = 1;
+}
+
+/**
+ * @brief Steps the state sequencer (Intended for HIGH-FREQUENCY ISR).
+ * @details Increments the internal counter and evaluates the lifecycle phase.
+ * Safely consumes the ISR-specific first entry condition without affecting the main loop.
+ * @param[in,out] obj Pointer to the state sequencer instance.
+ * @return ctl_state_seq_e Lifecycle phase for the ISR context.
+ */
+static inline ctl_state_seq_e ctl_step_state_seq(ctl_state_seq_t* obj)
+{
+    if (obj->counter == 0)
+    {
+        obj->counter = 1;
+        return CTL_ST_FIRST_ENTRY;
+    }
+    if (obj->counter >= obj->target_ticks)
+    {
+        return CTL_ST_LEAVE;
+    }
+    obj->counter++;
+    return CTL_ST_KEEP;
+}
+
+/**
+ * @brief Evaluates the state sequencer (Intended for LOW-PRIORITY MAIN LOOP).
+ * @details Does NOT increment the counter. Consumes the independent loop flag
+ * to safely guarantee a FIRST_ENTRY trigger in the background task.
+ * @param[in,out] obj Pointer to the state sequencer instance.
+ * @return ctl_state_seq_e Lifecycle phase for the Main Loop context.
+ */
+static inline ctl_state_seq_e ctl_loop_state_seq(ctl_state_seq_t* obj)
+{
+    if (obj->flag_is_first_loop)
+    {
+        obj->flag_is_first_loop = 0;
+        return CTL_ST_FIRST_ENTRY;
+    }
+    if (obj->counter >= obj->target_ticks)
+    {
+        return CTL_ST_LEAVE;
+    }
+    return CTL_ST_KEEP;
+}
+
+/**
+ * @brief Gets the progress of the current state.
+ * @param[in] obj Pointer to the state sequencer instance.
+ * @return parameter_gt Progress percentage ranging from 0.0f to 1.0f.
+ */
+static inline parameter_gt ctl_get_state_seq_progress(ctl_state_seq_t* obj)
+{
+    if (obj->target_ticks == 0)
+        return 1.0f;
+    if (obj->counter == 0)
+        return 0.0f;
+    if (obj->counter >= obj->target_ticks)
+        return 1.0f;
+    return (float)obj->counter / (float)obj->target_ticks;
+}
+
+/**
+ * @brief Gets the current tick counter value of the state sequencer.
+ * @param[in] obj Pointer to the state sequencer instance.
+ * @return time_gt Current tick count since the state was entered.
+ */
+static inline time_gt ctl_get_state_seq_tick(ctl_state_seq_t* obj)
+{
+    return obj->counter;
+}

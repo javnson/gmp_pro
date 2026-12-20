@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import shutil
+from tempfile import TemporaryDirectory
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,16 +40,19 @@ def files(root, suffix):
 
 
 def cases():
+    joined_c = []
     for p in files(F, ".h"):
-        if p.parent == F:
-            continue
-        yield "float-header", p, (
-            f"#include <{p.relative_to(ROOT).as_posix()}>\n"
-            '_Static_assert(_Generic((ctrl_gt)0, float: 1, default: 0),"ctrl_gt must be float");\n'
-            '_Static_assert(_Generic((parameter_gt)0, float: 1, default: 0),"parameter_gt must be float");\n'
-        )
+        source = f"#include <{p.relative_to(F).as_posix()}>\n"
+        if "hardware_preset" not in p.parts and p.parent != F:
+            joined_c.append(source)
+            source += (
+                '_Static_assert(_Generic((ctrl_gt)0, float: 1, default: 0),"expected float");\n'
+                '_Static_assert(_Generic((parameter_gt)0, float: 1, default: 0),"expected float");\n'
+            )
+        yield "standalone", p, source
+    yield "standalone-combined", F / "all.h", "".join(joined_c)
     for p in files(C, ".c"):
-        yield "float-source", p, ""
+        yield "original-source", p, ""
     for p in files(C, ".h"):
         if p.parent == C:
             yield "aggregation", p, f"#include <{p.relative_to(ROOT).as_posix()}>\n"
@@ -67,10 +72,6 @@ def cases():
         if p.stem != PLATFORM:
             joined.append(code)
     yield "combined", T / "all.hpp", "".join(joined)
-    yield "reject-double", F / "config.h", (
-        "#define SPECIFY_CTRL_GT_TYPE USING_DOUBLE_FPU\n"
-        "#include <ctl/component_f/intrinsic/complex/dq_pi.h>\n"
-    )
 
 
 def main():
@@ -99,14 +100,22 @@ def main():
             src.write_text(code, encoding="utf-8")
         includes = [work, ROOT]
         defines = []
-        if not cpp and not platform:
-            includes.insert(0, F)
+        if mode.startswith("standalone"):
+            includes = [standalone]
+        elif not cpp and not platform:
+            includes.insert(0, ROOT / "cctl/tb/ctl_component_test/config")
             defines += ["GMP_CTL_PORTABLE"]
         if msvc:
             flags = ["/nologo", "/utf-8", "/bigobj", "/c", "/Fo" + stem + ".obj"]
-            flags += ["/std:c++17", "/permissive-", "/EHsc"] if cpp else ["/std:c11", "/TC"]
+            flags += ["/std:c++17", "/permissive-", "/EHsc", "/we4458"] if cpp else ["/std:c11", "/TC"]
         else:
-            flags = ["-Werror=varargs", "-c", "-o", stem + ".o", "-std=c++17" if cpp else "-std=c11"]
+            flags = ["-Werror=varargs", "-c", "-o", stem + ".o"]
+            if cpp:
+                flags.extend(["-std=c++17", "-Werror=shadow"])
+            elif mode == "standalone-combined":
+                flags.extend(["-std=c99", "-pedantic-errors"])
+            else:
+                flags.append("-std=c11")
         command = [
             compiler,
             *flags,
@@ -114,18 +123,23 @@ def main():
             *["-D" + d for d in defines],
             str(src),
         ]
-        run = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        env = os.environ.copy()
+        if mode.startswith("standalone"):
+            for key in ("GMP_PRO_LOCATION", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH"):
+                env.pop(key, None)
+        run = subprocess.run(command, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (work / (stem + ".log")).write_bytes(run.stdout)
         passed = run.returncode == 0
-        if mode == "reject-double":
-            passed = not passed and b"component_f requires float ctrl_gt" in run.stdout
         return name, mode, "PASS" if passed else "FAIL", stem + ".log"
 
     todo = [c for c in cases() if not args.family or args.family in c[1].relative_to(ROOT).parts]
     if not todo:
         parser.error("No matching control components")
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        rows = list(pool.map(check, todo))
+    with TemporaryDirectory(dir=work) as tmp:
+        standalone = Path(tmp) / "renamed_library"
+        shutil.copytree(F, standalone)
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            rows = list(pool.map(check, todo))
     with (work / "results.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["source", "check", "result", "log"])

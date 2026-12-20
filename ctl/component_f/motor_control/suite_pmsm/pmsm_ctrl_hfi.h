@@ -2,16 +2,497 @@
 /**
  * @file pmsm_ctrl_hfi.h
  * @brief Provides a universal PMSM controller interface based on Field-Oriented Control (FOC).
- * @details Float C profile of ctl/component/motor_control/suite_pmsm/pmsm_ctrl_hfi.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_hfi_controller(), ctl_attach_pmsm_hfi_output(), ctl_clear_pmsm_hfi_ctrl()
- * @see ctl_step_pmsm_hfi_ctrl(), ctl_enable_pmsm_hfi_ctrl(), ctl_disable_pmsm_hfi_ctrl()
- * @see ctl_enable_pmsm_hfi_ctrl_output(), ctl_disable_pmsm_hfi_ctrl_output(), ctl_pmsm_hfi_ctrl_valphabeta_mode()
- * @see ctl_set_pmsm_hfi_ctrl_valphabeta(), ctl_pmsm_hfi_ctrl_voltage_mode(), ctl_set_pmsm_hfi_ctrl_vdq_ff()
- * @see ctl_pmsm_hfi_ctrl_current_mode(), ctl_set_pmsm_hfi_ctrl_idq_ff(), ctl_pmsm_hfi_ctrl_velocity_mode()
- * @see ctl_set_pmsm_hfi_ctrl_speed(), ctl_pmsm_hfi_ctrl_position_mode(), ctl_set_pmsm_hfi_ctrl_position()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/suite_pmsm/pmsm_ctrl_hfi.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl_hfi.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/continuous/track_pid.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Main structure for the PMSM Bare Controller.
+ * @details This structure holds all the state variables, interfaces, controller
+ * instances, and flags required for the FOC algorithm.
+ */
+typedef struct _tag_pmsm_hfi_hfi_controller
+{
+    /**
+     * @brief Input interface for motor signals (currents, voltage, position).
+     */
+    mtr_ift mtr_interface;
+    /**
+     * @brief Output interface for three-phase PWM generation.
+     */
+    tri_pwm_ift* pwm_out;
+    /**
+     * @brief Continuous PID controllers for d-q axis currents.
+     */
+    ctl_pid_t current_ctrl[2];
+    /**
+     * @brief Continuous tracking PID controller for speed.
+     */
+    ctl_tracking_continuous_pid_t spd_ctrl;
+    /**
+     * @brief Phase currents in the alpha-beta-zero stationary frame.
+     */
+    vector3_gt iab0;
+    /**
+     * @brief Phase currents in the d-q-zero rotating frame.
+     */
+    vector3_gt idq0;
+    /**
+     * @brief Phase voltages in the alpha-beta-zero stationary frame.
+     */
+    vector3_gt uab0;
+    /**
+     * @brief Phase voltages in the d-q-zero rotating frame.
+     */
+    vector3_gt udq0;
+    /**
+     * @brief Feedforward values for d-q axis currents.
+     */
+    vector2_gt idq_ff;
+    /**
+     * @brief Feedforward values for d-q axis voltages.
+     */
+    vector2_gt vdq_ff;
+    /**
+     * @brief Target position (number of full revolutions).
+     */
+    int32_t revolution_set;
+    /**
+     * @brief Target position within a single revolution (0.0 to 1.0).
+     */
+    ctrl_gt pos_set;
+    /**
+     * @brief Target speed (p.u.).
+     */
+    ctrl_gt speed_set;
+    /**
+     * @brief Target d-q axis currents.
+     */
+    vector2_gt idq_set;
+    /**
+     * @brief Target d-q-zero axis voltages.
+     */
+    vector3_gt vdq_set;
+    /**
+     * @brief Target alpha-beta-zero axis voltages.
+     */
+    vector3_gt vab0_set;
+    /**
+     * @brief Counter incremented in each ISR call.
+     */
+    fast16_gt isr_tick;
+    /**
+     * @brief Master flag to enable or disable the entire controller.
+     */
+    fast_gt flag_enable_controller;
+    /**
+     * @brief Flag to enable or disable the PWM output.
+     */
+    fast_gt flag_enable_output;
+    /**
+     * @brief Flag to enable inverse Park transform and modulation.
+     */
+    fast_gt flag_enable_modulation;
+    /**
+     * @brief Flag to enable the current control loop.
+     */
+    fast_gt flag_enable_current_ctrl;
+    /**
+     * @brief Flag to enable the velocity control loop.
+     */
+    fast_gt flag_enable_velocity_ctrl;
+    /**
+     * @brief Flag to enable the position control loop.
+     */
+    fast_gt flag_enable_position_ctrl;
+} pmsm_hfi_controller_t;
+
+/**
+ * @brief Initialization parameters for the PMSM Bare Controller.
+ */
+typedef struct _tag_pmsm_hfi_controller_init
+{
+    /**
+     * @brief Controller sampling frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Proportional gain (Kp) for the current controller.
+     */
+    parameter_gt current_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the current controller.
+     */
+    parameter_gt current_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the current controller.
+     */
+    parameter_gt current_Td;
+    /**
+     * @brief Maximum output limit for the current controller (voltage).
+     */
+    parameter_gt voltage_limit_max;
+    /**
+     * @brief Minimum output limit for the current controller (voltage).
+     */
+    parameter_gt voltage_limit_min;
+    /**
+     * @brief Proportional gain (Kp) for the speed controller.
+     */
+    parameter_gt spd_pid_gain;
+    /**
+     * @brief Integral time constant (Ti) for the speed controller.
+     */
+    parameter_gt spd_Ti;
+    /**
+     * @brief Derivative time constant (Td) for the speed controller.
+     */
+    parameter_gt spd_Td;
+    /**
+     * @brief Maximum output limit for the speed controller (q-axis current).
+     */
+    parameter_gt current_limit_max;
+    /**
+     * @brief Minimum output limit for the speed controller (q-axis current).
+     */
+    parameter_gt current_limit_min;
+    /**
+     * @brief Maximum acceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_max;
+    /**
+     * @brief Minimum deceleration limit (p.u./s).
+     */
+    parameter_gt acc_limit_min;
+    /**
+     * @brief Speed controller execution frequency divider.
+     */
+    uint32_t spd_ctrl_div;
+} pmsm_hfi_controller_init_t;
+
+/**
+ * @brief Resets all internal states and integrators of the PID controllers.
+ * @details This function should be called before enabling the controller to prevent
+ * unexpected behavior from stale data.
+ * @param[out] ctrl Pointer to the controller structure to clear.
+ */
+static inline void ctl_clear_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
+{
+    ctl_clear_pid(&ctrl->current_ctrl[phase_d]);
+    ctl_clear_pid(&ctrl->current_ctrl[phase_q]);
+    ctl_clear_tracking_continuous_pid(&ctrl->spd_ctrl);
+}
+
+/**
+ * @brief Executes one step of the PMSM FOC HFI control loop.
+ * @details This function should be called at a fixed frequency, typically within a
+ * timer-based ISR. It performs Clarke and Park transforms, executes the
+ * cascaded control loops (current, velocity, position), and calculates
+ * the required PWM duty cycles via SVPWM.
+ * @param[out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_step_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
+{
+    ctl_vector2_t phasor;
+    ctrl_gt etheta;
+    ctrl_gt vq_limit = 1.0f;
+    ctrl->isr_tick += 1;
+    if (ctrl->flag_enable_controller)
+    {
+        ctl_ct_clarke(&ctrl->mtr_interface.iabc->value, &ctrl->iab0);
+        ctl_ct_clarke(&ctrl->mtr_interface.uabc->value, &ctrl->uab0);
+        etheta = ctl_get_mtr_elec_theta(&ctrl->mtr_interface);
+        ctl_set_phasor_via_angle(etheta, &phasor);
+        ctl_ct_park(&ctrl->iab0, &phasor, &ctrl->idq0);
+        ctl_ct_park(&ctrl->uab0, &phasor, &ctrl->udq0);
+        if (ctrl->flag_enable_position_ctrl)
+        {
+        }
+        if (ctrl->flag_enable_velocity_ctrl)
+        {
+            ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+            ctrl->idq_set.dat[phase_q] = ctl_step_tracking_continuous_pid(&ctrl->spd_ctrl,
+                                             ctrl->speed_set,
+                                             ctl_get_mtr_velocity(&ctrl->mtr_interface)) +
+                                         ctrl->idq_ff.dat[phase_q];
+        }
+        else
+        {
+            ctrl->idq_set.dat[phase_d] = ctrl->idq_ff.dat[phase_d];
+            ctrl->idq_set.dat[phase_q] = ctrl->idq_ff.dat[phase_q];
+        }
+        if (ctrl->flag_enable_current_ctrl)
+        {
+            ctrl->vdq_set.dat[phase_d] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_d], ctrl->idq_set.dat[phase_d] - ctrl->idq0.dat[phase_d]) +
+                ctrl->vdq_ff.dat[phase_d];
+            vq_limit = sqrtf(1.0f - ((float)ctrl->vdq_set.dat[phase_d] * ctrl->vdq_set.dat[phase_d]));
+            ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], vq_limit, -vq_limit);
+            ctrl->vdq_set.dat[phase_q] =
+                ctl_step_pid_ser(&ctrl->current_ctrl[phase_q], ctrl->idq_set.dat[phase_q] - ctrl->idq0.dat[phase_q]) +
+                ctrl->vdq_ff.dat[phase_q];
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        else
+        {
+            ctrl->vdq_set.dat[phase_d] = ctrl->vdq_ff.dat[phase_d];
+            ctrl->vdq_set.dat[phase_q] = ctrl->vdq_ff.dat[phase_q];
+            ctrl->vdq_set.dat[phase_0] = 0;
+        }
+        if (ctrl->flag_enable_modulation)
+        {
+            ctl_ct_ipark(&ctrl->vdq_set, &phasor, &ctrl->vab0_set);
+        }
+        if (ctrl->flag_enable_output)
+        {
+            ctl_ct_svpwm_calc(&ctrl->vab0_set, &ctrl->pwm_out->value);
+        }
+        else
+        {
+            ctrl->pwm_out->value.dat[phase_A] = 0.5f;
+            ctrl->pwm_out->value.dat[phase_B] = 0.5f;
+            ctrl->pwm_out->value.dat[phase_C] = 0.5f;
+        }
+    }
+    else
+    {
+        ctrl->pwm_out->value.dat[phase_A] = 0.5f;
+        ctrl->pwm_out->value.dat[phase_B] = 0.5f;
+        ctrl->pwm_out->value.dat[phase_C] = 0.5f;
+        ctl_clear_pmsm_hfi_ctrl(ctrl);
+    }
+}
+
+/**
+ * @brief Enables the entire PMSM controller.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
+static inline void ctl_enable_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 1;
+}
+
+/**
+ * @brief Disables the entire PMSM controller.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
+static inline void ctl_disable_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_controller = 0;
+}
+
+/**
+ * @brief Enables PWM signal output.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
+static inline void ctl_enable_pmsm_hfi_ctrl_output(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+}
+
+/**
+ * @brief Disables PWM signal output.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
+static inline void ctl_disable_pmsm_hfi_ctrl_output(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 0;
+}
+
+/**
+ * @brief Sets the controller to V_alpha_beta mode.
+ * @details In this mode, the controller bypasses all control loops and directly
+ * applies the user-specified alpha-beta voltages to the SVPWM stage.
+ * @param[out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_pmsm_hfi_ctrl_valphabeta_mode(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 0;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target alpha and beta voltage components.
+ * @details This function is only effective in V_alpha_beta mode.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] valpha The target alpha-axis voltage.
+ * @param[in] vbeta The target beta-axis voltage.
+ */
+static inline void ctl_set_pmsm_hfi_ctrl_valphabeta(pmsm_hfi_controller_t* ctrl, ctrl_gt valpha, ctrl_gt vbeta)
+{
+    ctrl->vab0_set.dat[phase_A] = valpha;
+    ctrl->vab0_set.dat[phase_B] = vbeta;
+    ctrl->vab0_set.dat[phase_0] = 0;
+}
+
+/**
+ * @brief Sets the controller to Vdq (voltage) mode.
+ * @details In this mode, the user provides d-q voltage setpoints which are fed
+ * to the inverse Park transform. Current and velocity loops are bypassed.
+ * @param[out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_pmsm_hfi_ctrl_voltage_mode(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 0;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the d-q voltage feedforward (or reference) values.
+ * @details In Vdq mode, these values are the primary setpoints. In other modes,
+ * they act as feedforward terms.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] vd The target d-axis voltage.
+ * @param[in] vq The target q-axis voltage.
+ */
+static inline void ctl_set_pmsm_hfi_ctrl_vdq_ff(pmsm_hfi_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
+{
+    ctrl->vdq_ff.dat[phase_d] = vd;
+    ctrl->vdq_ff.dat[phase_q] = vq;
+}
+
+/**
+ * @brief Sets the controller to Idq (current) mode.
+ * @details Activates the current control loop. The user provides d-q current
+ * setpoints. The velocity loop is bypassed.
+ * @param[out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_pmsm_hfi_ctrl_current_mode(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 0;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the d-q current feedforward (or reference) values.
+ * @details In Idq mode, these values are the primary setpoints. In velocity mode,
+ * they act as feedforward terms.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] id The target d-axis current.
+ * @param[in] iq The target q-axis current.
+ */
+static inline void ctl_set_pmsm_hfi_ctrl_idq_ff(pmsm_hfi_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
+{
+    ctrl->idq_ff.dat[phase_d] = id;
+    ctrl->idq_ff.dat[phase_q] = iq;
+}
+
+/**
+ * @brief Sets the controller to velocity mode.
+ * @details Activates the cascaded velocity and current control loops.
+ * @param[out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_pmsm_hfi_ctrl_velocity_mode(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+    ctrl->flag_enable_position_ctrl = 0;
+}
+
+/**
+ * @brief Sets the target speed for the velocity controller.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] spd The target speed in per-unit format.
+ */
+static inline void ctl_set_pmsm_hfi_ctrl_speed(pmsm_hfi_controller_t* ctrl, ctrl_gt spd)
+{
+    ctrl->speed_set = spd;
+}
+
+/**
+ * @brief Sets the controller to position mode.
+ * @details Activates all control loops: position, velocity, and current.
+ * @param[out] ctrl Pointer to the controller structure.
+ */
+static inline void ctl_pmsm_hfi_ctrl_position_mode(pmsm_hfi_controller_t* ctrl)
+{
+    ctrl->flag_enable_output = 1;
+    ctrl->flag_enable_modulation = 1;
+    ctrl->flag_enable_current_ctrl = 1;
+    ctrl->flag_enable_velocity_ctrl = 1;
+    ctrl->flag_enable_position_ctrl = 1;
+}
+
+/**
+ * @brief Sets the target position for the position controller.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] revolution The target number of full revolutions.
+ * @param[in] pos The fractional target position within the revolution (0.0 to 1.0).
+ */
+static inline void ctl_set_pmsm_hfi_ctrl_position(pmsm_hfi_controller_t* ctrl, int32_t revolution, ctrl_gt pos)
+{
+    ctrl->revolution_set = revolution;
+    ctrl->pos_set = pos;
+}
+
+/**
+ * @brief Initializes the PMSM HFI Controller.
+ * @param[out] ctrl Pointer to the controller structure to initialize.
+ * @param[in] init Pointer to the structure containing initialization parameters.
+ */
+static inline void ctl_init_pmsm_hfi_controller(pmsm_hfi_controller_t* ctrl, pmsm_hfi_controller_init_t* init)
+{
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_d],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_d], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_pid_Tmode(&ctrl->current_ctrl[phase_q],
+        init->current_pid_gain,
+        init->current_Ti,
+        init->current_Td,
+        init->fs);
+    ctl_set_pid_limit(&ctrl->current_ctrl[phase_q], init->voltage_limit_max, init->voltage_limit_min);
+    ctl_init_tracking_continuous_pid(&ctrl->spd_ctrl,
+        init->spd_pid_gain,
+        init->spd_Ti,
+        init->spd_Td,
+        init->current_limit_max,
+        init->current_limit_min,
+        init->acc_limit_max,
+        init->acc_limit_min,
+        init->spd_ctrl_div,
+        init->fs);
+    ctl_vector3_clear(&ctrl->iab0);
+    ctl_vector3_clear(&ctrl->uab0);
+    ctl_vector3_clear(&ctrl->idq0);
+    ctl_vector3_clear(&ctrl->udq0);
+    ctl_vector2_clear(&ctrl->idq_ff);
+    ctl_vector2_clear(&ctrl->vdq_ff);
+    ctl_vector3_clear(&ctrl->vab0_set);
+    ctl_vector3_clear(&ctrl->vdq_set);
+    ctl_vector2_clear(&ctrl->idq_set);
+    ctrl->speed_set = 0;
+    ctrl->pos_set = 0;
+    ctrl->revolution_set = 0;
+    ctl_disable_pmsm_hfi_ctrl(ctrl);
+    ctl_pmsm_hfi_ctrl_valphabeta_mode(ctrl);
+}
+
+/**
+ * @brief Attaches the controller to a three-phase PWM output interface.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] pwm Pointer to the PWM interface to attach.
+ */
+static inline void ctl_attach_pmsm_hfi_output(pmsm_hfi_controller_t* ctrl, tri_pwm_ift* pwm)
+{
+    ctrl->pwm_out = pwm;
+}

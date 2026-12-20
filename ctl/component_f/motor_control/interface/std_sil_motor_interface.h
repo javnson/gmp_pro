@@ -2,10 +2,66 @@
 /**
  * @file std_sil_motor_interface.h
  * @brief Defines the standard data interface for Software-in-the-Loop (SIL) simulation.
- * @details Float C profile of ctl/component/motor_control/interface/std_sil_motor_interface.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
+ * @details Standalone float C implementation derived from ctl/component/motor_control/interface/std_sil_motor_interface.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/interface/std_sil_motor_interface.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the Transmit (TX) buffer sent from the controller to the simulator.
+ */
+typedef struct _tag_mtr_sil_tx_buf
+{
+    /**
+     * @brief Enable signal for the simulation model.
+     */
+    float enable;
+    /**
+     * @brief PWM compare register values or duty cycles for the three phases.
+     */
+    uint32_t tabc[3];
+    /**
+     * @brief An array of 8 general-purpose monitoring variables to observe internal controller states.
+     */
+    float monitor_port[8];
+} mtr_sil_tx_buf_t;
+
+/**
+ * @brief Data structure for the Receive (RX) buffer sent from the simulator to the controller.
+ */
+typedef struct _tag_mtr_sil_rx_buf
+{
+    /**
+     * @brief Simulation time, typically in seconds.
+     */
+    float time;
+    /**
+     * @brief Simulated three-phase current feedback values.
+     */
+    uint32_t iabc[3];
+    /**
+     * @brief Simulated three-phase voltage feedback values.
+     */
+    uint32_t uabc[3];
+    /**
+     * @brief Simulated DC bus current feedback.
+     */
+    uint32_t idc;
+    /**
+     * @brief Simulated DC bus voltage feedback.
+     */
+    uint32_t udc;
+    /**
+     * @brief Simulated raw encoder position feedback.
+     */
+    uint32_t encoder;
+    /**
+     * @brief Simulated encoder revolution count.
+     */
+    int32_t revolution;
+    /**
+     * @brief An array of 4 general-purpose variables for sending control inputs from the simulator panel.
+     */
+    float panel[4];
+} mtr_sil_rx_buf_t;

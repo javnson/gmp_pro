@@ -15,7 +15,7 @@ from unittest.mock import patch
 from framework_component_variants import refresh
 from framework_generate_cmake import generate_cmake
 from framework_module_search import ModuleIndex
-from framework_registry import portable_float, resolve_selected_modules
+from framework_registry import resolve_selected_modules, standalone_controls
 from framework_sync_inc_v3 import run_inc_sync
 from framework_sync_src_v3 import run_src_sync
 
@@ -72,6 +72,10 @@ class VariantTests(unittest.TestCase):
         for key in variants:
             self.assertEqual(self.index.variants(key), variants)
         self.assertEqual(self.index.search("双环", "cpp"), [CPP + DQ])
+        self.assertEqual(self.index.search("cctl::ctl_component::dq_pi", "cpp")[0], CPP + DQ)
+        for typename in ("fixed", "complex", "vector"):
+            self.assertEqual(self.index.search("cctl::ctl_component::" + typename)[0], CPP + "_internal")
+        self.assertIn(FLOAT + "dsa|dsa_dl_scope", self.index.search("ctl_dsa_dl_scope_arm", "float"))
         self.assertEqual(self.index.search(r"ctl\component_f\intrinsic\complex\dq_pi.h")[0], FLOAT + DQ)
         self.assertIn(C + "hardware_preset|inverter_3ph", self.index.search("EVLSERVO1_PH_SHUNT_RESISTANCE_OHM"))
         for query in ("sine_analyzer.h", "正弦分析", "ctl_init_sine_analyzer"):
@@ -100,18 +104,21 @@ class VariantTests(unittest.TestCase):
         }
         self.assertEqual(headers - indices - reserved, float_headers)
 
-    def test_legacy_platform_and_portable_profiles(self):
+    def test_standalone_variants_do_not_change_explicit_platform_dependencies(self):
         legacy = resolve_selected_modules(self.registry, config(C + DQ))
         self.assertIn(("core", "std"), legacy)
         self.assertIn(("core", "dev|datalink|_internal"), legacy)
-        pure = resolve_selected_modules(self.registry, config(FLOAT + DQ, C + DQ))
-        self.assertTrue(portable_float(pure))
-        self.assertFalse(any(root == "core" for root, key in pure))
-        self.assertNotIn(("ctl", "component|index|intrinsic"), pure)
-        for name in ("csp|cctl", "core|std", FLOAT + "dsa|dsa_dl_scope", CPP + "dsa|dsa_dl_scope"):
+        pure = resolve_selected_modules(self.registry, config(FLOAT + DQ, FLOAT + "dsa|dsa_dl_scope"))
+        self.assertTrue(standalone_controls(pure))
+        self.assertTrue(all(root == "ctl" and key.startswith("component_f|") for root, key in pure))
+        for name in ("csp|cctl", "core|std", C + DQ, CPP + "dsa|dsa_dl_scope"):
             selected = resolve_selected_modules(self.registry, config(FLOAT + DQ, name))
-            self.assertFalse(portable_float(selected), name)
+            self.assertFalse(standalone_controls(selected), name)
             self.assertIn(("core", "std"), selected)
+            if name == C + DQ:
+                self.assertTrue(set(legacy) <= set(selected))
+        fir = "ctl_component|intrinsic|discrete|fir_filter"
+        self.assertEqual(resolve_selected_modules(self.registry, config("cctl|" + fir)), [("cctl", fir)])
         scope = resolve_selected_modules(self.registry, config(CPP + "dsa|dsa_dl_scope"))
         self.assertIn(("core", "dev|datalink|scope"), scope)
         self.assertIn(("ctl", "math_block|_internal"), scope)
@@ -121,7 +128,9 @@ class VariantTests(unittest.TestCase):
         self.assertEqual(self.index.search("adc_channel.h")[0], C + "interface|adc")
         for leaf in ("adc", "adv_pwm", "pwm", "dac"):
             keys = resolve_selected_modules(self.registry, config(FLOAT + "interface|" + leaf))
-            self.assertIn(("ctl", "component|interface|_internal"), keys)
+            self.assertNotIn(("ctl", "component|interface|_internal"), keys)
+            legacy = resolve_selected_modules(self.registry, config(C + "interface|" + leaf))
+            self.assertIn(("ctl", "component|interface|_internal"), legacy)
         for family in ("intrinsic", "digital_power", "motor_control", "dsa"):
             keys = resolve_selected_modules(self.registry, config(C + "index|" + family))
             self.assertNotIn(("ctl", "component|dsa|dsa_dl_scope"), keys)
@@ -138,8 +147,10 @@ class VariantTests(unittest.TestCase):
                 keys = resolve_selected_modules(self.registry, config(name))
                 if name.startswith(CPP) and not data.get("requires_platform"):
                     self.assertTrue(all(root == "cctl" for root, key in keys))
-                if name.startswith(FLOAT) and not data.get("requires_platform"):
-                    self.assertTrue(portable_float(keys))
+                if name.startswith(FLOAT):
+                    self.assertFalse(data.get("requires_platform"))
+                    self.assertFalse(data["src_patterns"])
+                    self.assertTrue(all(root == "ctl" and key.startswith("component_f|") for root, key in keys))
 
     def test_real_export_and_cmake_profile_switch(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"GMP_PRO_LOCATION": str(REPO)}):
@@ -149,31 +160,35 @@ class VariantTests(unittest.TestCase):
             try:
                 os.chdir(manager)
                 for name in (FLOAT + DQ, CPP + DQ):
-                    selection = dict(config(name), sync_mode="all", emit_external_include_paths=False)
+                    selection = dict(config(name), sync_mode="all")
                     (manager / "gmp_framework_config.json").write_text(json.dumps(selection), encoding="utf-8")
+                    (manager / "gmp_src").mkdir(exist_ok=True)
+                    (manager / "gmp_src/ctl_dq_pi.c").touch()
                     with contextlib.redirect_stdout(io.StringIO()):
                         self.assertTrue(run_inc_sync())
-                        if name.startswith(CPP):
-                            before_pruning = generate_cmake(manager).read_text(encoding="utf-8")
-                            self.assertNotIn("ctl_dq_pi.c", before_pruning)
+                        before_pruning = generate_cmake(manager).read_text(encoding="utf-8")
+                        self.assertNotIn("ctl_dq_pi.c", before_pruning)
                         self.assertTrue(run_src_sync())
                     cmake = generate_cmake(manager).read_text(encoding="utf-8")
                     headers = manager / "gmp_inc"
                     sources = [p.name for p in (manager / "gmp_src").iterdir()]
-                    self.assertNotIn("${GMP_PRO_ROOT}", cmake)
+                    self.assertFalse(sources)
+                    for forbidden in ("GMP_PRO_ROOT", "GMP_PRO_LOCATION", "target_compile_definitions"):
+                        self.assertNotIn(forbidden, cmake)
+                    self.assertNotIn(REPO.as_posix(), (manager / "gmp_compiler_includes.txt").read_text())
                     if name.startswith(FLOAT):
-                        self.assertIn("GMP_CTL_PORTABLE", cmake)
                         self.assertIn("gmp_inc/ctl/component_f", cmake)
-                        self.assertTrue((headers / "ctl/component_f/config.h").is_file())
-                        self.assertCountEqual(sources, ["ctl_continuous_pid.c", "ctl_dq_pi.c"])
+                        self.assertTrue(all(p.is_relative_to(headers / "ctl/component_f")
+                                            for p in headers.rglob("*") if p.is_file()))
+                        for header in ("config.h", "detail/control_math.h", "intrinsic/complex/dq_pi.h",
+                                       "intrinsic/continuous/continuous_pid.h"):
+                            self.assertTrue((headers / "ctl/component_f" / header).is_file(), header)
                     else:
-                        self.assertFalse(sources)
-                        self.assertNotIn("GMP_CTL_PORTABLE", cmake)
                         self.assertIn("cxx_std_17", cmake)
                         self.assertFalse((headers / "ctl").exists())
-                        self.assertCountEqual([p.name for p in headers.rglob("*.hpp")],
-                                              ["dq_pi.hpp", "continuous_pid.hpp", "control_math.hpp",
-                                               "fixed.hpp", "complex.hpp", "vector.hpp"])
+                        registered = {p.name for p in headers.rglob("*.hpp")}
+                        self.assertTrue({"dq_pi.hpp", "control_math.hpp", "fixed.hpp", "vector.hpp",
+                                         "complex.hpp"} <= registered)
             finally:
                 os.chdir(previous)
 

@@ -2,15 +2,469 @@
 /**
  * @file mtr_protection.h
  * @brief Implements a Motor protection module.
- * @details Float C profile of ctl/component/motor_control/basic/mtr_protection.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_mtr_protect(), ctl_init_mtr_protect(), ctl_attach_mtr_protect_port()
- * @see ctl_set_mtr_protect_ov(), ctl_set_mtr_protect_uv(), ctl_set_mtr_protect_oc()
- * @see ctl_mtr_protect_debounce(), ctl_is_greater(), ctl_is_less()
- * @see ctl_is_greater_ot(), ctl_is_less_ot(), ctl_set_mtr_protect_mask()
- * @see ctl_get_mtr_protect_mask(), ctl_step_mtr_protect_fast(), ctl_dispatch_mtr_protect_slow()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/basic/mtr_protection.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/basic/mtr_protection.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+
+/** @brief Mtr prot none. */
+#define MTR_PROT_NONE (0x00000000)
+
+/** @brief Bus Over Voltage. */
+#define MTR_PROT_OVER_VOLT (0x00000001)
+
+/** @brief Bus Under Voltage. */
+#define MTR_PROT_UNDER_VOLT (0x00000002)
+
+/** @brief Software Over Current. */
+#define MTR_PROT_OVER_CURR (0x00000004)
+
+/** @brief Control Deviation (Runaway). */
+#define MTR_PROT_DEVIATION (0x00000008)
+
+/** @brief Motor Over Temp. */
+#define MTR_PROT_MTR_OVER_TEMP (0x00000010)
+
+/** @brief Inverter Over Temp. */
+#define MTR_PROT_INV_OVER_TEMP (0x00000020)
+
+/**
+ * @brief Error Code Union
+ * Allows accessing individual flags or the whole word efficiently.
+ */
+typedef union _tag_mtr_protect_error {
+    /**
+     * @brief All.
+     */
+    uint32_t all;
+    /**
+     * @brief Bit.
+     */
+    struct
+    {
+        /**
+         * @brief Over voltage.
+         */
+        uint32_t over_voltage : 1;
+        /**
+         * @brief Under voltage.
+         */
+        uint32_t under_voltage : 1;
+        /**
+         * @brief Over current.
+         */
+        uint32_t over_current : 1;
+        /**
+         * @brief Deviation.
+         */
+        uint32_t deviation : 1;
+        /**
+         * @brief Motor over temperature.
+         */
+        uint32_t mtr_over_temp : 1;
+        /**
+         * @brief Inverter over temperature.
+         */
+        uint32_t inv_over_temp : 1;
+        /**
+         * @brief Reserved.
+         */
+        uint32_t reserved : 26;
+    } bit;
+} mtr_protect_error_t;
+
+/**
+ * @brief Motor Protection Module Structure
+ */
+typedef struct _tag_mtr_protect
+{
+    /**
+     * @brief DC bus voltage (PU)
+     */
+    ctrl_gt* ptr_udc;
+    /**
+     * @brief Real Idq current (PU)
+     */
+    ctl_vector2_t* ptr_idq;
+    /**
+     * @brief Ref Idq current (PU)
+     */
+    ctl_vector2_t* ptr_ref;
+    /**
+     * @brief Motor Temp Input
+     */
+    adc_ift* ptr_mtr_temp;
+    /**
+     * @brief Inverter Temp Input
+     */
+    adc_ift* ptr_inv_temp;
+    /**
+     * @brief Active Faults
+     */
+    mtr_protect_error_t error_code;
+    /**
+     * @brief Mask bits (1 = Disable protection)
+     */
+    mtr_protect_error_t error_mask;
+    /**
+     * @brief OV Limit
+     */
+    ctrl_gt limit_ov_pu;
+    /**
+     * @brief UV Limit
+     */
+    ctrl_gt limit_uv_pu;
+    /**
+     * @brief OC Limit (Squared)
+     */
+    ctrl_gt limit_oc_sq_pu;
+    /**
+     * @brief Deviation Limit (Squared error vector)
+     */
+    ctrl_gt limit_dev_sq_pu;
+    /**
+     * @brief Motor over-temperature limit in the scaled ADC domain
+     */
+    ctrl_gt limit_mtr_ot;
+    /**
+     * @brief Inverter over-temperature limit in the scaled ADC domain
+     */
+    ctrl_gt limit_inv_ot;
+    /**
+     * @brief Trip qualification time in ticks for overvoltage.
+     */
+    uint16_t limit_cnt_ov;
+    /**
+     * @brief Trip qualification time in ticks for undervoltage.
+     */
+    uint16_t limit_cnt_uv;
+    /**
+     * @brief Trip qualification time in ticks for overcurrent.
+     */
+    uint16_t limit_cnt_oc;
+    /**
+     * @brief Trip qualification time in ticks for deviation.
+     */
+    uint16_t limit_cnt_dev;
+    /**
+     * @brief Trip qualification time in ticks for motor overtemperature.
+     */
+    uint16_t limit_cnt_mtr_ot;
+    /**
+     * @brief Trip qualification time in ticks for inverter overtemperature.
+     */
+    uint16_t limit_cnt_inv_ot;
+    /**
+     * @brief Consecutive fault samples for overvoltage.
+     */
+    uint16_t cnt_ov;
+    /**
+     * @brief Consecutive fault samples for undervoltage.
+     */
+    uint16_t cnt_uv;
+    /**
+     * @brief Consecutive fault samples for overcurrent.
+     */
+    uint16_t cnt_oc;
+    /**
+     * @brief Consecutive fault samples for deviation.
+     */
+    uint16_t cnt_dev;
+    /**
+     * @brief Consecutive fault samples for motor overtemperature.
+     */
+    uint16_t cnt_mtr_ot;
+    /**
+     * @brief Consecutive fault samples for inverter overtemperature.
+     */
+    uint16_t cnt_inv_ot;
+} ctl_mtr_protect_t;
+
+/**
+ * @brief Clears all motor protection faults and resets error counters.
+ * @details Resets the overall error code flag to none and clears individual
+ * fault counters for overvoltage (ov), undervoltage (uv), overcurrent (oc),
+ * current deviation (dev), motor over-temperature (mtr_ot), and inverter
+ * over-temperature (inv_ot).
+ * @param[in,out] prot Pointer to the motor protection controller instance.
+ */
+static inline void ctl_clear_mtr_protect(ctl_mtr_protect_t* prot)
+{
+    prot->error_code.all = 0x00000000;
+    prot->cnt_ov = 0;
+    prot->cnt_uv = 0;
+    prot->cnt_oc = 0;
+    prot->cnt_dev = 0;
+    prot->cnt_mtr_ot = 0;
+    prot->cnt_inv_ot = 0;
+}
+
+/**
+ * @brief Sets the overvoltage (OV) protection threshold.
+ * @param[in,out] prot Pointer to the motor protection controller instance.
+ * @param[in] ov Overvoltage limit in per-unit (pu).
+ */
+static inline void ctl_set_mtr_protect_ov(ctl_mtr_protect_t* prot, ctrl_gt ov)
+{
+    prot->limit_ov_pu = ov;
+}
+
+/**
+ * @brief Sets the undervoltage (UV) protection threshold.
+ * @param[in,out] prot Pointer to the motor protection controller instance.
+ * @param[in] uv Undervoltage limit in per-unit (pu).
+ */
+static inline void ctl_set_mtr_protect_uv(ctl_mtr_protect_t* prot, ctrl_gt uv)
+{
+    prot->limit_uv_pu = uv;
+}
+
+/**
+ * @brief Sets the overcurrent (OC) protection threshold.
+ * @details The input threshold is squared internally and stored as limit_oc_sq_pu.
+ * This allows direct comparison against the squared magnitude of the current vector
+ * (@f$I^2 = I_d^2 + I_q^2@f$), saving MCU execution time by avoiding square root calculations.
+ * @param[in,out] prot Pointer to the motor protection controller instance.
+ * @param[in] oc Overcurrent limit magnitude in per-unit (pu).
+ */
+static inline void ctl_set_mtr_protect_oc(ctl_mtr_protect_t* prot, ctrl_gt oc)
+{
+    prot->limit_oc_sq_pu = oc * oc;
+}
+
+/**
+ * @brief Counter-based Debounce Logic
+ * @param[in] condition Nonzero when the monitored condition is active.
+ * @param[in,out] counter Number of consecutive samples meeting the trip condition.
+ * @param[in] limit Comparison threshold in the same units as the monitored signal.
+ * @return 1 if confirmed fault, 0 otherwise
+ */
+static inline fast_gt ctl_mtr_protect_debounce(fast_gt condition, uint16_t* counter, uint16_t limit)
+{
+    if (condition)
+    {
+        if (*counter <= limit)
+            (*counter)++;
+    }
+    else
+    {
+        if (*counter > 0)
+            (*counter)--;
+    }
+    return *counter > limit;
+}
+
+/**
+ * @brief Test whether the sample exceeds the upper threshold.
+ * @param[in] val Sample compared with the threshold.
+ * @param[in] limit Comparison threshold in the same units as the monitored signal.
+ * @return One when the strict comparison is true, otherwise zero.
+ */
+static inline fast_gt ctl_is_greater(ctrl_gt val, ctrl_gt limit)
+{
+    return val > limit;
+}
+
+/**
+ * @brief Test whether the sample is below the lower threshold.
+ * @param[in] val Sample compared with the threshold.
+ * @param[in] limit Comparison threshold in the same units as the monitored signal.
+ * @return One when the strict comparison is true, otherwise zero.
+ */
+static inline fast_gt ctl_is_less(ctrl_gt val, ctrl_gt limit)
+{
+    return val < limit;
+}
+
+/**
+ * @brief Test the high-temperature threshold.
+ * @param[in] temp Measured temperature in the configured sensor scale.
+ * @param[in] limit_temp Temperature trip threshold in the same units as the measured temperature.
+ * @return One when the strict comparison is true, otherwise zero.
+ */
+static inline fast_gt ctl_is_greater_ot(ctrl_gt temp, ctrl_gt limit_temp)
+{
+    return temp > limit_temp;
+}
+
+/**
+ * @brief Test the low-temperature threshold.
+ * @param[in] temp Measured temperature in the configured sensor scale.
+ * @param[in] limit_temp Temperature trip threshold in the same units as the measured temperature.
+ * @return One when the strict comparison is true, otherwise zero.
+ */
+static inline fast_gt ctl_is_less_ot(ctrl_gt temp, ctrl_gt limit_temp)
+{
+    return temp < limit_temp;
+}
+
+/**
+ * @brief Set the motor protect mask.
+ * @param[in,out] prot Motor protect instance.
+ * @param[in] mask Bit mask selecting the monitored conditions.
+ */
+static inline void ctl_set_mtr_protect_mask(ctl_mtr_protect_t* prot, uint32_t mask)
+{
+    prot->error_mask.all = mask;
+}
+
+/**
+ * @brief Read the motor protect mask.
+ * @param[in] prot Motor protect instance.
+ * @return Packed protection mask.
+ */
+static inline uint32_t ctl_get_mtr_protect_mask(ctl_mtr_protect_t* prot)
+{
+    return prot->error_mask.all;
+}
+
+/**
+ * @brief ISR Level Protection Step
+ * @param[in,out] prot Motor protect instance.
+ * @return 1 if fault active, 0 if safe
+ */
+static inline fast_gt ctl_step_mtr_protect_fast(ctl_mtr_protect_t* prot)
+{
+    if ((prot->error_code.all & (~prot->error_mask.all)) != 0x00000000)
+        return 1;
+    ctrl_gt u_dc = *(prot->ptr_udc);
+    ctrl_gt id = prot->ptr_idq->dat[0];
+    ctrl_gt iq = prot->ptr_idq->dat[1];
+    if (ctl_mtr_protect_debounce(ctl_is_greater(u_dc, prot->limit_ov_pu), &prot->cnt_ov, prot->limit_cnt_ov))
+    {
+        prot->error_code.bit.over_voltage = 1;
+        if (!prot->error_mask.bit.over_voltage)
+        {
+            return 1;
+        }
+    }
+    ctrl_gt i_sq = (id * id) + (iq * iq);
+    if (ctl_mtr_protect_debounce(ctl_is_greater(i_sq, prot->limit_oc_sq_pu), &prot->cnt_oc, prot->limit_cnt_oc))
+    {
+        prot->error_code.bit.over_current = 1;
+        if (!prot->error_mask.bit.over_current)
+        {
+            return 1;
+        }
+    }
+    ctrl_gt id_ref = prot->ptr_ref->dat[0];
+    ctrl_gt iq_ref = prot->ptr_ref->dat[1];
+    ctrl_gt err_d = id_ref - id;
+    ctrl_gt err_q = iq_ref - iq;
+    ctrl_gt err_sq = (err_d * err_d) + (err_q * err_q);
+    if (ctl_mtr_protect_debounce(ctl_is_greater(err_sq, prot->limit_dev_sq_pu), &prot->cnt_dev, prot->limit_cnt_dev))
+    {
+        prot->error_code.bit.deviation = 1;
+        if (!prot->error_mask.bit.deviation)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Initializes the motor protection controller.
+ * @details Sets up the internal states, default thresholds, and timer configurations
+ * based on the system's execution frequency.
+ * @param[out] prot Pointer to the motor protection controller instance.
+ * @param[in] fs Execution frequency of the protection task/loop (Hz).
+ */
+static inline void ctl_init_mtr_protect(ctl_mtr_protect_t* prot, parameter_gt fs)
+{
+    prot->limit_ov_pu = 1.2f;
+    prot->limit_uv_pu = 0.5f;
+    prot->limit_oc_sq_pu = 1.5f * 1.5f;
+    prot->limit_dev_sq_pu = 0.5f * 0.5f;
+    prot->limit_mtr_ot = 1000.0f;
+    prot->limit_inv_ot = 1000.0f;
+    prot->limit_cnt_ov = (uint16_t)(fs / 2000);
+    prot->limit_cnt_oc = (uint16_t)(fs / 2000);
+    prot->limit_cnt_dev = (uint16_t)(fs / 5);
+    prot->limit_cnt_uv = (uint16_t)(fs / 10);
+    prot->limit_cnt_mtr_ot = (uint16_t)fs;
+    prot->limit_cnt_inv_ot = (uint16_t)fs;
+    if (prot->limit_cnt_ov <= 5)
+        prot->limit_cnt_ov = 5;
+    if (prot->limit_cnt_oc <= 5)
+        prot->limit_cnt_oc = 5;
+    prot->error_mask.all = 0;
+    ctl_clear_mtr_protect(prot);
+}
+
+/**
+ * @brief Attaches observation ports (measurements and references) to the protection module.
+ * @details Links external data pointers to the protection structure so it can monitor
+ * system states (voltage, current, temperature) without copying data continuously.
+ * @param[in,out] prot Pointer to the motor protection controller instance.
+ * @param[in] u_dc Pointer to the measured DC bus voltage.
+ * @param[in] i_meas Pointer to the measured current vector (e.g., alpha/beta or d/q).
+ * @param[in] i_ref Pointer to the reference current vector (d/q).
+ * @param[in] mtr_temp Pointer to the motor temperature ADC interface/value.
+ * @param[in] inv_temp Pointer to the inverter temperature ADC interface/value.
+ */
+static inline void ctl_attach_mtr_protect_port(ctl_mtr_protect_t* prot,
+    ctrl_gt* u_dc,
+    ctl_vector2_t* i_meas,
+    ctl_vector2_t* i_ref,
+    adc_ift* mtr_temp,
+    adc_ift* inv_temp)
+{
+    prot->ptr_udc = u_dc;
+    prot->ptr_idq = i_meas;
+    prot->ptr_ref = i_ref;
+    prot->ptr_mtr_temp = mtr_temp;
+    prot->ptr_inv_temp = inv_temp;
+}
+
+/**
+ * @brief Main Loop Protection Dispatch.
+ * This calling frequency of this function should be less than 1kHz.
+ * @param[in,out] prot Motor protect instance.
+ * @return 1 if fault active, 0 if safe
+ */
+static inline fast_gt ctl_dispatch_mtr_protect_slow(ctl_mtr_protect_t* prot)
+{
+    if ((prot->error_code.all & (~prot->error_mask.all)) != 0x00000000)
+        return 1;
+    ctrl_gt u_dc = *(prot->ptr_udc);
+    if (ctl_mtr_protect_debounce(ctl_is_less(u_dc, prot->limit_uv_pu), &prot->cnt_uv, prot->limit_cnt_uv))
+    {
+        prot->error_code.bit.under_voltage = 1;
+        if (!prot->error_mask.bit.under_voltage)
+        {
+            return 1;
+        }
+    }
+    if (prot->ptr_mtr_temp)
+    {
+        ctrl_gt temp = prot->ptr_mtr_temp->value;
+        if (ctl_mtr_protect_debounce(ctl_is_greater_ot(temp, prot->limit_mtr_ot),
+                &prot->cnt_mtr_ot,
+                prot->limit_cnt_mtr_ot))
+        {
+            prot->error_code.bit.mtr_over_temp = 1;
+            if (!prot->error_mask.bit.mtr_over_temp)
+            {
+                return 1;
+            }
+        }
+    }
+    if (prot->ptr_inv_temp)
+    {
+        ctrl_gt temp = prot->ptr_inv_temp->value;
+        if (ctl_mtr_protect_debounce(ctl_is_greater_ot(temp, prot->limit_inv_ot),
+                &prot->cnt_inv_ot,
+                prot->limit_cnt_inv_ot))
+        {
+            prot->error_code.bit.inv_over_temp = 1;
+            if (!prot->error_mask.bit.inv_over_temp)
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}

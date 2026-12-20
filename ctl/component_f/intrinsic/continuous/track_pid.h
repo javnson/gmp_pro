@@ -2,12 +2,130 @@
 /**
  * @file track_pid.h
  * @brief A composite continuous-form PID with trajectory generation and rate division.
- * @details Float C profile of ctl/component/intrinsic/continuous/track_pid.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_tracking_continuous_pid(), ctl_set_tracking_continuous_pid_filter(), ctl_clear_tracking_continuous_pid()
- * @see ctl_step_tracking_continuous_pid(), ctl_get_tracking_continuous_pid_output()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/continuous/track_pid.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/continuous/track_pid.h>
+#include "../../detail/control_math.h"
+#include "../basic/divider.h"
+#include "../basic/slope_limiter.h"
+#include "continuous_pid_aw.h"
+
+/**
+ * @brief Data structure for the tracking continuous PID controller.
+ */
+typedef struct _tag_tracking_continuous_pid_t
+{
+    /**
+     * @brief The core anti-windup PID controller instance. (Upgraded)
+     */
+    ctl_pid_aw_t pid;
+    /**
+     * @brief The frequency divider instance.
+     */
+    ctl_divider_t div;
+    /**
+     * @brief The slope limiter for trajectory generation.
+     */
+    ctl_slope_limiter_t traj;
+} ctl_tracking_continuous_pid_t;
+
+/**
+ * @brief Clears the internal states of the tracking continuous PID controller.
+ * @param[in,out] tp Tracking continuous PID instance.
+ */
+static inline void ctl_clear_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp)
+{
+    ctl_clear_pid_aw(&tp->pid);
+    ctl_clear_divider(&tp->div);
+    ctl_clear_slope_limiter(&tp->traj);
+}
+
+/**
+ * @brief Executes one step of the tracking continuous PID controller.
+ * @param[in,out] tp Tracking continuous PID instance.
+ * @param[in] target Reference for this control sample.
+ * @param[in] fbk Measured output on the same scale as the reference.
+ * @return ctrl_gt The latest control output.
+ */
+static inline ctrl_gt ctl_step_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp, ctrl_gt target, ctrl_gt fbk)
+{
+    if (ctl_step_divider(&tp->div))
+    {
+        ctl_step_slope_limiter(&tp->traj, target);
+        return ctl_step_pid_aw_ser(&tp->pid, tp->traj.out - fbk);
+    }
+    return tp->pid.out;
+}
+
+/**
+ * @brief Gets the current output of the tracking PID controller.
+ * @param[in] tp Tracking continuous PID instance.
+ * @return Tracking continuous PID output result.
+ */
+static inline ctrl_gt ctl_get_tracking_continuous_pid_output(ctl_tracking_continuous_pid_t* tp)
+{
+    return tp->pid.out;
+}
+
+/**
+ * @brief Initializes the tracking continuous PID controller.
+ * @note The inner PID and Trajectory are automatically configured using the EFFECTIVE
+ * sampling frequency (fs / division).
+ * @param[out] tp Pointer to the tracking PID instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] Ti Integral time constant (seconds).
+ * @param[in] Td Derivative time constant (seconds).
+ * @param[in] sat_max Maximum output saturation limit for the PID.
+ * @param[in] sat_min Minimum output saturation limit for the PID.
+ * @param[in] slope_max Maximum positive rate of change for the setpoint (units/sec).
+ * @param[in] slope_min Maximum negative rate of change for the setpoint (-units/sec).
+ * @param[in] division The factor by which to divide the execution frequency.
+ * @param[in] fs The MAIN sampling frequency (Hz) of the caller loop.
+ */
+static inline void ctl_init_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp,
+    parameter_gt kp,
+    parameter_gt Ti,
+    parameter_gt Td,
+    ctrl_gt sat_max,
+    ctrl_gt sat_min,
+    parameter_gt slope_max,
+    parameter_gt slope_min,
+    uint32_t division,
+    parameter_gt fs)
+{
+    assert(slope_min < slope_max);
+    assert(sat_min < sat_max);
+    assert(fs > 0.0f);
+    assert(division >= 1);
+    parameter_gt effective_fs = fs / (float)division;
+    ctl_init_slope_limiter(&tp->traj, slope_max, slope_min, effective_fs);
+    ctl_init_divider(&tp->div, division);
+    parameter_gt default_Tf = 5.0f / effective_fs;
+    ctl_init_pid_aw_ser(&tp->pid, kp, Ti, Td, default_Tf, effective_fs);
+    tp->pid.out_max = sat_max;
+    tp->pid.out_min = sat_min;
+}
+
+/**
+ * @brief Manually overrides the derivative low-pass filter time constant (Tf).
+ * @param[out] tp Pointer to the tracking PID instance.
+ * @param[in] Tf New derivative filter time constant (seconds). Set to 0 to disable filtering.
+ * @param[in] division The original division factor.
+ * @param[in] fs The MAIN sampling frequency (Hz).
+ */
+static inline void ctl_set_tracking_continuous_pid_filter(ctl_tracking_continuous_pid_t* tp,
+    parameter_gt Tf,
+    uint32_t division,
+    parameter_gt fs)
+{
+    parameter_gt effective_fs = fs / (float)division;
+    if (Tf <= 0.0f)
+    {
+        tp->pid.alpha_d = 1.0f;
+    }
+    else
+    {
+        tp->pid.alpha_d = (1.0f / effective_fs) / (Tf + (1.0f / effective_fs));
+    }
+}

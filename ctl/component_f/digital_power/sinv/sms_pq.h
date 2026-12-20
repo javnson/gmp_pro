@@ -2,11 +2,99 @@
 /**
  * @file sms_pq.h
  * @brief Single-Phase Measurement System PQ Single-Phase Instantaneous Active and Reactive Power Calculator.
- * @details Float C profile of ctl/component/digital_power/sinv/sms_pq.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_sms_pq(), ctl_clear_sms_pq(), ctl_step_sms_pq()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/sinv/sms_pq.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/sinv/sms_pq.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/discrete/biquad_filter.h"
+#include "../../intrinsic/discrete/discrete_sogi.h"
+
+/**
+ * @brief Data structure for the Single-Phase PQ Calculator.
+ */
+typedef struct _tag_single_phase_pq_t
+{
+    /**
+     * @brief Calculated Average Active Power (P)
+     */
+    ctrl_gt active_power_p;
+    /**
+     * @brief Calculated Average Reactive Power (Q)
+     */
+    ctrl_gt reactive_power_q;
+    /**
+     * @brief Calculated Apparent Power (S)
+     */
+    ctrl_gt apparent_power_s;
+    /**
+     * @brief Current in alpha-beta stationary frame
+     */
+    ctl_vector2_t i_ab;
+    /**
+     * @brief SOGI to generate orthogonal current signals (i_alpha, i_beta).
+     */
+    discrete_sogi_t sogi_i;
+    /**
+     * @brief High-bandwidth Biquad LPF to remove PWM switching noise from P.
+     */
+    ctl_biquad_filter_t lpf_p;
+    /**
+     * @brief High-bandwidth Biquad LPF to remove PWM switching noise from Q.
+     */
+    ctl_biquad_filter_t lpf_q;
+} ctl_sms_pq_t;
+
+/**
+ * @brief Clears the internal states of the PQ calculator.
+ * @param[in,out] pq Pointer to the PQ calculator instance.
+ */
+static inline void ctl_clear_sms_pq(ctl_sms_pq_t* pq)
+{
+    ctl_clear_discrete_sogi(&pq->sogi_i);
+    ctl_clear_biquad_filter(&pq->lpf_p);
+    ctl_clear_biquad_filter(&pq->lpf_q);
+    pq->active_power_p = 0.0f;
+    pq->reactive_power_q = 0.0f;
+    pq->apparent_power_s = 0.0f;
+    ctl_vector2_clear(&pq->i_ab);
+}
+
+/**
+ * @brief Executes one step of the Single-Phase Instantaneous PQ Calculation.
+ * @details
+ * Uses the pre-calculated v_alpha and v_beta from the system's PLL to save DSP cycles.
+ * Generates i_alpha and i_beta internally using an independent SOGI.
+ * @param[in,out] pq Pointer to the PQ calculator instance.
+ * @param[in] v_alpha Grid voltage alpha component (from PLL's SOGI).
+ * @param[in] v_beta Grid voltage beta component (from PLL's SOGI).
+ * @param[in] i_ac The raw instantaneous single-phase AC grid current feedback.
+ */
+static inline void ctl_step_sms_pq(ctl_sms_pq_t* pq, ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_ac)
+{
+    ctl_step_discrete_sogi(&pq->sogi_i, i_ac);
+    pq->i_ab.dat[phase_alpha] = -ctl_get_discrete_sogi_qs(&pq->sogi_i);
+    pq->i_ab.dat[phase_beta] = ctl_get_discrete_sogi_ds(&pq->sogi_i);
+    ctrl_gt p_inst = 0.5f * ((v_alpha * pq->i_ab.dat[phase_alpha]) + (v_beta * pq->i_ab.dat[phase_beta]));
+    ctrl_gt q_inst = 0.5f * ((v_beta * pq->i_ab.dat[phase_alpha]) - (v_alpha * pq->i_ab.dat[phase_beta]));
+    pq->active_power_p = ctl_step_biquad_filter(&pq->lpf_p, p_inst);
+    pq->reactive_power_q = ctl_step_biquad_filter(&pq->lpf_q, q_inst);
+    ctrl_gt p_sq = pq->active_power_p * pq->active_power_p;
+    ctrl_gt q_sq = pq->reactive_power_q * pq->reactive_power_q;
+    pq->apparent_power_s = sqrtf(p_sq + q_sq);
+}
+
+/**
+ * @brief Initializes the Single-Phase PQ Calculator.
+ * @param[out] pq Pointer to the PQ calculator instance.
+ * @param[in] grid_freq Nominal grid frequency in Hz (e.g., 50.0f).
+ * @param[in] fs Controller execution sampling frequency in Hz.
+ * @param[in] lpf_fc Cutoff frequency for the output noise filter in Hz (e.g., 200.0f).
+ */
+static inline void ctl_init_sms_pq(ctl_sms_pq_t* pq, parameter_gt grid_freq, parameter_gt fs, parameter_gt lpf_fc)
+{
+    ctl_init_discrete_sogi(&pq->sogi_i, 0.707106781186547524400844362105f, grid_freq, fs);
+    ctl_init_biquad_lpf(&pq->lpf_p, fs, lpf_fc, 0.707106781186547524400844362105f);
+    ctl_init_biquad_lpf(&pq->lpf_q, fs, lpf_fc, 0.707106781186547524400844362105f);
+    ctl_clear_sms_pq(pq);
+}

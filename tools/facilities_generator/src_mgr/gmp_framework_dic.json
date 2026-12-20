@@ -2116,9 +2116,6 @@
                         "date": "",
                         "reply": ""
                     }
-                ],
-                "platform_dependencies": [
-                    "core|dev|datalink|_internal"
                 ]
             },
             "math_block|_internal": {
@@ -2147,9 +2144,6 @@
                 ],
                 "optional_depends_on": [
                     "ctl|math_block|iqmath"
-                ],
-                "platform_dependencies": [
-                    "core|std"
                 ]
             },
             "math_block|iqmath": {
@@ -7801,11 +7795,11 @@
             "component_f|_internal": {
                 "type": "module",
                 "variant_of": "ctl|component|_internal",
-                "description": "Float C | Single-precision configuration",
+                "description": "Float C | Standalone float math",
                 "src_patterns": [],
                 "inc_patterns": [
                     "${GMP_PRO_LOCATION}/ctl/component_f/config.h",
-                    "${GMP_PRO_LOCATION}/ctl/component_f/gmp_ctl_portable_config.h"
+                    "${GMP_PRO_LOCATION}/ctl/component_f/detail/control_math.h"
                 ],
                 "inc_dirs": [
                     "${GMP_PRO_LOCATION}/ctl/component_f",
@@ -7817,9 +7811,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README.md",
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
-                "depends_on": [
-                    "ctl|portable|_internal"
-                ]
+                "depends_on": []
             },
             "component_f|digital_power|_internal": {
                 "type": "module",
@@ -7842,7 +7834,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|_internal"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|discrete|biquad_filter",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ]
             },
             "component_f|digital_power|dcdc": {
@@ -7868,7 +7862,12 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|dcdc"
+                    "ctl|component_f|interface|adv_pwm",
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|interface|pwm",
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -7928,7 +7927,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfl_pq_ctrl"
+                    "ctl|component_f|digital_power|inv|inv_3ph_core",
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -7973,7 +7973,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfl_pq_droop_ctrl"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -8018,7 +8018,10 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfm_droop"
+                    "ctl|component_f|digital_power|inv|inv_3ph_core",
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -8063,7 +8066,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfm_droop_ctrl"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -8108,8 +8111,7 @@
                     "${GMP_PRO_LOCATION}/ctl/component/digital_power/inv/HANDOVER_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfm_handover"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -8153,8 +8155,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfm_transition"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -8198,8 +8199,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfm_virtual_impedance"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -8244,7 +8244,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|gfm_vsm_ctrl"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -8289,7 +8289,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|hcm"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|discrete|pr"
                 ],
                 "tasks": [
                     {
@@ -8334,7 +8335,13 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|inv_3ph_core"
+                    "ctl|component_f|digital_power|inv|pll_srf",
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|biquad_filter",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|intrinsic|discrete|lead_lag",
+                    "ctl|component_f|intrinsic|discrete|signal_generator"
                 ],
                 "tasks": [
                     {
@@ -8379,7 +8386,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|neg_ctrl"
+                    "ctl|component_f|digital_power|inv|inv_3ph_core",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|biquad_filter"
                 ],
                 "tasks": [
                     {
@@ -8424,7 +8433,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|pll_ddsrf"
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -8469,7 +8479,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|pll_dsogi"
+                    "ctl|component_f|digital_power|inv|pll_srf",
+                    "ctl|component_f|intrinsic|discrete|sogi"
                 ],
                 "tasks": [
                     {
@@ -8514,7 +8525,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|pll_srf"
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -8560,7 +8571,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|voltage_ctrl"
+                    "ctl|component_f|digital_power|inv|inv_3ph_core",
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -8606,7 +8618,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|inv|zero_ctrl"
+                    "ctl|component_f|digital_power|inv|inv_3ph_core",
+                    "ctl|component_f|intrinsic|discrete|pr",
+                    "ctl|component_f|intrinsic|discrete|pr_tuner"
                 ],
                 "tasks": [
                     {
@@ -8666,7 +8680,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|mppt|inc"
+                    "ctl|component_f|interface|base"
                 ],
                 "tasks": [
                     {
@@ -8711,7 +8725,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|mppt|po"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ],
                 "tasks": [
                     {
@@ -8771,7 +8786,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|outer_loop"
+                    "ctl|component_f|intrinsic|continuous|pi"
                 ],
                 "tasks": [
                     {
@@ -8816,7 +8831,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|sinv_core"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|discrete|lead_lag",
+                    "ctl|component_f|intrinsic|discrete|pr"
                 ],
                 "tasks": [
                     {
@@ -8861,7 +8878,11 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|sinv_core_rc"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|advance|rc",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|intrinsic|discrete|lead_lag",
+                    "ctl|component_f|intrinsic|discrete|pr"
                 ],
                 "tasks": [
                     {
@@ -8906,7 +8927,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|sinv_proctect"
+                    "ctl|component_f|intrinsic|protection|basic",
+                    "ctl|component_f|intrinsic|protection|pt_sensor"
                 ],
                 "tasks": [
                     {
@@ -8951,7 +8973,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|sinv_ref_gen"
+                    "ctl|component_f|intrinsic|_internal"
                 ],
                 "tasks": [
                     {
@@ -8996,7 +9018,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|sms_pq"
+                    "ctl|component_f|intrinsic|discrete|biquad_filter",
+                    "ctl|component_f|intrinsic|discrete|sogi"
                 ],
                 "tasks": [
                     {
@@ -9041,7 +9064,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|spfc"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -9086,7 +9110,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|spll_sogi"
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|intrinsic|discrete|sogi"
                 ],
                 "tasks": [
                     {
@@ -9131,7 +9157,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|digital_power|sinv|spll_sogi_dc"
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|intrinsic|discrete|sogi"
                 ],
                 "tasks": [
                     {
@@ -9175,7 +9203,7 @@
             "component_f|dsa|dsa_dl_scope": {
                 "type": "module",
                 "variant_of": "ctl|component|dsa|dsa_dl_scope",
-                "description": "Float C | Data Link scope adapter. Requires full GMP with xplt.config.h.",
+                "description": "Float C | Standalone trigger and scope capture with application callbacks",
                 "src_patterns": [],
                 "inc_patterns": [
                     "${GMP_PRO_LOCATION}/ctl/component_f/dsa/dsa_dl_scope.h"
@@ -9193,9 +9221,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|dsa|dsa_dl_scope"
+                    "ctl|component_f|dsa|dsa_trigger"
                 ],
-                "requires_platform": true,
                 "tasks": [
                     {
                         "id": "sys_compile",
@@ -9239,7 +9266,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|dsa|dsa_scope"
+                    "ctl|component_f|intrinsic|_internal"
                 ],
                 "tasks": [
                     {
@@ -9285,7 +9312,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|dsa|dsa_trigger"
+                    "ctl|component_f|intrinsic|_internal"
                 ],
                 "tasks": [
                     {
@@ -9329,8 +9356,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|dsa|ti_dlog"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9389,8 +9415,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|acm_motor"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9435,7 +9460,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|grid_filter"
+                    "ctl|component_f|hardware_preset|inverter_3ph"
                 ],
                 "tasks": [
                     {
@@ -9499,8 +9524,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|inverter_3ph"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9545,8 +9569,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|inverter_HB"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9590,8 +9613,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|pmasrm_motor"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9641,7 +9663,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|pmsm_motor"
+                    "ctl|component_f|motor_control|consultant|_internal"
                 ],
                 "tasks": [
                     {
@@ -9685,8 +9707,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|hardware_preset|sensor"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9747,7 +9768,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|interface|adc"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|discrete|biquad_filter"
                 ],
                 "tasks": [
                     {
@@ -9792,7 +9814,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|interface|adv_adc"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|advance|paired_lud1d"
                 ],
                 "tasks": [
                     {
@@ -9836,8 +9859,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|interface|adv_pwm"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9885,8 +9907,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|interface|base"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9930,8 +9951,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|interface|dac"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -9975,8 +9995,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|interface|modulator|H_bridge"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10035,8 +10054,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|interface|modulator|npc"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10080,8 +10098,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|interface|modulator|spwm"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10126,7 +10143,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|interface|pwm"
+                    "ctl|component_f|interface|base"
                 ],
                 "tasks": [
                     {
@@ -10173,8 +10190,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|_internal"
+                    "ctl|component_f|_internal"
                 ]
             },
             "component_f|intrinsic|advance|_internal": {
@@ -10210,8 +10226,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|back_steppping"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10256,7 +10271,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|flc"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|advance|surf_search"
                 ],
                 "tasks": [
                     {
@@ -10301,7 +10317,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|fuzzy_pid"
+                    "ctl|component_f|intrinsic|advance|surf_search",
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -10345,8 +10362,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|ilc"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10390,8 +10406,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|imc"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10435,8 +10450,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|lms_filter"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10480,8 +10494,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|mrac"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10525,8 +10538,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|paired_lud1d"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10572,7 +10584,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|rc"
+                    "ctl|component_f|intrinsic|discrete|biquad_filter"
                 ],
                 "tasks": [
                     {
@@ -10616,8 +10628,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|sinc_interpolator"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10661,8 +10672,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|smc"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10706,8 +10716,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|advance|surf_search"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10766,8 +10775,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|basic|state_sequencer"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10827,7 +10835,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|complex|dq_ladrc1"
+                    "ctl|component_f|intrinsic|continuous|ladrc1"
                 ],
                 "tasks": [
                     {
@@ -10872,7 +10880,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|complex|dq_pi"
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -10931,8 +10939,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|ladrc1"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -10976,8 +10983,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|ladrc2"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11021,8 +11027,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|pi"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11066,8 +11071,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|pid"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11111,8 +11115,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|pid_aw"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11156,8 +11159,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|sogi"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11202,7 +11204,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|continuous|track_pid"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|pid_aw"
                 ],
                 "tasks": [
                     {
@@ -11261,8 +11264,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|biquad_filter"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11306,8 +11308,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|direct_form"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11351,8 +11352,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|discrete_filter"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11396,8 +11396,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|fir_filter"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11441,8 +11440,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|lead_lag"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11486,8 +11484,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|pid"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11531,8 +11528,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|pole_zero"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11576,8 +11572,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|pr"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11622,7 +11617,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|pr_tuner"
+                    "ctl|component_f|intrinsic|discrete|pr"
                 ],
                 "tasks": [
                     {
@@ -11666,8 +11661,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|signal_generator"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11711,8 +11705,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|sogi"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11757,7 +11750,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|discrete|track_pid"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|discrete|pid"
                 ],
                 "tasks": [
                     {
@@ -11817,8 +11811,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|protection|basic"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11862,8 +11855,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|protection|itoc"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11907,8 +11899,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|protection|pt_sensor"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -11953,7 +11944,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|intrinsic|protection|sag_swell"
+                    "ctl|component_f|intrinsic|discrete|sogi"
                 ],
                 "tasks": [
                     {
@@ -12003,7 +11994,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|_internal"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter"
                 ]
             },
             "component_f|motor_control|acm_ctrl": {
@@ -12025,7 +12018,12 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|acm_ctrl"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|continuous|track_pid",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|basic|vf_generator",
+                    "ctl|component_f|motor_control|observer|acim_pos_calc"
                 ],
                 "tasks": [
                     {
@@ -12084,8 +12082,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|basic|decouple"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -12130,7 +12127,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|basic|encoder_calibrate"
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|current_loop|foc"
                 ],
                 "tasks": [
                     {
@@ -12175,7 +12173,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|basic|protection"
+                    "ctl|component_f|interface|base"
                 ],
                 "tasks": [
                     {
@@ -12220,7 +12218,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|basic|vf_generator"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|discrete|signal_generator",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -12264,8 +12264,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|basic|voltage_calculator"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -12309,8 +12308,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|_internal"
+                    "ctl|component_f|_internal"
                 ]
             },
             "component_f|motor_control|consultant|acim": {
@@ -12331,8 +12329,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|acim"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -12376,8 +12373,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|inverter"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -12421,8 +12417,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|mechanical"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -12467,7 +12462,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|nameplate"
+                    "ctl|component_f|motor_control|consultant|acim",
+                    "ctl|component_f|motor_control|consultant|pmsm",
+                    "ctl|component_f|motor_control|consultant|pu"
                 ],
                 "tasks": [
                     {
@@ -12511,8 +12508,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
                 "depends_on": [
-                    "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|pmsm"
+                    "ctl|component_f|_internal"
                 ],
                 "tasks": [
                     {
@@ -12557,7 +12553,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|consultant|pu"
+                    "ctl|component_f|motor_control|consultant|acim",
+                    "ctl|component_f|motor_control|consultant|pmsm"
                 ],
                 "tasks": [
                     {
@@ -12617,7 +12614,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|current_loop|dtc_svm"
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -12662,7 +12659,12 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|current_loop|foc"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|complex|dq_pi",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|intrinsic|discrete|lead_lag",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -12707,7 +12709,13 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|current_loop|imfoc"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|complex|dq_pi",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|acim",
+                    "ctl|component_f|motor_control|consultant|pu"
                 ],
                 "tasks": [
                     {
@@ -12752,7 +12760,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|current_loop|pmsm_dbptc"
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -12812,7 +12820,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|distributor|ipm_fw"
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -12857,7 +12865,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|distributor|lut_fw"
+                    "ctl|component_f|intrinsic|advance|paired_lud1d",
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -12902,7 +12911,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|distributor|spm_fw"
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -12962,7 +12971,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|mech_loop|ladrc_pos"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|ladrc2",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13007,7 +13018,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|mech_loop|ladrc_spd"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|ladrc1",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13052,7 +13065,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|mech_loop|mit"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13097,7 +13111,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|mech_loop|pi_pi"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13142,7 +13158,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|mech_loop|smc_pos"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|advance|smc",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13202,7 +13220,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|motion|knob_pos_loop"
+                    "ctl|component_f|intrinsic|_internal"
                 ],
                 "tasks": [
                     {
@@ -13247,7 +13265,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|motion|s_curve"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13292,7 +13311,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|motion|sogi_curve"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|discrete|sogi",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13337,7 +13358,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|motion|trapezoidal"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13397,7 +13419,13 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|motor_id|pmsm"
+                    "ctl|component_f|dsa|dsa_scope",
+                    "ctl|component_f|intrinsic|basic|state_sequencer",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|basic|vf_generator",
+                    "ctl|component_f|motor_control|consultant|mechanical",
+                    "ctl|component_f|motor_control|consultant|pmsm",
+                    "ctl|component_f|motor_control|consultant|pu"
                 ],
                 "tasks": [
                     {
@@ -13457,7 +13485,11 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|acim_fo"
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|acim",
+                    "ctl|component_f|motor_control|consultant|pu",
+                    "ctl|component_f|motor_control|observer|ato_pll"
                 ],
                 "tasks": [
                     {
@@ -13502,7 +13534,9 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|acim_pos_calc"
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|acim",
+                    "ctl|component_f|motor_control|consultant|pu"
                 ],
                 "tasks": [
                     {
@@ -13547,7 +13581,11 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|acim_smo"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|acim",
+                    "ctl|component_f|motor_control|consultant|pu",
+                    "ctl|component_f|motor_control|observer|ato_pll"
                 ],
                 "tasks": [
                     {
@@ -13592,7 +13630,7 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|ato_pll"
+                    "ctl|component_f|intrinsic|continuous|pid"
                 ],
                 "tasks": [
                     {
@@ -13637,7 +13675,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|bldc_hall"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13682,7 +13721,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|bldc_zcd"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -13727,7 +13767,12 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|pmsm_esmo"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|pmsm",
+                    "ctl|component_f|motor_control|consultant|pu",
+                    "ctl|component_f|motor_control|current_loop|foc",
+                    "ctl|component_f|motor_control|observer|ato_pll"
                 ],
                 "tasks": [
                     {
@@ -13772,7 +13817,10 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|pmsm_esmo_fsm"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|basic|vf_generator",
+                    "ctl|component_f|motor_control|observer|pmsm_esmo"
                 ],
                 "tasks": [
                     {
@@ -13817,7 +13865,11 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|pmsm_fo"
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|pmsm",
+                    "ctl|component_f|motor_control|consultant|pu",
+                    "ctl|component_f|motor_control|observer|ato_pll"
                 ],
                 "tasks": [
                     {
@@ -13862,7 +13914,11 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|observer|pmsm_hfi"
+                    "ctl|component_f|intrinsic|discrete|discrete_filter",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|consultant|pmsm",
+                    "ctl|component_f|motor_control|consultant|pu",
+                    "ctl|component_f|motor_control|observer|ato_pll"
                 ],
                 "tasks": [
                     {
@@ -13907,7 +13963,8 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|param_est"
+                    "ctl|component_f|intrinsic|_internal",
+                    "ctl|component_f|intrinsic|continuous|pi"
                 ],
                 "tasks": [
                     {
@@ -13952,7 +14009,10 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|pmsm_ctrl"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|continuous|track_pid",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -14012,7 +14072,10 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|suite_pmsm|hfi"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|continuous|track_pid",
+                    "ctl|component_f|motor_control|_internal"
                 ],
                 "tasks": [
                     {
@@ -14057,7 +14120,11 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|suite_pmsm|mtpa"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|continuous|track_pid",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|distributor|lut_fw"
                 ],
                 "tasks": [
                     {
@@ -14102,7 +14169,13 @@
                 ],
                 "depends_on": [
                     "ctl|component_f|_internal",
-                    "ctl|component|motor_control|suite_pmsm|smo"
+                    "ctl|component_f|interface|base",
+                    "ctl|component_f|intrinsic|continuous|pid",
+                    "ctl|component_f|intrinsic|continuous|pid_aw",
+                    "ctl|component_f|intrinsic|continuous|track_pid",
+                    "ctl|component_f|motor_control|_internal",
+                    "ctl|component_f|motor_control|basic|vf_generator",
+                    "ctl|component_f|motor_control|observer|pmsm_esmo"
                 ],
                 "tasks": [
                     {

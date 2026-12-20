@@ -2,14 +2,332 @@
 /**
  * @file inv_neg_ctrl.h
  * @brief Negative-sequence voltage and current control for three-phase inverters.
- * @details Float C profile of ctl/component/digital_power/inv/inv_neg_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_neg_inv(), ctl_auto_tuning_neg_inv(), ctl_update_neg_inv_coeff()
- * @see ctl_init_neg_inv(), ctl_step_neg_inv_ctrl(), ctl_attach_neg_inv_to_gfl()
- * @see ctl_attach_neg_inv(), ctl_enable_neg_current_inv(), ctl_enable_neg_voltage_inv()
- * @see ctl_disable_neg_inv()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/inv/inv_neg_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/inv/inv_neg_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/discrete/biquad_filter.h"
+#include "gfl_core.h"
+
+/**
+ * @brief Main data structure for the three-phase negative sequence controller.
+ */
+typedef struct _tag_neg_inv_ctrl_type
+{
+    /**
+     * @brief Output current in stationary alpha-beta coordinates in p.u.
+     */
+    ctl_vector2_t* iab;
+    /**
+     * @brief Terminal voltage in stationary alpha-beta coordinates in p.u.
+     */
+    ctl_vector2_t* vab;
+    /**
+     * @brief Electrical sine and cosine indexed by phasor_sin and phasor_cos.
+     */
+    ctl_vector2_t* phasor;
+    /**
+     * @brief Stationary alpha-beta compensation voltage in p.u.
+     */
+    ctl_vector2_t vab_out;
+    /**
+     * @brief Negative-sequence d-q current setpoint in p.u.
+     */
+    ctl_vector2_t idqn_set;
+    /**
+     * @brief Negative-sequence d-q voltage setpoint in p.u.
+     */
+    ctl_vector2_t vdqn_set;
+    /**
+     * @brief Negative-frame d-q current before sequence filtering in p.u.
+     */
+    ctl_vector2_t idqn_raw;
+    /**
+     * @brief Filtered negative-sequence d-q current in p.u.
+     */
+    ctl_vector2_t idqn;
+    /**
+     * @brief Negative-frame d-q voltage before sequence filtering in p.u.
+     */
+    ctl_vector2_t vdqn_raw;
+    /**
+     * @brief Filtered negative-sequence d-q voltage in p.u.
+     */
+    ctl_vector2_t vdqn;
+    /**
+     * @brief Inner-loop d-q current reference in p.u.
+     */
+    ctl_vector2_t idqn_ref_int;
+    /**
+     * @brief Negative-frame d-q voltage command in p.u.
+     */
+    ctl_vector2_t vdqn_out;
+    /**
+     * @brief Negative-sequence d-q current isolation filters.
+     */
+    ctl_filter_IIR2_t filter_idqn[2];
+    /**
+     * @brief Negative-sequence d-q voltage isolation filters.
+     */
+    ctl_filter_IIR2_t filter_vdqn[2];
+    /**
+     * @brief Inner Loop: Current Control
+     */
+    ctl_pid_t pid_idqn[2];
+    /**
+     * @brief Outer Loop: Voltage Control
+     */
+    ctl_pid_t pid_vdqn[2];
+    /**
+     * @brief Enable Inner Loop (Current Suppression)
+     */
+    fast_gt flag_enable_negative_current_ctrl;
+    /**
+     * @brief Enable Outer Loop (Voltage Support/Compensation)
+     */
+    fast_gt flag_enable_negative_voltage_ctrl;
+} inv_neg_ctrl_t;
+
+/**
+ * @brief Initialization structure for auto-tuning the negative sequence controller.
+ */
+typedef struct _tag_neg_inv_ctrl_init
+{
+    /**
+     * @brief Positive control execution rate in Hz.
+     */
+    parameter_gt fs;
+    /**
+     * @brief Nominal electrical grid frequency in Hz.
+     */
+    parameter_gt freq_base;
+    /**
+     * @brief Sequence separation cutoff in Hz.
+     */
+    parameter_gt seq_filter_fc;
+    /**
+     * @brief Quality factor for the Biquad LPF (e.g., 0.707 for Butterworth).
+     */
+    parameter_gt seq_filter_q;
+    /**
+     * @brief Proportional gain for negative current loop.
+     */
+    parameter_gt kp_current;
+    /**
+     * @brief Integral gain for negative current loop.
+     */
+    parameter_gt ki_current;
+    /**
+     * @brief Voltage output limit (p.u.).
+     */
+    parameter_gt limit_current_out;
+    /**
+     * @brief Proportional gain for negative voltage loop.
+     */
+    parameter_gt kp_voltage;
+    /**
+     * @brief Integral gain for negative voltage loop.
+     */
+    parameter_gt ki_voltage;
+    /**
+     * @brief Current reference limit (p.u.).
+     */
+    parameter_gt limit_voltage_out;
+} inv_neg_ctrl_init_t;
+
+/**
+ * @brief Reset sequence extraction, both PI loops and the stationary-frame compensation voltage.
+ * @param[in,out] neg Negative-sequence controller state.
+ */
+static inline void ctl_clear_neg_inv(inv_neg_ctrl_t* neg)
+{
+    ctl_vector2_clear(&neg->vab_out);
+    ctl_vector2_clear(&neg->vdqn_out);
+    ctl_vector2_clear(&neg->idqn_raw);
+    ctl_vector2_clear(&neg->idqn);
+    ctl_vector2_clear(&neg->vdqn_raw);
+    ctl_vector2_clear(&neg->vdqn);
+    ctl_vector2_clear(&neg->idqn_ref_int);
+    ctl_clear_biquad_filter(&neg->filter_idqn[phase_d]);
+    ctl_clear_biquad_filter(&neg->filter_idqn[phase_q]);
+    ctl_clear_biquad_filter(&neg->filter_vdqn[phase_d]);
+    ctl_clear_biquad_filter(&neg->filter_vdqn[phase_q]);
+    ctl_clear_pid(&neg->pid_idqn[phase_d]);
+    ctl_clear_pid(&neg->pid_idqn[phase_q]);
+    ctl_clear_pid(&neg->pid_vdqn[phase_d]);
+    ctl_clear_pid(&neg->pid_vdqn[phase_q]);
+}
+
+/**
+ * @brief Extract the negative sequence and produce an alpha-beta compensation voltage at fs.
+ * @param[in,out] neg Negative-sequence controller state.
+ */
+static inline void ctl_step_neg_inv_ctrl(inv_neg_ctrl_t* neg)
+{
+    if (!neg->flag_enable_negative_current_ctrl)
+    {
+        ctl_vector2_clear(&neg->vab_out);
+        return;
+    }
+    assert(neg->iab);
+    assert(neg->phasor);
+    ctl_ct_park2_neg(neg->iab, neg->phasor, &neg->idqn_raw);
+    if (neg->vab != NULL)
+    {
+        ctl_ct_park2_neg(neg->vab, neg->phasor, &neg->vdqn_raw);
+    }
+    neg->idqn.dat[phase_d] = ctl_step_biquad_filter(&neg->filter_idqn[phase_d], neg->idqn_raw.dat[phase_d]);
+    neg->idqn.dat[phase_q] = ctl_step_biquad_filter(&neg->filter_idqn[phase_q], neg->idqn_raw.dat[phase_q]);
+    if (neg->flag_enable_negative_voltage_ctrl && neg->vab != NULL)
+    {
+        neg->vdqn.dat[phase_d] = ctl_step_biquad_filter(&neg->filter_vdqn[phase_d], neg->vdqn_raw.dat[phase_d]);
+        neg->vdqn.dat[phase_q] = ctl_step_biquad_filter(&neg->filter_vdqn[phase_q], neg->vdqn_raw.dat[phase_q]);
+    }
+    if (neg->flag_enable_negative_voltage_ctrl)
+    {
+        ctrl_gt err_vd = neg->vdqn_set.dat[phase_d] - neg->vdqn.dat[phase_d];
+        ctrl_gt err_vq = neg->vdqn_set.dat[phase_q] - neg->vdqn.dat[phase_q];
+        neg->idqn_ref_int.dat[phase_d] = ctl_step_pid_ser(&neg->pid_vdqn[phase_d], err_vd);
+        neg->idqn_ref_int.dat[phase_q] = ctl_step_pid_ser(&neg->pid_vdqn[phase_q], err_vq);
+    }
+    else
+    {
+        neg->idqn_ref_int.dat[phase_d] = neg->idqn_set.dat[phase_d];
+        neg->idqn_ref_int.dat[phase_q] = neg->idqn_set.dat[phase_q];
+    }
+    ctrl_gt err_id = neg->idqn_ref_int.dat[phase_d] - neg->idqn.dat[phase_d];
+    ctrl_gt err_iq = neg->idqn_ref_int.dat[phase_q] - neg->idqn.dat[phase_q];
+    neg->vdqn_out.dat[phase_d] = ctl_step_pid_ser(&neg->pid_idqn[phase_d], err_id);
+    neg->vdqn_out.dat[phase_q] = ctl_step_pid_ser(&neg->pid_idqn[phase_q], err_iq);
+    ctl_ct_ipark2_neg(&neg->vdqn_out, neg->phasor, &neg->vab_out);
+}
+
+/**
+ * @brief Borrow alpha-beta measurements and the positive-sequence phasor from the GFL core.
+ * @param[in,out] neg Negative-sequence controller state.
+ * @param[in] gfl GFL core with current measurements and electrical phase state.
+ */
+static inline void ctl_attach_neg_inv_to_gfl(inv_neg_ctrl_t* neg, gfl_inv_ctrl_t* gfl)
+{
+    assert(neg);
+    assert(gfl);
+    neg->iab = (ctl_vector2_t*)&gfl->iab0;
+    neg->vab = (ctl_vector2_t*)&gfl->vab0;
+    neg->phasor = &gfl->phasor;
+}
+
+/**
+ * @brief Bind stationary-frame measurements and the positive-sequence reference phasor.
+ * @param[in,out] neg Negative-sequence controller state.
+ * @param[in] iab Live stationary alpha-beta current in p.u.
+ * @param[in] vab Live stationary alpha-beta terminal voltage in p.u. May be null for current-only operation.
+ * @param[in] phasor Unit phasor containing sine and cosine of the electrical angle.
+ */
+static inline void ctl_attach_neg_inv(inv_neg_ctrl_t* neg,
+    ctl_vector2_t* iab,
+    ctl_vector2_t* vab,
+    ctl_vector2_t* phasor)
+{
+    neg->iab = iab;
+    neg->vab = vab;
+    neg->phasor = phasor;
+}
+
+/**
+ * @brief Select negative-sequence current control without the outer voltage loop.
+ * @param[in,out] neg Negative-sequence controller state.
+ */
+static inline void ctl_enable_neg_current_inv(inv_neg_ctrl_t* neg)
+{
+    neg->flag_enable_negative_current_ctrl = 1;
+    neg->flag_enable_negative_voltage_ctrl = 0;
+}
+
+/**
+ * @brief Enable cascaded negative-sequence voltage and current control.
+ * @param[in,out] neg Negative-sequence controller state.
+ */
+static inline void ctl_enable_neg_voltage_inv(inv_neg_ctrl_t* neg)
+{
+    neg->flag_enable_negative_current_ctrl = 1;
+    neg->flag_enable_negative_voltage_ctrl = 1;
+}
+
+/**
+ * @brief Inhibit both loops. The next step zeros the compensation voltage.
+ * @param[in,out] neg Negative-sequence controller state.
+ */
+static inline void ctl_disable_neg_inv(inv_neg_ctrl_t* neg)
+{
+    neg->flag_enable_negative_current_ctrl = 0;
+    neg->flag_enable_negative_voltage_ctrl = 0;
+}
+
+/**
+ * @brief Derive sequence-filter and loop parameters from the positive-sequence design.
+ * @param[out] neg_init Negative-sequence filter, gains and output limits.
+ * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
+ */
+static inline void ctl_auto_tuning_neg_inv(inv_neg_ctrl_init_t* neg_init, const gfl_inv_ctrl_init_t* gfl_init)
+{
+    assert(neg_init);
+    assert(gfl_init);
+    neg_init->fs = gfl_init->fs;
+    neg_init->freq_base = gfl_init->freq_base;
+    neg_init->seq_filter_fc = gfl_init->freq_base / 2.5f;
+    neg_init->seq_filter_q = 5.0f;
+    parameter_gt neg_current_bw = neg_init->fs / 200.0f;
+    parameter_gt L_val = gfl_init->grid_filter_L;
+    parameter_gt kp_c_si = 6.283185307179586476925286766559f * neg_current_bw * L_val;
+    neg_init->kp_current = kp_c_si * gfl_init->i_base / gfl_init->v_base;
+    neg_init->ki_current = 6.283185307179586476925286766559f * (neg_current_bw / 10.0f);
+    neg_init->limit_current_out = 0.8f;
+    parameter_gt neg_voltage_bw = neg_current_bw / 5.0f;
+    parameter_gt C_val = (gfl_init->grid_filter_C > 1e-9f) ? gfl_init->grid_filter_C : 1e-5f;
+    parameter_gt kp_v_si = 6.283185307179586476925286766559f * neg_voltage_bw * C_val;
+    neg_init->kp_voltage = kp_v_si * gfl_init->v_base / gfl_init->i_base;
+    neg_init->ki_voltage = 6.283185307179586476925286766559f * (neg_voltage_bw / 5.0f);
+    neg_init->limit_voltage_out = 0.5f;
+}
+
+/**
+ * @brief Apply negative-sequence filters, gains and limits before running the controller.
+ * @param[in,out] neg Negative-sequence controller state.
+ * @param[in] neg_init Negative-sequence filter, gains and output limits.
+ */
+static inline void ctl_update_neg_inv_coeff(inv_neg_ctrl_t* neg, const inv_neg_ctrl_init_t* neg_init)
+{
+    int i;
+    assert(neg);
+    assert(neg_init);
+    for (i = 0; i < 2; ++i)
+    {
+        ctl_init_biquad_notch(&neg->filter_idqn[i], neg_init->fs, neg_init->freq_base * 2, neg_init->seq_filter_q);
+        ctl_init_biquad_notch(&neg->filter_vdqn[i], neg_init->fs, neg_init->freq_base * 2, neg_init->seq_filter_q);
+    }
+    ctl_init_pid(&neg->pid_idqn[phase_d], neg_init->kp_current, neg_init->ki_current, 0, neg_init->fs);
+    ctl_init_pid(&neg->pid_idqn[phase_q], neg_init->kp_current, neg_init->ki_current, 0, neg_init->fs);
+    ctl_set_pid_limit(&neg->pid_idqn[phase_d], neg_init->limit_current_out, -neg_init->limit_current_out);
+    ctl_set_pid_limit(&neg->pid_idqn[phase_q], neg_init->limit_current_out, -neg_init->limit_current_out);
+    ctl_init_pid(&neg->pid_vdqn[phase_d], neg_init->kp_voltage, neg_init->ki_voltage, 0, neg_init->fs);
+    ctl_init_pid(&neg->pid_vdqn[phase_q], neg_init->kp_voltage, neg_init->ki_voltage, 0, neg_init->fs);
+    ctl_set_pid_limit(&neg->pid_vdqn[phase_d], neg_init->limit_voltage_out, -neg_init->limit_voltage_out);
+    ctl_set_pid_limit(&neg->pid_vdqn[phase_q], neg_init->limit_voltage_out, -neg_init->limit_voltage_out);
+}
+
+/**
+ * @brief Initialize sequence extraction and negative-sequence current and voltage control.
+ * @param[in,out] neg Negative-sequence controller state.
+ * @param[in] neg_init Negative-sequence filter, gains and output limits.
+ */
+static inline void ctl_init_neg_inv(inv_neg_ctrl_t* neg, const inv_neg_ctrl_init_t* neg_init)
+{
+    ctl_update_neg_inv_coeff(neg, neg_init);
+    ctl_clear_neg_inv(neg);
+    neg->flag_enable_negative_current_ctrl = 0;
+    neg->flag_enable_negative_voltage_ctrl = 0;
+    ctl_vector2_clear(&neg->idqn_set);
+    ctl_vector2_clear(&neg->vdqn_set);
+}

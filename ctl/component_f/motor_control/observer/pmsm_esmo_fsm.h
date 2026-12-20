@@ -2,12 +2,303 @@
 /**
  * @file pmsm_esmo_fsm.h
  * @brief 5-State Sensorless FSM Orchestrator (Bumpless Transfer).
- * @details Float C profile of ctl/component/motor_control/observer/pmsm_esmo_fsm.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_esmo_fsm(), ctl_init_esmo_fsm(), ctl_step_esmo_fsm()
- * @see ctl_esmo_fsm_get_active_pos_ift()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/observer/pmsm_esmo_fsm.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/observer/pmsm_esmo_fsm.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/basic/slope_limiter.h"
+#include "../basic/vf_generator.h"
+#include "../interface/motor_universal_interface.h"
+#include "pmsm_esmo.h"
+
+/**
+ * @brief Internal operational states of the 5-State Sensorless FSM.
+ */
+typedef enum _tag_esmo_fsm_state_e
+{
+    /**
+     * @brief IF startup phase (pure Iq dragging).
+     */
+    ESMO_FSM_STATE_IF_STARTUP = 0,
+    /**
+     * @brief Cross-fade UP: Coordinate projection and power compensation.
+     */
+    ESMO_FSM_STATE_TRANSITION_UP = 1,
+    /**
+     * @brief Full closed-loop sensorless operation.
+     */
+    ESMO_FSM_STATE_CLOSED_LOOP = 2,
+    /**
+     * @brief Cross-fade DOWN: Live closed-loop fades to captured brake current.
+     */
+    ESMO_FSM_STATE_TRANSITION_DOWN = 3,
+    /**
+     * @brief IF stop phase: Decelerates to 0 using captured brake current.
+     */
+    ESMO_FSM_STATE_IF_STOP = 4
+} ctl_esmo_fsm_state_e;
+
+/**
+ * @brief Events emitted by the FSM to trigger Bumpless Transfer actions in the application layer.
+ */
+typedef enum _tag_esmo_fsm_event_e
+{
+    /**
+     * @brief No critical state change occurred in this cycle.
+     */
+    ESMO_FSM_EVENT_NONE = 0,
+    /**
+     * @brief Triggered on the exact 1st tick of UP transition.
+     */
+    ESMO_FSM_EVENT_JUST_ENTERED_CLOSED_LOOP = 1,
+    /**
+     * @brief Triggered on the exact 1st tick of DOWN transition.
+     */
+    ESMO_FSM_EVENT_JUST_EXITED_CLOSED_LOOP = 2
+} ctl_esmo_fsm_event_e;
+
+/**
+ * @brief Core structure for the Sensorless State Machine Orchestrator.
+ */
+typedef struct _tag_pmsm_esmo_fsm_t
+{
+    /**
+     * @brief Highly unified IDQ target output for Current PI loops.
+     */
+    ctl_vector2_t out_idq_ref;
+    /**
+     * @brief Internal state machine tracker.
+     */
+    ctl_esmo_fsm_state_e state;
+    /**
+     * @brief Output event flag for the current control cycle.
+     */
+    ctl_esmo_fsm_event_e current_fsm_event;
+    /**
+     * @brief Pointer to external open-loop slope generator.
+     */
+    ctl_slope_f_pu_controller* if_slope_ptr;
+    /**
+     * @brief Generates the 0.0 to 1.0 transition weight.
+     */
+    ctl_slope_limiter_t alpha_ramp;
+    /**
+     * @brief Pointer to the associated ESMO instance.
+     */
+    ctl_pmsm_esmo_t* esmo_ptr;
+    /**
+     * @brief Speed threshold (PU) to trigger transition to Closed-Loop.
+     */
+    ctrl_gt speed_up_th_pu;
+    /**
+     * @brief Speed threshold (PU) to fall back to Open-Loop.
+     */
+    ctrl_gt speed_down_th_pu;
+    /**
+     * @brief The heavy Is vector magnitude used during forced startup.
+     */
+    ctrl_gt if_is_startup;
+    /**
+     * @brief Internal load angle (theta_IF - theta_SMO).
+     */
+    ctrl_gt delta_theta_pu;
+    /**
+     * @brief Internal load angle phasor [sin(delta), cos(delta)] for projection.
+     */
+    ctl_vector2_t delta_phasor;
+    /**
+     * @brief Real-time transition interpolation weight (0.0 to 1.0).
+     */
+    ctrl_gt alpha;
+    /**
+     * @brief Calculated projected Id used in UP transition.
+     */
+    ctrl_gt transition_id_start;
+    /**
+     * @brief Compensating Iq boost used in UP transition.
+     */
+    ctrl_gt transition_iq_boost;
+    /**
+     * @brief Snapshot of closed-loop Id for DOWN/STOP braking.
+     */
+    ctrl_gt brake_id_held;
+    /**
+     * @brief Snapshot of closed-loop Iq for DOWN/STOP braking.
+     */
+    ctrl_gt brake_iq_held;
+} ctl_pmsm_esmo_fsm_t;
+
+/**
+ * @brief Safely clears and resets the FSM to its default startup state.
+ * @param[in,out] fsm Pointer to the FSM instance.
+ */
+static inline void ctl_clear_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm)
+{
+    fsm->state = ESMO_FSM_STATE_IF_STARTUP;
+    fsm->current_fsm_event = ESMO_FSM_EVENT_NONE;
+    ctl_vector2_clear(&fsm->out_idq_ref);
+    fsm->delta_theta_pu = 0.0f;
+    fsm->delta_phasor.dat[phasor_sin] = 0.0f;
+    fsm->delta_phasor.dat[phasor_cos] = 1.0f;
+}
+
+/**
+ * @brief Executes one high-frequency step of the 5-State Sensorless FSM Orchestrator.
+ *
+ * @param[in,out] fsm Pointer to the FSM instance.
+ * @param[in] target_spd_pu The final target speed from user/system (determines startup polarity).
+ * @param[in] speed_pi_iq_out The live Iq calculation from the external Speed Controller.
+ * @param[in] mtpa_id_ref The live Id calculation from the external MTPA/Field Weakening module.
+ * @return ctl_esmo_fsm_event_e Returns the state change event to trigger user-level bumpless alignment.
+ */
+static inline ctl_esmo_fsm_event_e ctl_step_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm,
+    ctrl_gt target_spd_pu,
+    ctrl_gt speed_pi_iq_out,
+    ctrl_gt mtpa_id_ref)
+{
+    fsm->current_fsm_event = ESMO_FSM_EVENT_NONE;
+    ctrl_gt smo_spd = fsm->esmo_ptr->spd_out.speed;
+    ctrl_gt smo_theta = fsm->esmo_ptr->pos_out.elec_position;
+    fast_gt is_smo_lock = fsm->esmo_ptr->flag_observer_locked;
+    ctrl_gt sign_dir = (target_spd_pu >= 0.0f) ? 1.0f : (-1.0f);
+    ctrl_gt iq_startup_signed = fsm->if_is_startup * sign_dir;
+    switch (fsm->state)
+    {
+    case ESMO_FSM_STATE_IF_STARTUP: {
+        ctrl_gt theta_if = ctl_step_slope_f_pu(fsm->if_slope_ptr);
+        fsm->out_idq_ref.dat[phase_d] = 0.0f;
+        fsm->out_idq_ref.dat[phase_q] = iq_startup_signed;
+        if (is_smo_lock)
+        {
+            fsm->delta_theta_pu = (theta_if - smo_theta + 1.0f) - ((int32_t)(theta_if - smo_theta + 1.0f));
+            ctl_set_phasor_via_angle(fsm->delta_theta_pu, &fsm->delta_phasor);
+            ctrl_gt abs_smo_spd = abs_static_inline(smo_spd);
+            ctrl_gt abs_if_spd = abs_static_inline(fsm->if_slope_ptr->current_freq_pu);
+            if ((abs_smo_spd > fsm->speed_up_th_pu) && (abs_if_spd > fsm->speed_up_th_pu))
+            {
+                fsm->state = ESMO_FSM_STATE_TRANSITION_UP;
+                ctl_set_slope_limiter_current(&fsm->alpha_ramp, 0.0f);
+                ctl_vector2_t dq_if, dq_real;
+                dq_if.dat[phase_d] = 0.0f;
+                dq_if.dat[phase_q] = iq_startup_signed;
+                ctl_ct_ipark2(&dq_if, &fsm->delta_phasor, &dq_real);
+                fsm->transition_id_start = dq_real.dat[phase_alpha];
+                fsm->transition_iq_boost = iq_startup_signed - dq_real.dat[phase_beta];
+                fsm->out_idq_ref = dq_real;
+                fsm->current_fsm_event = ESMO_FSM_EVENT_JUST_ENTERED_CLOSED_LOOP;
+            }
+        }
+        break;
+    }
+    case ESMO_FSM_STATE_TRANSITION_UP: {
+        fsm->alpha = ctl_step_slope_limiter(&fsm->alpha_ramp, 1.0f);
+        ctrl_gt one_minus_alpha = 1.0f - fsm->alpha;
+        fsm->out_idq_ref.dat[phase_d] = (fsm->transition_id_start * one_minus_alpha) + (mtpa_id_ref * fsm->alpha);
+        fsm->out_idq_ref.dat[phase_q] = speed_pi_iq_out + (fsm->transition_iq_boost * one_minus_alpha);
+        fsm->delta_theta_pu = 0.0f;
+        fsm->delta_phasor.dat[phasor_sin] = 0.0f;
+        fsm->delta_phasor.dat[phasor_cos] = 1.0f;
+        if (fsm->alpha >= 1.0f)
+        {
+            fsm->state = ESMO_FSM_STATE_CLOSED_LOOP;
+        }
+        break;
+    }
+    case ESMO_FSM_STATE_CLOSED_LOOP: {
+        fsm->out_idq_ref.dat[phase_d] = mtpa_id_ref;
+        fsm->out_idq_ref.dat[phase_q] = speed_pi_iq_out;
+        fsm->delta_theta_pu = 0.0f;
+        fsm->delta_phasor.dat[phasor_sin] = 0.0f;
+        fsm->delta_phasor.dat[phasor_cos] = 1.0f;
+        if ((abs_static_inline(smo_spd) < fsm->speed_down_th_pu) || (is_smo_lock == 0))
+        {
+            fsm->state = ESMO_FSM_STATE_TRANSITION_DOWN;
+            ctl_set_slope_limiter_current(&fsm->alpha_ramp, 0.0f);
+            fsm->brake_iq_held = speed_pi_iq_out;
+            fsm->brake_id_held = mtpa_id_ref;
+            fsm->current_fsm_event = ESMO_FSM_EVENT_JUST_EXITED_CLOSED_LOOP;
+        }
+        break;
+    }
+    case ESMO_FSM_STATE_TRANSITION_DOWN: {
+        fsm->alpha = ctl_step_slope_limiter(&fsm->alpha_ramp, 1.0f);
+        ctrl_gt one_minus_alpha = 1.0f - fsm->alpha;
+        ctl_step_slope_f_pu(fsm->if_slope_ptr);
+        fsm->out_idq_ref.dat[phase_q] = (speed_pi_iq_out * one_minus_alpha) + (fsm->brake_iq_held * fsm->alpha);
+        fsm->out_idq_ref.dat[phase_d] = (mtpa_id_ref * one_minus_alpha) + (fsm->brake_id_held * fsm->alpha);
+        fsm->delta_theta_pu = 0.0f;
+        fsm->delta_phasor.dat[phasor_sin] = 0.0f;
+        fsm->delta_phasor.dat[phasor_cos] = 1.0f;
+        if (fsm->alpha >= 1.0f)
+        {
+            fsm->state = ESMO_FSM_STATE_IF_STOP;
+        }
+        break;
+    }
+    case ESMO_FSM_STATE_IF_STOP: {
+        ctl_step_slope_f_pu(fsm->if_slope_ptr);
+        fsm->out_idq_ref.dat[phase_d] = fsm->brake_id_held;
+        fsm->out_idq_ref.dat[phase_q] = fsm->brake_iq_held;
+        fsm->delta_theta_pu = 0.0f;
+        fsm->delta_phasor.dat[phasor_sin] = 0.0f;
+        fsm->delta_phasor.dat[phasor_cos] = 1.0f;
+        if (abs_static_inline(fsm->if_slope_ptr->current_freq_pu) <= 0.001f)
+        {
+            fsm->state = ESMO_FSM_STATE_IF_STARTUP;
+        }
+        break;
+    }
+    }
+    return fsm->current_fsm_event;
+}
+
+/**
+ * @brief Router: Dynamically selects and returns the active Rotation Interface.
+ *
+ * @details Instead of exposing raw angles, the FSM acts as a router. The application
+ * layer calls this function to get a pointer to the correct `rotation_ift`
+ * (either from the IF slope generator or the SMO) based on the current state.
+ *
+ * @param[in] fsm Pointer to the FSM instance.
+ * @return const rotation_ift* Pointer to the active position sensor interface.
+ */
+static inline const rotation_ift* ctl_esmo_fsm_get_active_pos_ift(const ctl_pmsm_esmo_fsm_t* fsm)
+{
+    if ((fsm->state == ESMO_FSM_STATE_CLOSED_LOOP) || (fsm->state == ESMO_FSM_STATE_TRANSITION_UP))
+    {
+        return &fsm->esmo_ptr->pos_out;
+    }
+    return &fsm->if_slope_ptr->enc;
+}
+
+/**
+ * @brief Initializes the ESMO FSM module, binds external pointers, and configures thresholds.
+ * @param[out] fsm Pointer to the FSM instance.
+ * @param[in] esmo_ptr Pointer to the existing ESMO observer instance.
+ * @param[in] if_slope_ptr Pointer to the external IF slope generator instance.
+ * @param[in] fs Controller execution frequency in Hz.
+ * @param[in] t_trans_sec Desired cross-fade transition duration in seconds.
+ * @param[in] up_th_pu Speed threshold (PU) to enter closed-loop.
+ * @param[in] down_th_pu Speed threshold (PU) to drop out of closed-loop.
+ * @param[in] if_is_start The fixed magnitude of current injected during open-loop start.
+ */
+static inline void ctl_init_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm,
+    ctl_pmsm_esmo_t* esmo_ptr,
+    ctl_slope_f_pu_controller* if_slope_ptr,
+    parameter_gt fs,
+    parameter_gt t_trans_sec,
+    parameter_gt up_th_pu,
+    parameter_gt down_th_pu,
+    parameter_gt if_is_start)
+{
+    fsm->esmo_ptr = esmo_ptr;
+    fsm->if_slope_ptr = if_slope_ptr;
+    fsm->speed_up_th_pu = up_th_pu;
+    fsm->speed_down_th_pu = down_th_pu;
+    fsm->if_is_startup = if_is_start;
+    parameter_gt alpha_step = 1.0f / (t_trans_sec * fs);
+    ctl_init_slope_limiter(&fsm->alpha_ramp, alpha_step, -alpha_step, fs);
+    ctl_set_slope_limiter_current(&fsm->alpha_ramp, 0.0f);
+    ctl_clear_esmo_fsm(fsm);
+}

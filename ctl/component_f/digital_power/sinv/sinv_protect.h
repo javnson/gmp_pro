@@ -2,12 +2,300 @@
 /**
  * @file sinv_protect.h
  * @brief Single-Phase Inverter Protection Manager.
- * @details Float C profile of ctl/component/digital_power/sinv/sinv_protect.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_sinv_protect(), ctl_reset_sinv_protect(), ctl_step_sinv_protect_fast()
- * @see ctl_task_sinv_protect_slow()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/sinv/sinv_protect.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/sinv/sinv_protect.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/protection/protection_slot.h"
+#include "../../intrinsic/protection/pt100x.h"
+
+/** @brief Sinv prot bit none. */
+#define SINV_PROT_BIT_NONE (0x00000000UL)
+
+/** @brief Hardware trip-zone shutdown. */
+#define SINV_PROT_BIT_HW_TZ (0x00000001UL)
+
+/** @brief Fast DC-bus overvoltage. */
+#define SINV_PROT_BIT_DC_OVP_FAST (0x00000002UL)
+
+/** @brief Fast AC-side overcurrent. */
+#define SINV_PROT_BIT_AC_OCP_FAST (0x00000004UL)
+
+/** @brief Fast controller-divergence detection. */
+#define SINV_PROT_BIT_CTRL_DIVERGE (0x00000008UL)
+
+/** @brief Slow AC RMS overvoltage. */
+#define SINV_PROT_BIT_AC_OVP_RMS (0x00000010UL)
+
+/** @brief Slow AC RMS undervoltage. */
+#define SINV_PROT_BIT_AC_UVP_RMS (0x00000020UL)
+
+/** @brief Slow PLL frequency fault for anti-islanding. */
+#define SINV_PROT_BIT_PLL_FREQ_ERR (0x00000040UL)
+
+/** @brief Slow power-module overtemperature from PT100/PT1000. */
+#define SINV_PROT_BIT_IGBT_TEMP_OVP (0x00000080UL)
+
+/** @brief Slow inverse-time power-module thermal overload. */
+#define SINV_PROT_BIT_IGBT_THERMAL_I2T (0x00000100UL)
+
+/**
+ * @brief Main Protection Manager for Single-Phase Inverter.
+ */
+typedef struct _tag_sinv_protect_t
+{
+    /**
+     * @brief Raw aggregate of all active limit violations.
+     */
+    uint32_t current_status;
+    /**
+     * @brief Latched first fatal fault for postmortem diagnostics.
+     */
+    uint32_t first_error;
+    /**
+     * @brief Fatal faults selected by error_mask; these cause a trip.
+     */
+    uint32_t active_errors;
+    /**
+     * @brief Warnings selected by warning_mask; these do not trip.
+     */
+    uint32_t active_warnings;
+    /**
+     * @brief A set bit classifies the corresponding fault as fatal.
+     */
+    uint32_t error_mask;
+    /**
+     * @brief A set bit classifies the corresponding fault as a warning.
+     */
+    uint32_t warning_mask;
+    /**
+     * @brief DC-bus overvoltage with a high threshold.
+     */
+    ctl_prot_single_t node_dc_ovp_fast;
+    /**
+     * @brief AC overcurrent with a symmetric magnitude threshold.
+     */
+    ctl_prot_single_t node_ac_ocp_fast;
+    /**
+     * @brief Controller divergence with a symmetric magnitude threshold.
+     */
+    ctl_prot_single_t node_ctrl_diverge;
+    /**
+     * @brief AC RMS overvoltage with a high threshold.
+     */
+    ctl_prot_single_t node_ac_ovp_rms;
+    /**
+     * @brief AC RMS undervoltage with a low threshold.
+     */
+    ctl_prot_single_t node_ac_uvp_rms;
+    /**
+     * @brief Grid-frequency deviation with a two-sided window.
+     */
+    ctl_prot_window_t node_pll_freq;
+    /**
+     * @brief IGBT temperature sensor with resistance conversion.
+     */
+    ctl_prot_pt_sensor_t node_igbt_temp;
+    /**
+     * @brief IGBT I2t integral thermal model.
+     */
+    ctl_prot_thermal_t node_igbt_i2t;
+} ctl_sinv_protect_t;
+
+/**
+ * @brief Auto-configuration structure for the SINV Protection Manager.
+ * @details Users populate physical thresholds here. If any threshold is left
+ * as 0.0f, the initialization function will apply safe, industry-standard defaults.
+ */
+typedef struct _tag_sinv_prot_init_t
+{
+    /**
+     * @brief Which faults should trip the system?
+     */
+    uint32_t error_mask;
+    /**
+     * @brief Which faults are just warnings?
+     */
+    uint32_t warning_mask;
+    /**
+     * @brief DC Bus Over-Voltage Limit (e.g., 420.0 V).
+     */
+    parameter_gt v_bus_max;
+    /**
+     * @brief AC Peak Over-Current Limit (e.g., 30.0 A).
+     */
+    parameter_gt i_ac_max;
+    /**
+     * @brief Max Controller output PU to detect divergence (e.g., 1.5).
+     */
+    parameter_gt v_ctrl_max;
+    /**
+     * @brief AC RMS Over-Voltage Limit (e.g., 260.0 V).
+     */
+    parameter_gt v_ac_rms_max;
+    /**
+     * @brief AC RMS Under-Voltage Limit (e.g., 180.0 V).
+     */
+    parameter_gt v_ac_rms_min;
+    /**
+     * @brief Nominal grid frequency (50.0 or 60.0 Hz).
+     */
+    parameter_gt freq_grid_nom;
+    /**
+     * @brief Max allowed frequency deviation (e.g., 0.5 Hz).
+     */
+    parameter_gt freq_dev_max;
+    /**
+     * @brief Max IGBT temperature in Celsius (e.g., 85.0 C).
+     */
+    parameter_gt igbt_temp_max;
+    /**
+     * @brief ADC to Ohms conversion gain for PT100/1000.
+     */
+    parameter_gt pt_adc_gain;
+    /**
+     * @brief Base resistance (100.0 or 1000.0).
+     */
+    parameter_gt pt_r0;
+    /**
+     * @brief Nominal continuous AC current for I2t.
+     */
+    parameter_gt i_ac_rated_rms;
+    /**
+     * @brief Maximum I2t thermal integral limit.
+     */
+    parameter_gt i2t_limit;
+} ctl_sinv_prot_init_t;
+
+/**
+ * @brief Deep-reset the protection manager.
+ * @details Use this during startup and after a CiA 402 FAULT_RESET (0x0080) command.
+ * Clears fault flags, debounce counters, first-fault records, and the thermal integrator.
+ *
+ * @param[in,out] prot Pointer to the protection manager.
+ */
+static inline void ctl_reset_sinv_protect(ctl_sinv_protect_t* prot)
+{
+    prot->current_status = 0;
+    prot->first_error = 0;
+    prot->active_errors = 0;
+    prot->active_warnings = 0;
+    prot->node_dc_ovp_fast.current_count = 0;
+    prot->node_dc_ovp_fast.fault_record_val = 0.0f;
+    prot->node_ac_ocp_fast.current_count = 0;
+    prot->node_ac_ocp_fast.fault_record_val = 0.0f;
+    prot->node_ctrl_diverge.current_count = 0;
+    prot->node_ctrl_diverge.fault_record_val = 0.0f;
+    prot->node_ac_ovp_rms.current_count = 0;
+    prot->node_ac_ovp_rms.fault_record_val = 0.0f;
+    prot->node_ac_uvp_rms.current_count = 0;
+    prot->node_ac_uvp_rms.fault_record_val = 0.0f;
+    prot->node_pll_freq.current_count = 0;
+    prot->node_pll_freq.fault_record_val = 0.0f;
+    prot->node_igbt_temp.current_count = 0;
+    prot->node_igbt_temp.fault_record_val = 0.0f;
+    prot->node_igbt_i2t.thermal_acc = 0.0f;
+    prot->node_igbt_i2t.fault_record_val = 0.0f;
+}
+
+/**
+ * @brief Execute the fast protection pipeline.
+ * @details Call from the control ISR; the path performs only bounded arithmetic and comparisons.
+ *
+ * @param[in,out] prot Pointer to the manager.
+ * @param[in] v_bus_inst Instantaneous DC-bus voltage in the same unit as the configured threshold.
+ * @param[in] i_ac_inst Instantaneous AC current in the same unit as the configured threshold.
+ * @param[in] ctrl_v_ref Controller voltage command used for divergence detection.
+ * @return uint32_t Active fatal-fault mask; a nonzero value requires immediate PWM shutdown.
+ */
+static inline uint32_t ctl_step_sinv_protect_fast(ctl_sinv_protect_t* prot,
+    ctrl_gt v_bus_inst,
+    ctrl_gt i_ac_inst,
+    ctrl_gt ctrl_v_ref)
+{
+    uint32_t inst_status = 0;
+    inst_status |= ctl_step_prot_single_high_peak(&prot->node_dc_ovp_fast, v_bus_inst);
+    inst_status |= ctl_step_prot_single_sym_peak(&prot->node_ac_ocp_fast, i_ac_inst);
+    inst_status |= ctl_step_prot_single_sym_peak(&prot->node_ctrl_diverge, ctrl_v_ref);
+    prot->current_status |= inst_status;
+    prot->active_errors |= inst_status & prot->error_mask;
+    prot->active_warnings |= inst_status & prot->warning_mask;
+    if (prot->active_errors != 0 && prot->first_error == 0)
+    {
+        prot->first_error = prot->active_errors;
+    }
+    return prot->active_errors;
+}
+
+/**
+ * @brief Execute the slow protection pipeline.
+ * @details Call from a background or RTOS task for RMS, temperature, and thermal calculations.
+ *
+ * @param[in,out] prot Pointer to the manager.
+ * @param[in] v_ac_rms AC RMS voltage on the protection threshold base.
+ * @param[in] pll_freq_hz Grid frequency reported by the PLL in hertz.
+ * @param[in] temp_adc_pu Temperature-sensor ADC value in raw or per-unit form.
+ * @param[in] i_ac_rms AC RMS current used by the I2t integrator.
+ */
+static inline void ctl_task_sinv_protect_slow(ctl_sinv_protect_t* prot,
+    ctrl_gt v_ac_rms,
+    ctrl_gt pll_freq_hz,
+    ctrl_gt temp_adc_pu,
+    ctrl_gt i_ac_rms)
+{
+    uint32_t task_status = 0;
+    task_status |= ctl_step_prot_single_high_peak(&prot->node_ac_ovp_rms, v_ac_rms);
+    task_status |= ctl_step_prot_single_low_snap(&prot->node_ac_uvp_rms, v_ac_rms);
+    task_status |= ctl_step_prot_window_snap(&prot->node_pll_freq, pll_freq_hz);
+    task_status |= ctl_step_prot_pt_sensor(&prot->node_igbt_temp, temp_adc_pu);
+    task_status |= ctl_step_prot_thermal_i2t(&prot->node_igbt_i2t, i_ac_rms);
+    prot->current_status |= task_status;
+    prot->active_errors |= task_status & prot->error_mask;
+    prot->active_warnings |= task_status & prot->warning_mask;
+    if (prot->active_errors != 0 && prot->first_error == 0)
+    {
+        prot->first_error = prot->active_errors;
+    }
+}
+
+/**
+ * @brief Initializes the SINV Protection Manager with smart defaults.
+ *
+ * @param[out] prot Pointer to the protection manager.
+ * @param[in] init Pointer to the configuration structure.
+ */
+static inline void ctl_init_sinv_protect(ctl_sinv_protect_t* prot, const ctl_sinv_prot_init_t* init)
+{
+    prot->error_mask = init->error_mask;
+    prot->warning_mask = init->warning_mask;
+    parameter_gt v_bus_max = (init->v_bus_max > 0.1f) ? init->v_bus_max : 420.0f;
+    parameter_gt i_ac_max = (init->i_ac_max > 0.1f) ? init->i_ac_max : 20.0f;
+    parameter_gt v_ctrl_max = (init->v_ctrl_max > 0.1f) ? init->v_ctrl_max : 1.5f;
+    parameter_gt v_ac_rms_max = (init->v_ac_rms_max > 0.1f) ? init->v_ac_rms_max : 260.0f;
+    parameter_gt v_ac_rms_min = (init->v_ac_rms_min > 0.1f) ? init->v_ac_rms_min : 180.0f;
+    parameter_gt freq_nom = (init->freq_grid_nom > 0.1f) ? init->freq_grid_nom : 50.0f;
+    parameter_gt freq_dev = (init->freq_dev_max > 0.01f) ? init->freq_dev_max : 0.5f;
+    parameter_gt temp_max = (init->igbt_temp_max > 0.1f) ? init->igbt_temp_max : 85.0f;
+    parameter_gt pt_gain = (init->pt_adc_gain > 0.001f) ? init->pt_adc_gain : 1.0f;
+    parameter_gt pt_r0 = (init->pt_r0 > 10.0f) ? init->pt_r0 : 1000.0f;
+    parameter_gt i_rated = (init->i_ac_rated_rms > 0.1f) ? init->i_ac_rated_rms : 10.0f;
+    parameter_gt i2t_limit = (init->i2t_limit > 0.1f) ? init->i2t_limit : 1000.0f;
+    ctl_init_prot_single(&prot->node_dc_ovp_fast, 0x00000002UL, v_bus_max, 2);
+    ctl_init_prot_single(&prot->node_ac_ocp_fast, 0x00000004UL, i_ac_max, 2);
+    ctl_init_prot_single(&prot->node_ctrl_diverge, 0x00000008UL, v_ctrl_max, 5);
+    ctl_init_prot_single(&prot->node_ac_ovp_rms, 0x00000010UL, v_ac_rms_max, 20);
+    ctl_init_prot_single(&prot->node_ac_uvp_rms, 0x00000020UL, v_ac_rms_min, 500);
+    ctl_init_prot_window(&prot->node_pll_freq, 0x00000040UL, freq_nom + freq_dev, freq_nom - freq_dev, 20);
+    ctl_init_prot_pt_sensor(&prot->node_igbt_temp, 0x00000080UL, temp_max, pt_gain, pt_r0, 0.00385f, 100);
+    ctl_init_prot_thermal(&prot->node_igbt_i2t, 0x00000100UL, i_rated, i2t_limit);
+    prot->node_dc_ovp_fast.is_enabled = 1;
+    prot->node_ac_ocp_fast.is_enabled = 1;
+    prot->node_ctrl_diverge.is_enabled = 1;
+    prot->node_ac_ovp_rms.is_enabled = 1;
+    prot->node_ac_uvp_rms.is_enabled = 1;
+    prot->node_pll_freq.is_enabled = 1;
+    prot->node_igbt_temp.is_enabled = 1;
+    prot->node_igbt_i2t.is_enabled = 1;
+    ctl_reset_sinv_protect(prot);
+}

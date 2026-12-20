@@ -2,11 +2,124 @@
 /**
  * @file paired_lut1d.h
  * @brief Provides a 1D look-up table (LUT) functionality for paired {x, y} data structures.
- * @details Float C profile of ctl/component/intrinsic/advance/paired_lut1d.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_paired_lut1d(), ctl_search_paired_lut1d_index(), ctl_step_interpolate_paired_lut1d()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/paired_lut1d.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/paired_lut1d.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Standard paired data point structure {x, y}.
+ * @details Memory layout is identical to custom structs like {im, alpha},
+ * allowing safe type-casting from user-defined calibration tables.
+ */
+typedef struct _tag_lut1d_pair
+{
+    /**
+     * @brief Input value (e.g., current magnitude Im).
+     */
+    ctrl_gt x;
+    /**
+     * @brief Output value (e.g., advance angle alpha).
+     */
+    ctrl_gt y;
+} ctl_lut1d_pair_t;
+
+/**
+ * @brief Data structure for a Paired 1D Look-Up Table.
+ */
+typedef struct _tag_paired_lut1d
+{
+    /**
+     * @brief The number of {x, y} pairs in the table.
+     */
+    uint32_t size;
+    /**
+     * @brief Pointer to the array of paired data.
+     */
+    const ctl_lut1d_pair_t* table;
+} ctl_paired_lut1d_t;
+
+/**
+ * @brief Performs a binary search to find the index of the lower bound for a target value.
+ * @param[in] lut Pointer to the Paired 1D LUT instance.
+ * @param[in] target The input value (x) to search for.
+ * @return int32_t The index of the grid point immediately to the left of (or equal to) the target.
+ * Returns -1 if the target is below the first element.
+ * Returns (size-2) if the target is at or above the last element.
+ */
+static inline int32_t ctl_search_paired_lut1d_index(const ctl_paired_lut1d_t* lut, ctrl_gt target)
+{
+    int32_t left = 0;
+    int32_t right = (int32_t)lut->size - 1;
+    if (target < lut->table[0].x)
+        return -1;
+    if (target >= lut->table[right].x)
+        return right;
+    while (left <= right)
+    {
+        int32_t mid = left + (right - left) / 2;
+        if (lut->table[mid].x > target)
+        {
+            right = mid - 1;
+        }
+        else
+        {
+            left = mid + 1;
+        }
+    }
+    return right;
+}
+
+/**
+ * @brief Performs 1D linear interpolation on paired data.
+ * @param[in] lut Pointer to the Paired 1D LUT instance.
+ * @param[in] target The input x-value at which to interpolate.
+ * @return ctrl_gt The interpolated y-value.
+ */
+static inline ctrl_gt ctl_step_interpolate_paired_lut1d(const ctl_paired_lut1d_t* lut, ctrl_gt target)
+{
+    int32_t index = ctl_search_paired_lut1d_index(lut, target);
+    if (index < 0)
+    {
+        return lut->table[0].y;
+    }
+    if ((uint32_t)index >= lut->size - 1)
+    {
+        return lut->table[lut->size - 1].y;
+    }
+    ctrl_gt x0 = lut->table[index].x;
+    ctrl_gt y0 = lut->table[index].y;
+    ctrl_gt x1 = lut->table[index + 1].x;
+    ctrl_gt y1 = lut->table[index + 1].y;
+    ctrl_gt dx = x1 - x0;
+    ctrl_gt dy = y1 - y0;
+    if (dx == 0.0f)
+    {
+        return y0;
+    }
+    ctrl_gt delta_x = target - x0;
+    ctrl_gt slope = dy / dx;
+    ctrl_gt delta_y = slope * delta_x;
+    return y0 + delta_y;
+}
+
+/**
+ * @brief Initializes a Paired 1D Look-Up Table.
+ * @param[out] lut Pointer to the Paired 1D LUT instance.
+ * @param[in] table Pointer to the array of {x, y} structured data.
+ * @param[in] size The number of elements in the table array.
+ */
+static inline void ctl_init_paired_lut1d(ctl_paired_lut1d_t* lut, const ctl_lut1d_pair_t* table, uint32_t size)
+{
+    if (table != NULL && size > 0)
+    {
+        lut->table = table;
+        lut->size = size;
+    }
+    else
+    {
+        lut->table = NULL;
+        lut->size = 0;
+    }
+}

@@ -2,11 +2,61 @@
 /**
  * @file voltage_calculator.h
  * @brief A module to calculate phase voltages based on DC bus voltage and PWM duty cycles.
- * @details Float C profile of ctl/component/motor_control/basic/voltage_calculator.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_step_voltage_calculator()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/basic/voltage_calculator.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/basic/voltage_calculator.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the voltage calculator.
+ */
+typedef struct _tag_voltage_calculator
+{
+    /**
+     * @brief Input: DC bus voltage, in per-unit (p.u.).
+     */
+    ctrl_gt ubus;
+    /**
+     * @brief Input: Reference SVPWM modulation signals for each phase.
+     */
+    ctl_vector3_t svpwm_uabc;
+    /**
+     * @brief Output: Calculated voltage in the stationary alpha-axis.
+     */
+    ctrl_gt u_alpha;
+    /**
+     * @brief Output: Calculated voltage in the stationary beta-axis.
+     */
+    ctrl_gt u_beta;
+    /**
+     * @brief Output: Calculated three-phase voltages (Ua, Ub, Uc).
+     */
+    ctl_vector3_t uabc;
+} ctl_volt_calculate_t;
+
+/**
+ * @brief Calculates Uabc and Ualpha/Ubeta from DC bus voltage and SVPWM duty cycles.
+ *
+ * This function reconstructs the applied phase voltages based on the SVPWM modulation
+ * signals and the measured DC bus voltage. It then performs a Clarke transformation
+ * to obtain the alpha and beta components.
+ *
+ * @param[in,out] volt_calc Pointer to the voltage calculator structure. The function
+ * reads `ubus` and `svpwm_uabc` and writes the results to `uabc`, `u_alpha`, and `u_beta`.
+ * NOTE: The original function passed the struct by value, which was a critical error.
+ * It has been corrected to pass by pointer.
+ */
+static inline void ctl_step_voltage_calculator(ctl_volt_calculate_t* volt_calc)
+{
+    ctrl_gt temp = volt_calc->ubus * 0.577350269189625764509148780502f;
+    volt_calc->uabc.dat[phase_U] = temp * (((float)volt_calc->svpwm_uabc.dat[phase_U] * 2.0f) -
+                                              volt_calc->svpwm_uabc.dat[phase_V] - volt_calc->svpwm_uabc.dat[phase_W]);
+    volt_calc->uabc.dat[phase_V] = temp * (((float)volt_calc->svpwm_uabc.dat[phase_V] * 2.0f) -
+                                              volt_calc->svpwm_uabc.dat[phase_U] - volt_calc->svpwm_uabc.dat[phase_W]);
+    volt_calc->uabc.dat[phase_W] = temp * (((float)volt_calc->svpwm_uabc.dat[phase_W] * 2.0f) -
+                                              volt_calc->svpwm_uabc.dat[phase_V] - volt_calc->svpwm_uabc.dat[phase_U]);
+    volt_calc->u_alpha = volt_calc->uabc.dat[phase_U];
+    volt_calc->u_beta = (volt_calc->uabc.dat[phase_U] + ((float)volt_calc->uabc.dat[phase_V] * 2.0f)) *
+                        0.577350269189625764509148780502f;
+}

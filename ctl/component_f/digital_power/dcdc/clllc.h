@@ -2,11 +2,270 @@
 /**
  * @file clllc.h
  * @brief Bidirectional CLLLC/DAB plant blueprint and four-leg modulator.
- * @details Float C profile of ctl/component/digital_power/dcdc/clllc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_dcdc_blueprint_clllc_parallel(), ctl_init_clllc_modulator(), ctl_step_clllc_modulator()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/dcdc/clllc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/dcdc/clllc.h>
+#include "../../detail/control_math.h"
+#include "../../interface/adv_pwm_channel.h"
+#include "dcdc_core.h"
+
+/**
+ * @brief Resonant tank data, conversion bases and control design limits.
+ */
+typedef struct _tag_ctl_clllc_hardware
+{
+    /**
+     * @brief Nominal control execution rate (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Series resonance (Hz).
+     */
+    parameter_gt f_res_hz;
+    /**
+     * @brief Minimum switching frequency in Hz.
+     */
+    parameter_gt f_sw_min_hz;
+    /**
+     * @brief Maximum switching frequency in Hz.
+     */
+    parameter_gt f_sw_max_hz;
+    /**
+     * @brief Magnetizing inductance in H.
+     */
+    parameter_gt lm_h;
+    /**
+     * @brief Primary resonant inductance in H.
+     */
+    parameter_gt lr_primary_h;
+    /**
+     * @brief Secondary resonant inductance in H.
+     */
+    parameter_gt lr_secondary_h;
+    /**
+     * @brief Primary resonant capacitance in F.
+     */
+    parameter_gt cr_primary_f;
+    /**
+     * @brief Secondary resonant capacitance in F.
+     */
+    parameter_gt cr_secondary_f;
+    /**
+     * @brief Ns/Np.
+     */
+    parameter_gt transformer_ratio;
+    /**
+     * @brief Output filter capacitance in F.
+     */
+    parameter_gt c_out_f;
+    /**
+     * @brief Minimum load resistance in ohms.
+     */
+    parameter_gt r_load_min_ohm;
+    /**
+     * @brief Series loss resistance of the resonant tank in ohms.
+     */
+    parameter_gt tank_esr_ohm;
+    /**
+     * @brief Voltage base in V.
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base current in A.
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Voltage reference slew rate in p.u. per second.
+     */
+    parameter_gt slope_v_pu_s;
+    /**
+     * @brief Current reference slew rate in p.u. per second.
+     */
+    parameter_gt slope_i_pu_s;
+    /**
+     * @brief Current-loop crossover frequency in Hz.
+     */
+    parameter_gt fc_current_loop;
+    /**
+     * @brief Voltage-loop crossover frequency in Hz.
+     */
+    parameter_gt fc_voltage_loop;
+    /**
+     * @brief Upper reference current bound in p.u.
+     */
+    ctrl_gt i_limit_max;
+    /**
+     * @brief Lower reference current bound in p.u.
+     */
+    ctrl_gt i_limit_min;
+    /**
+     * @brief Upper signed modulation limit in p.u.
+     */
+    ctrl_gt modulation_max;
+    /**
+     * @brief Lower signed modulation limit in p.u.
+     */
+    ctrl_gt modulation_min;
+} ctl_clllc_hardware_t;
+
+/**
+ * @brief CLLLC modulator data and operating state.
+ */
+typedef struct _tag_clllc_modulator
+{
+    /**
+     * @brief Primary A/B, then secondary A/B logical legs.
+     */
+    adv_pwm_channel_t leg[4];
+    /**
+     * @brief Clock driving the PWM timer in Hz.
+     */
+    parameter_gt timer_clock_hz;
+    /**
+     * @brief Nominal switching frequency in Hz.
+     */
+    parameter_gt f_nominal_hz;
+    /**
+     * @brief Minimum switching frequency in Hz.
+     */
+    parameter_gt f_min_hz;
+    /**
+     * @brief Maximum switching frequency in Hz.
+     */
+    parameter_gt f_max_hz;
+    /**
+     * @brief Minimum switching frequency divided by nominal frequency.
+     */
+    ctrl_gt f_min_pu;
+    /**
+     * @brief Maximum switching frequency divided by nominal frequency.
+     */
+    ctrl_gt f_max_pu;
+    /**
+     * @brief Dead time as a fraction of the nominal switching period.
+     */
+    ctrl_gt deadband_pu;
+    /**
+     * @brief Maximum phase shift as a fraction of a cycle.
+     */
+    ctrl_gt max_phase_shift_pu;
+} clllc_modulator_t;
+
+/**
+ * @brief Initialize the CLLLC modulator.
+ * @param[out] mod CLLLC modulator instance.
+ * @param[in] timer_clock_hz Clock driving the PWM timer in Hz.
+ * @param[in] f_nominal_hz Nominal switching frequency in Hz.
+ * @param[in] f_min_hz Lower switching-frequency bound in Hz.
+ * @param[in] f_max_hz Upper switching-frequency bound in Hz.
+ * @param[in] deadband_s Dead time in seconds.
+ * @param[in] max_phase_shift_pu Maximum phase shift as a fraction of a cycle.
+ */
+static inline void ctl_init_clllc_modulator(clllc_modulator_t* mod,
+    parameter_gt timer_clock_hz,
+    parameter_gt f_nominal_hz,
+    parameter_gt f_min_hz,
+    parameter_gt f_max_hz,
+    parameter_gt deadband_s,
+    ctrl_gt max_phase_shift_pu)
+{
+    int i;
+    pwm_gt nominal_period = (pwm_gt)(timer_clock_hz / f_nominal_hz);
+    for (i = 0; i < 4; ++i)
+        ctl_init_adv_pwm_channel(&mod->leg[i], nominal_period);
+    mod->timer_clock_hz = timer_clock_hz;
+    mod->f_nominal_hz = f_nominal_hz;
+    mod->f_min_hz = f_min_hz;
+    mod->f_max_hz = f_max_hz;
+    mod->f_min_pu = f_min_hz / f_nominal_hz;
+    mod->f_max_pu = f_max_hz / f_nominal_hz;
+    mod->deadband_pu = deadband_s * f_nominal_hz;
+    mod->max_phase_shift_pu = max_phase_shift_pu;
+}
+
+/**
+ * @brief Convert a signed formal command into joint frequency/phase modulation.
+ * @details Command magnitude moves the switching frequency from fmax toward
+ * fmin, while command sign and magnitude set the secondary-bridge phase shift.
+ * Reversing the sign therefore reverses the requested power-flow direction
+ * without abandoning frequency control.  The physical sign is selected by the
+ * SDPE logical-leg ordering so a wiring change does not require an algorithm edit.
+ * @param[in,out] mod CLLLC modulator instance.
+ * @param[in] formal_cmd Signed modulation request in [-1, 1]. Sign selects secondary phase direction.
+ */
+static inline void ctl_step_clllc_modulator(clllc_modulator_t* mod, ctrl_gt formal_cmd)
+{
+    ctrl_gt mag = abs_static_inline(formal_cmd);
+    ctrl_gt period_pu;
+    ctrl_gt secondary_phase;
+    ctrl_gt f_cmd_pu;
+    adv_pwm_ift cmd;
+    mag = saturation_static_inline(mag, 1.0f, 0.0f);
+    f_cmd_pu = mod->f_max_pu - (mag * (mod->f_max_pu - mod->f_min_pu));
+    secondary_phase = formal_cmd * mod->max_phase_shift_pu;
+    period_pu = 1.0f / f_cmd_pu;
+    cmd.period = period_pu;
+    cmd.duty = 0.5f;
+    cmd.deadband = mod->deadband_pu / period_pu;
+    cmd.phase = 0.0f;
+    ctl_step_adv_pwm_channel(&mod->leg[0], &cmd);
+    cmd.phase = 0.5f;
+    ctl_step_adv_pwm_channel(&mod->leg[1], &cmd);
+    cmd.phase = secondary_phase;
+    ctl_step_adv_pwm_channel(&mod->leg[2], &cmd);
+    cmd.phase = secondary_phase + 0.5f;
+    ctl_step_adv_pwm_channel(&mod->leg[3], &cmd);
+}
+
+/**
+ * @brief Apply the design ceiling to the requested CLLLC loop crossover.
+ * @param[in] requested Requested loop crossover frequency in Hz.
+ * @param[in] limit Upper bound on loop crossover in Hz.
+ * @return Requested frequency in Hz when positive and within the ceiling, otherwise the ceiling.
+ */
+static inline parameter_gt clllc_limit_fc(parameter_gt requested, parameter_gt limit)
+{
+    if (requested <= 0.0f || requested > limit)
+        return limit;
+    return requested;
+}
+
+/**
+ * @brief Populate DCDC Core PI/filter settings from the physical resonant tank.
+ * @param[out] init_config Destination for the parallel-loop gains and filter settings.
+ * @param[in] hw Resonant tank parameters, control rate and operating bounds.
+ */
+static inline void ctl_dcdc_blueprint_clllc_parallel(ctl_dcdc_core_init_t* init_config, const ctl_clllc_hardware_t* hw)
+{
+    parameter_gt lr_eq;
+    parameter_gt fc_i;
+    parameter_gt fc_v;
+    parameter_gt req_reflected;
+    assert(init_config != NULL && hw != NULL);
+    assert(hw->fs > 0.0f && hw->f_res_hz > 0.0f);
+    assert(hw->lr_primary_h > 0.0f && hw->c_out_f > 0.0f);
+    assert(hw->v_base > 0.0f && hw->i_base > 0.0f);
+    lr_eq = hw->lr_primary_h + hw->lr_secondary_h / (hw->transformer_ratio * hw->transformer_ratio);
+    req_reflected = hw->r_load_min_ohm / (hw->transformer_ratio * hw->transformer_ratio);
+    fc_i = clllc_limit_fc(hw->fc_current_loop,
+        (hw->f_res_hz * 0.1f < hw->fs * 0.1f) ? hw->f_res_hz * 0.1f : hw->fs * 0.1f);
+    fc_v = clllc_limit_fc(hw->fc_voltage_loop, fc_i * 0.1f);
+    init_config->fs = hw->fs;
+    init_config->fc_v_in = clllc_limit_fc(fc_i * 5.0f, hw->fs * 0.45f);
+    init_config->fc_v_out = clllc_limit_fc(fc_v * 10.0f, hw->fs * 0.45f);
+    init_config->fc_i_L = clllc_limit_fc(fc_i * 5.0f, hw->fs * 0.45f);
+    init_config->fc_i_load = init_config->fc_i_L;
+    init_config->slope_v_pu_s = hw->slope_v_pu_s;
+    init_config->slope_i_pu_s = hw->slope_i_pu_s;
+    init_config->i_kp = 6.283185307179586476925286766559f * fc_i * lr_eq * (hw->i_base / hw->v_base);
+    init_config->i_ki = (hw->tank_esr_ohm + req_reflected) / lr_eq;
+    init_config->i_kd = 0.0f;
+    init_config->i_out_max = hw->modulation_max;
+    init_config->i_out_min = hw->modulation_min;
+    init_config->v_kp = 6.283185307179586476925286766559f * fc_v * hw->c_out_f * (hw->v_base / hw->i_base);
+    init_config->v_ki = 1.0f / (hw->r_load_min_ohm * hw->c_out_f);
+    init_config->v_kd = 0.0f;
+    init_config->v_out_max = hw->i_limit_max;
+    init_config->v_out_min = hw->i_limit_min;
+}

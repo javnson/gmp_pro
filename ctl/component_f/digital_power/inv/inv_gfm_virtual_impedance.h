@@ -2,13 +2,169 @@
 /**
  * @file inv_gfm_virtual_impedance.h
  * @brief Grid-forming d-q virtual impedance correction and voltage limits.
- * @details Float C profile of ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_inv_gfm_virtual_impedance(), ctl_attach_inv_gfm_virtual_impedance(), ctl_set_inv_gfm_virtual_impedance_base()
- * @see ctl_clear_inv_gfm_virtual_impedance(), ctl_enable_inv_gfm_virtual_impedance(), ctl_disable_inv_gfm_virtual_impedance()
- * @see ctl_step_inv_gfm_virtual_impedance()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Runtime d-q current input and impedance-corrected voltage request.
+ */
+typedef struct _tag_inv_gfm_virtual_impedance
+{
+    /**
+     * @brief Measured d-q output current in p.u.
+     */
+    ctl_vector2_t* idq;
+    /**
+     * @brief Uncompensated d-q voltage command in p.u.
+     */
+    ctl_vector2_t vdq_base;
+    /**
+     * @brief Generated d-q voltage reference in p.u.
+     */
+    ctl_vector2_t vdq_ref;
+    /**
+     * @brief Nonnegative virtual series resistance in p.u.
+     */
+    ctrl_gt resistance_pu;
+    /**
+     * @brief Virtual series reactance in p.u.
+     */
+    ctrl_gt reactance_pu;
+    /**
+     * @brief Voltage vector magnitude limit in p.u. Zero disables the limit.
+     */
+    ctrl_gt voltage_limit;
+    /**
+     * @brief Nonzero enables the control action.
+     */
+    fast_gt flag_enable;
+} inv_gfm_virtual_impedance_t;
+
+/**
+ * @brief Series impedance and output magnitude limit.
+ */
+typedef struct _tag_inv_gfm_virtual_impedance_init
+{
+    /**
+     * @brief Nonnegative virtual series resistance in p.u.
+     */
+    parameter_gt resistance_pu;
+    /**
+     * @brief Virtual series reactance in p.u.
+     */
+    parameter_gt reactance_pu;
+    /**
+     * @brief Voltage vector magnitude limit in p.u. Zero disables the limit.
+     */
+    parameter_gt voltage_limit;
+} inv_gfm_virtual_impedance_init_t;
+
+/**
+ * @brief Bind the inverter output current in the voltage reference frame.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
+ */
+static inline void ctl_attach_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance, ctl_vector2_t* idq)
+{
+    assert(impedance);
+    impedance->idq = idq;
+}
+
+/**
+ * @brief Store the d-q voltage command before the virtual drop.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ * @param[in] vd d-axis voltage command in p.u.
+ * @param[in] vq q-axis voltage command in p.u.
+ */
+static inline void ctl_set_inv_gfm_virtual_impedance_base(inv_gfm_virtual_impedance_t* impedance,
+    ctrl_gt vd,
+    ctrl_gt vq)
+{
+    impedance->vdq_base.dat[phase_d] = vd;
+    impedance->vdq_base.dat[phase_q] = vq;
+}
+
+/**
+ * @brief Restore the unmodified base voltage without erasing its reference.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ */
+static inline void ctl_clear_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
+{
+    ctl_vector2_copy(&impedance->vdq_ref, &impedance->vdq_base);
+}
+
+/**
+ * @brief Subtract the complex impedance drop on subsequent samples.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ */
+static inline void ctl_enable_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
+{
+    impedance->flag_enable = 1;
+}
+
+/**
+ * @brief Bypass the impedance drop while retaining the output magnitude limit.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ */
+static inline void ctl_disable_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
+{
+    impedance->flag_enable = 0;
+}
+
+/**
+ * @brief Calculate the d-q voltage request once per sample, then apply the magnitude bound.
+ * @details Supply current in the same frame as the base voltage even in bypass. The enabled calculation is Vref
+ * = Vbase - (R + jX) I. A positive voltage_limit bounds the vector in either mode.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ */
+static inline void ctl_step_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
+{
+    ctrl_gt magnitude_sq;
+    ctrl_gt scale;
+    assert(impedance);
+    assert(impedance->idq);
+    if (impedance->flag_enable)
+    {
+        impedance->vdq_ref.dat[phase_d] = impedance->vdq_base.dat[phase_d] -
+                                          (impedance->resistance_pu * impedance->idq->dat[phase_d]) +
+                                          (impedance->reactance_pu * impedance->idq->dat[phase_q]);
+        impedance->vdq_ref.dat[phase_q] = impedance->vdq_base.dat[phase_q] -
+                                          (impedance->resistance_pu * impedance->idq->dat[phase_q]) -
+                                          (impedance->reactance_pu * impedance->idq->dat[phase_d]);
+    }
+    else
+    {
+        ctl_vector2_copy(&impedance->vdq_ref, &impedance->vdq_base);
+    }
+    magnitude_sq = ctl_vector2_mag_sq(&impedance->vdq_ref);
+    if ((impedance->voltage_limit > 0) && (magnitude_sq > (impedance->voltage_limit * impedance->voltage_limit)))
+    {
+        scale = impedance->voltage_limit / sqrtf(magnitude_sq);
+        impedance->vdq_ref.dat[phase_d] = (float)impedance->vdq_ref.dat[phase_d] * scale;
+        impedance->vdq_ref.dat[phase_q] = (float)impedance->vdq_ref.dat[phase_q] * scale;
+    }
+}
+
+/**
+ * @brief Configure the d-q impedance and optional magnitude limit with voltage-drop correction disabled.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ * @param[in] init Virtual resistance, reactance and voltage limit in p.u.
+ */
+static inline void ctl_init_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance,
+    const inv_gfm_virtual_impedance_init_t* init)
+{
+    assert(impedance);
+    assert(init);
+    assert(init->resistance_pu >= 0.0f);
+    assert(init->voltage_limit >= 0.0f);
+    impedance->idq = NULL;
+    impedance->resistance_pu = init->resistance_pu;
+    impedance->reactance_pu = init->reactance_pu;
+    impedance->voltage_limit = init->voltage_limit;
+    ctl_vector2_clear(&impedance->vdq_base);
+    ctl_vector2_clear(&impedance->vdq_ref);
+    impedance->flag_enable = 0;
+}

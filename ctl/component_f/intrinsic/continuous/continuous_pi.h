@@ -2,14 +2,209 @@
 /**
  * @file continuous_pi.h
  * @brief Provides implementations for continuous-form discrete PI and IP controllers.
- * @details Float C profile of ctl/component/intrinsic/continuous/continuous_pi.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pi_Tmode(), ctl_init_pi(), ctl_step_pi_par()
- * @see ctl_step_pi_ser(), ctl_step_ip_par(), ctl_step_ip_ser()
- * @see ctl_clear_pi(), ctl_set_pi_limit(), ctl_set_pi_int_limit()
- * @see ctl_set_pi_integrator()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/continuous/continuous_pi.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/continuous/continuous_pi.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for a standard parallel or series PI/IP controller.
+ */
+typedef struct _tag_pi_regular_t
+{
+    /**
+     * @brief Proportional gain coefficient.
+     */
+    ctrl_gt kp;
+    /**
+     * @brief Integral gain coefficient.
+     */
+    ctrl_gt ki;
+    /**
+     * @brief Maximum output limit.
+     */
+    ctrl_gt out_max;
+    /**
+     * @brief Minimum output limit.
+     */
+    ctrl_gt out_min;
+    /**
+     * @brief Maximum integrator limit.
+     */
+    ctrl_gt integral_max;
+    /**
+     * @brief Minimum integrator limit.
+     */
+    ctrl_gt integral_min;
+    /**
+     * @brief Current P term.
+     */
+    ctrl_gt p_term;
+    /**
+     * @brief Current I term (integrator accumulator).
+     */
+    ctrl_gt i_term;
+    /**
+     * @brief The current controller output.
+     */
+    ctrl_gt out;
+} ctl_pi_t;
+
+/**
+ * @brief Executes one step of the parallel-form PI controller.
+ * @details Math: U = Kp*e + Ki*sum(e)
+ * @param[in,out] hpi Pointer to the PI controller instance.
+ * @param[in] input The current input error, e(n).
+ * @return ctrl_gt The calculated saturated controller output.
+ */
+static inline ctrl_gt ctl_step_pi_par(ctl_pi_t* hpi, ctrl_gt input)
+{
+    hpi->p_term = input * hpi->kp;
+    hpi->i_term = saturation_static_inline(hpi->i_term + (input * hpi->ki), hpi->integral_max, hpi->integral_min);
+    hpi->out = saturation_static_inline(hpi->p_term + hpi->i_term, hpi->out_max, hpi->out_min);
+    return hpi->out;
+}
+
+/**
+ * @brief Executes one step of the series-form (ideal) PI controller.
+ * @details Math: U = Kp * [ e + 1/Ti * sum(e) ]
+ * @param[in,out] hpi Pointer to the PI controller instance.
+ * @param[in] input The current input error, e(n).
+ * @return ctrl_gt The calculated saturated controller output.
+ */
+static inline ctrl_gt ctl_step_pi_ser(ctl_pi_t* hpi, ctrl_gt input)
+{
+    hpi->p_term = input * hpi->kp;
+    hpi->i_term = saturation_static_inline(hpi->i_term + (hpi->p_term * hpi->ki), hpi->integral_max, hpi->integral_min);
+    hpi->out = saturation_static_inline(hpi->p_term + hpi->i_term, hpi->out_max, hpi->out_min);
+    return hpi->out;
+}
+
+/**
+ * @brief Executes one step of the parallel-form IP controller.
+ * @details P term acts on -feedback, I term acts on error.
+ * Prevents overshoot during setpoint changes.
+ * @param[in,out] hpi Pointer to the PI controller instance.
+ * @param[in] target The target reference value.
+ * @param[in] feedback The current actual feedback value.
+ * @return ctrl_gt The calculated saturated controller output.
+ */
+static inline ctrl_gt ctl_step_ip_par(ctl_pi_t* hpi, ctrl_gt target, ctrl_gt feedback)
+{
+    ctrl_gt err = target - feedback;
+    hpi->p_term = (-feedback) * hpi->kp;
+    hpi->i_term = saturation_static_inline(hpi->i_term + (err * hpi->ki), hpi->integral_max, hpi->integral_min);
+    hpi->out = saturation_static_inline(hpi->p_term + hpi->i_term, hpi->out_max, hpi->out_min);
+    return hpi->out;
+}
+
+/**
+ * @brief Executes one step of the series-form (ideal) IP controller.
+ * @details P term acts on -feedback, I term acts on error and is scaled by Kp.
+ * @param[in,out] hpi Pointer to the PI controller instance.
+ * @param[in] target The target reference value.
+ * @param[in] feedback The current actual feedback value.
+ * @return ctrl_gt The calculated saturated controller output.
+ */
+static inline ctrl_gt ctl_step_ip_ser(ctl_pi_t* hpi, ctrl_gt target, ctrl_gt feedback)
+{
+    ctrl_gt err = target - feedback;
+    hpi->p_term = (-feedback) * hpi->kp;
+    ctrl_gt err_scaled = err * hpi->kp;
+    hpi->i_term = saturation_static_inline(hpi->i_term + (err_scaled * hpi->ki), hpi->integral_max, hpi->integral_min);
+    hpi->out = saturation_static_inline(hpi->p_term + hpi->i_term, hpi->out_max, hpi->out_min);
+    return hpi->out;
+}
+
+/**
+ * @brief Clears the internal states of the PI controller.
+ * @param[out] hpi Pointer to the PI controller instance.
+ */
+static inline void ctl_clear_pi(ctl_pi_t* hpi)
+{
+    hpi->p_term = 0.0f;
+    hpi->i_term = 0.0f;
+    hpi->out = 0.0f;
+}
+
+/**
+ * @brief Set PI controller output limits.
+ * @param[in,out] hpi PI instance.
+ * @param[in] limit_max Upper clamp in output units.
+ * @param[in] limit_min Lower clamp in output units.
+ */
+static inline void ctl_set_pi_limit(ctl_pi_t* hpi, ctrl_gt limit_max, ctrl_gt limit_min)
+{
+    hpi->out_max = limit_max;
+    hpi->out_min = limit_min;
+}
+
+/**
+ * @brief Set PI controller integral limits.
+ * @param[in,out] hpi PI instance.
+ * @param[in] limit_max Upper clamp in output units.
+ * @param[in] limit_min Lower clamp in output units.
+ */
+static inline void ctl_set_pi_int_limit(ctl_pi_t* hpi, ctrl_gt limit_max, ctrl_gt limit_min)
+{
+    hpi->integral_max = limit_max;
+    hpi->integral_min = limit_min;
+}
+
+/**
+ * @brief Force the integrator state to a specific value.
+ * @param[in,out] hpi PI instance.
+ * @param[in] integrator Integral contribution in output units.
+ */
+static inline void ctl_set_pi_integrator(ctl_pi_t* hpi, ctrl_gt integrator)
+{
+    hpi->i_term = integrator;
+}
+
+/**
+ * @brief Initializes a series-form PI controller using time constants.
+ * @details Calculates ki = 1 / (fs * Ti). The Kp scaling is handled in the step function.
+ * @param[out] hpi Pointer to the PI controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] Ti Integral time constant (seconds).
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_pi_Tmode(ctl_pi_t* hpi, parameter_gt kp, parameter_gt Ti, parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    hpi->kp = kp;
+    if (Ti <= 0.000001f)
+    {
+        hpi->ki = 0.0f;
+    }
+    else
+    {
+        hpi->ki = 1.0f / (fs * Ti);
+    }
+    hpi->out_min = -1.0f;
+    hpi->out_max = 1.0f;
+    hpi->integral_min = -0.8f;
+    hpi->integral_max = 0.8f;
+    ctl_clear_pi(hpi);
+}
+
+/**
+ * @brief Initializes a parallel-form PI controller using direct gains.
+ * @details Calculates ki = Ki / fs.
+ * @param[out] hpi Pointer to the PI controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] ki Integral gain.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_pi(ctl_pi_t* hpi, parameter_gt kp, parameter_gt ki, parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    hpi->kp = kp;
+    hpi->ki = ki / fs;
+    hpi->out_min = -1.0f;
+    hpi->out_max = 1.0f;
+    hpi->integral_min = -0.8f;
+    hpi->integral_max = 0.8f;
+    ctl_clear_pi(hpi);
+}

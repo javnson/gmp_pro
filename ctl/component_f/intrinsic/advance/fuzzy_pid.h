@@ -2,11 +2,156 @@
 /**
  * @file fuzzy_pid.h
  * @brief Provides a Fuzzy Logic PID controller with LUT-based parameter tuning.
- * @details Float C profile of ctl/component/intrinsic/advance/fuzzy_pid.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_fuzzy_pid(), ctl_clear_fuzzy_pid(), ctl_step_fuzzy_pid()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/fuzzy_pid.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/fuzzy_pid.h>
+#include "../../detail/control_math.h"
+#include "../continuous/continuous_pid.h"
+#include "surf_search.h"
+
+/**
+ * @brief Data structure for the Fuzzy PID controller.
+ */
+typedef struct _tag_fuzzy_pid_t
+{
+    /**
+     * @brief The underlying standard PID controller.
+     */
+    ctl_pid_t pid;
+    /**
+     * @brief The base proportional gain.
+     */
+    ctrl_gt base_kp;
+    /**
+     * @brief The base integral time constant.
+     */
+    ctrl_gt base_ki;
+    /**
+     * @brief The base derivative time constant.
+     */
+    ctrl_gt base_kd;
+    /**
+     * @brief 2D LUT for delta_Kp adjustments.
+     */
+    ctl_lut2d_t d_kp_lut;
+    /**
+     * @brief 2D LUT for delta_Ki adjustments.
+     */
+    ctl_lut2d_t d_ki_lut;
+    /**
+     * @brief 2D LUT for delta_Kd adjustments.
+     */
+    ctl_lut2d_t d_kd_lut;
+    /**
+     * @brief Quantization factor for the error input.
+     */
+    ctrl_gt e_q_factor;
+    /**
+     * @brief Quantization factor for the change-in-error input.
+     */
+    ctrl_gt ec_q_factor;
+    /**
+     * @brief Stores the previous error for calculating the change in error.
+     */
+    ctrl_gt last_error;
+    /**
+     * @brief fs in ctrl_gt, for scaling d_kd
+     */
+    ctrl_gt fs_ctrl;
+    /**
+     * @brief The sampling frequency of the controller.
+     */
+    ctrl_gt inv_fs_ctrl;
+} ctl_fuzzy_pid_t;
+
+/**
+ * @brief Clears the internal states of the Fuzzy PID controller.
+ * @param[out] fp Pointer to the Fuzzy PID instance.
+ */
+static inline void ctl_clear_fuzzy_pid(ctl_fuzzy_pid_t* fp)
+{
+    ctl_clear_pid(&fp->pid);
+    fp->last_error = 0;
+}
+
+/**
+ * @brief Executes one step of the fuzzy PID controller.
+ * @details Input scaling is precomputed during initialization. The selected scalar type determines the arithmetic.
+ * @param[in,out] fp Fuzzy PID instance.
+ * @param[in] target Reference for this control sample.
+ * @param[in] feedback Measured output on the same scale as the reference.
+ * @return Controller output after the fuzzy gain adjustment.
+ */
+static inline ctrl_gt ctl_step_fuzzy_pid(ctl_fuzzy_pid_t* fp, ctrl_gt target, ctrl_gt feedback)
+{
+    ctrl_gt error = target - feedback;
+    ctrl_gt error_change = error - fp->last_error;
+    fp->last_error = error;
+    ctrl_gt e_quantized = error * fp->e_q_factor;
+    ctrl_gt ec_quantized = error_change * fp->ec_q_factor;
+    ctrl_gt d_kp = ctl_step_interpolate_lut2d(&fp->d_kp_lut, e_quantized, ec_quantized);
+    ctrl_gt d_ki = ctl_step_interpolate_lut2d(&fp->d_ki_lut, e_quantized, ec_quantized);
+    ctrl_gt d_kd = ctl_step_interpolate_lut2d(&fp->d_kd_lut, e_quantized, ec_quantized);
+    fp->pid.kp = fp->base_kp + d_kp;
+    fp->pid.ki = fp->base_ki + (d_ki * fp->inv_fs_ctrl);
+    fp->pid.kd = fp->base_kd + (d_kd * fp->fs_ctrl);
+    ctrl_gt zero_ctrl = 0.0f;
+    if (fp->pid.kp < zero_ctrl)
+        fp->pid.kp = zero_ctrl;
+    if (fp->pid.ki < zero_ctrl)
+        fp->pid.ki = zero_ctrl;
+    if (fp->pid.kd < zero_ctrl)
+        fp->pid.kd = zero_ctrl;
+    return ctl_step_pid_par(&fp->pid, error);
+}
+
+/**
+ * @brief Initializes the Fuzzy PID controller.
+ * @param[out] fp Pointer to the Fuzzy PID instance.
+ * @param[in] base_kp The base proportional gain.
+ * @param[in] base_ti The base integral time constant (in seconds).
+ * @param[in] base_td The base derivative time constant (in seconds).
+ * @param[in] sat_max Maximum output saturation limit for the PID.
+ * @param[in] sat_min Minimum output saturation limit for the PID.
+ * @param[in] e_q_factor Quantization factor to scale the error before LUT lookup.
+ * @param[in] ec_q_factor Quantization factor to scale the change-in-error before LUT lookup.
+ * @param[in] d_kp_lut A fully initialized 2D LUT for delta_Kp.
+ * @param[in] d_ki_lut A fully initialized 2D LUT for delta_Ki.
+ * @param[in] d_kd_lut A fully initialized 2D LUT for delta_Kd.
+ * @param[in] fs The sampling frequency (Hz).
+ */
+static inline void ctl_init_fuzzy_pid(ctl_fuzzy_pid_t* fp,
+    parameter_gt base_kp,
+    parameter_gt base_ti,
+    parameter_gt base_td,
+    ctrl_gt sat_max,
+    ctrl_gt sat_min,
+    parameter_gt e_q_factor,
+    parameter_gt ec_q_factor,
+    ctl_lut2d_t d_kp_lut,
+    ctl_lut2d_t d_ki_lut,
+    ctl_lut2d_t d_kd_lut,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    parameter_gt base_ki = 0.0f;
+    if (base_ti > 1.0e-12f)
+    {
+        base_ki = base_kp / base_ti;
+    }
+    parameter_gt base_kd = base_kp * base_td;
+    fp->base_kp = base_kp;
+    fp->base_ki = base_ki / fs;
+    fp->base_kd = base_kd * fs;
+    fp->inv_fs_ctrl = 1.0f / fs;
+    fp->fs_ctrl = fs;
+    fp->e_q_factor = e_q_factor;
+    fp->ec_q_factor = ec_q_factor;
+    fp->last_error = 0.0f;
+    fp->d_kp_lut = d_kp_lut;
+    fp->d_ki_lut = d_ki_lut;
+    fp->d_kd_lut = d_kd_lut;
+    ctl_init_pid(&fp->pid, base_kp, base_ki, base_kd, fs);
+    ctl_set_pid_limit(&fp->pid, sat_max, sat_min);
+}

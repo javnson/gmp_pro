@@ -31,7 +31,8 @@ def _normalize(text):
 def _header_terms(root, patterns):
     """Index local CTL headers only. Never traverse external macro paths."""
     for pattern in patterns:
-        if not pattern.startswith((LOCATION + "ctl/component/", LOCATION + "ctl/hardware_preset/")):
+        if not pattern.startswith((LOCATION + "ctl/component/", LOCATION + "ctl/component_f/",
+                                   LOCATION + "ctl/hardware_preset/")):
             continue
         for path in root.glob(pattern[len(LOCATION):]):
             if path.suffix.lower() != ".h" or not path.is_file():
@@ -72,6 +73,10 @@ class ModuleIndex:
                 exact.append(typename)
                 for member in data["sdpe_members"]:
                     exact.extend([member, f"{typename}::{member}"])
+            if name.startswith("cctl|ctl_component|"):
+                # C++ class names follow the file stem. Numeric value classes
+                # share the support package and have no C function to index.
+                exact.extend("cctl::ctl_component::" + Path(p).stem.replace("-", "_") for p in paths)
             exact.extend(Path(p).name for p in paths)
             for path in paths:
                 if path.startswith("ctl/component/") and "*" in path:
@@ -79,6 +84,8 @@ class ModuleIndex:
                                  if header.is_file() and header.suffix.lower() == ".h")
             # A grouped Facility entry may own several different header files.
             fields = [*exact, *paths, data.get("description", ""), *symbols[canonical]]
+            if name.startswith("ctl|component_f|"):
+                fields.extend(_header_terms(Path(root), data["inc_patterns"]))
             self.terms[name] = (set(map(_normalize, exact)), " ".join(map(_normalize, fields)))
 
     def variants(self, name):

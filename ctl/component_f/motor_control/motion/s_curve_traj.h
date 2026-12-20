@@ -2,12 +2,362 @@
 /**
  * @file s_curve_traj.h
  * @brief Implements an industrial-grade Jerk-limited S-Curve Trajectory Planner (Speed PU Base).
- * @details Float C profile of ctl/component/motor_control/motion/s_curve_traj.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_scurve_planner(), ctl_calc_pos_err_4param(), ctl_attach_scurve_planner()
- * @see ctl_sync_scurve_planner(), ctl_set_scurve_target(), ctl_step_scurve_planner_tdm()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/motion/s_curve_traj.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/motion/s_curve_traj.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/basic/divider.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Initialization parameters for the S-Curve Planner.
+ */
+typedef struct _tag_scurve_planner_init
+{
+    /**
+     * @brief Execution frequency of the motion layer (Hz).
+     */
+    parameter_gt fs_motion;
+    /**
+     * @brief Base mechanical speed (rad/s) for PU conversion.
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Maximum cruising velocity (PU, 1.0 = omega_base).
+     */
+    parameter_gt max_vel_pu;
+    /**
+     * @brief Maximum acceleration (PU/s).
+     */
+    parameter_gt max_accel_pu;
+    /**
+     * @brief Maximum jerk (rate of change of accel) (PU/s^2).
+     */
+    parameter_gt max_jerk_pu;
+    /**
+     * @brief Max allowed following error (Revolutions).
+     */
+    parameter_gt tracking_err_limit;
+    /**
+     * @brief Time threshold to trigger divergence fault (ms).
+     */
+    parameter_gt fault_time_ms;
+} ctl_scurve_planner_init_t;
+
+/**
+ * @brief Main structure for the S-Curve trajectory planner.
+ */
+typedef struct _tag_scurve_planner
+{
+    /**
+     * @brief Real position feedback (Used for divergence protection).
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Shared system divider for TDM.
+     */
+    ctl_divider_t* div_shared;
+    /**
+     * @brief Integration time step (1/fs).
+     */
+    ctrl_gt dt;
+    /**
+     * @brief Absolute limit for PU velocity.
+     */
+    ctrl_gt max_vel_limit;
+    /**
+     * @brief Absolute limit for PU acceleration.
+     */
+    ctrl_gt max_accel_limit;
+    /**
+     * @brief Max acceleration change per step (PU/s per tick).
+     */
+    ctrl_gt max_jerk_step;
+    /**
+     * @brief Scale factor: PU velocity to delta Revolutions per tick.
+     */
+    ctrl_gt scale_v_to_rev;
+    /**
+     * @brief K1: For V^2 term in braking distance.
+     */
+    ctrl_gt coef_k1_vsq;
+    /**
+     * @brief K2: For V term in braking distance.
+     */
+    ctrl_gt coef_k2_v;
+    /**
+     * @brief K3: For A^2 term to trigger accel ramp-down.
+     */
+    ctrl_gt coef_k3_flare;
+    /**
+     * @brief Dynamic position tolerance for exact arrival.
+     */
+    ctrl_gt arrival_tol_revs;
+    /**
+     * @brief Dynamic velocity tolerance.
+     */
+    ctrl_gt arrival_tol_vel;
+    /**
+     * @brief Ideal planned position (Full revolutions).
+     */
+    int32_t planner_revs;
+    /**
+     * @brief Ideal planned position (Fractional angle 0~1).
+     */
+    ctrl_gt planner_angle;
+    /**
+     * @brief Ideal planned velocity (PU based on omega_base).
+     */
+    ctrl_gt planner_vel_pu;
+    /**
+     * @brief Ideal planned acceleration (PU/s).
+     */
+    ctrl_gt planner_acc_pu;
+    /**
+     * @brief Target position (Full revolutions).
+     */
+    int32_t target_revs;
+    /**
+     * @brief Target position (Fractional angle 0~1).
+     */
+    ctrl_gt target_angle;
+    /**
+     * @brief Divergence limit (Revs).
+     */
+    ctrl_gt tracking_err_limit;
+    /**
+     * @brief Fault debounce counter.
+     */
+    uint32_t divergence_cnt;
+    /**
+     * @brief Fault debounce limit (ticks).
+     */
+    uint32_t divergence_limit;
+    /**
+     * @brief Enable execution.
+     */
+    fast_gt flag_enable;
+    /**
+     * @brief Fault: Real motor cannot follow the trajectory!
+     */
+    fast_gt flag_fault_divergence;
+    /**
+     * @brief Status: Target has been reached exactly.
+     */
+    fast_gt flag_target_reached;
+} ctl_scurve_planner_t;
+
+#ifndef COMPONENT_F_CTL_CALC_POS_ERR_4PARAM_DEFINED
+#define COMPONENT_F_CTL_CALC_POS_ERR_4PARAM_DEFINED
+/**
+ * @brief Safely calculates pure position difference (Target - Feedback).
+ * @details Replaces pos_ext, directly using 4 standard parameters. Clamps to prevent overflow.
+ * @param[in] t_revs Whole turns of the position reference.
+ * @param[in] t_ang Fractional turn of the commanded mechanical position.
+ * @param[in] f_revs Whole turns of the measured position.
+ * @param[in] f_ang Fractional turn of the measured mechanical position.
+ * @return Calculation position error 4param result.
+ */
+static inline ctrl_gt ctl_calc_pos_err_4param(int32_t t_revs, ctrl_gt t_ang, int32_t f_revs, ctrl_gt f_ang)
+{
+    int32_t d_revs = t_revs - f_revs;
+    if (d_revs > 100)
+        return 100.0f;
+    if (d_revs < -100)
+        return -100.0f;
+    return ((float)d_revs) + (t_ang - f_ang);
+}
+#endif
+
+/**
+ * @brief Attaches feedback and shared divider to the planner.
+ * @param[in,out] planner Scurve planner instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] div_shared Divider interface for div shared.
+ */
+static inline void ctl_attach_scurve_planner(ctl_scurve_planner_t* planner,
+    rotation_ift* pos_if,
+    ctl_divider_t* div_shared)
+{
+    assert(pos_if != NULL);
+    assert(div_shared != NULL);
+    assert(div_shared->target >= 3);
+    planner->pos_if = pos_if;
+    planner->div_shared = div_shared;
+}
+
+/**
+ * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
+ * @param[in,out] planner Scurve planner instance.
+ */
+static inline void ctl_sync_scurve_planner(ctl_scurve_planner_t* planner)
+{
+    if (planner->pos_if)
+    {
+        planner->planner_revs = planner->pos_if->revolutions;
+        planner->planner_angle = planner->pos_if->position;
+        planner->target_revs = planner->planner_revs;
+        planner->target_angle = planner->planner_angle;
+    }
+    planner->planner_vel_pu = 0.0f;
+    planner->planner_acc_pu = 0.0f;
+    planner->divergence_cnt = 0;
+    planner->flag_fault_divergence = 0;
+    planner->flag_target_reached = 1;
+}
+
+/**
+ * @brief Sets a new absolute target position.
+ * @param[in,out] planner Scurve planner instance.
+ * @param[in] target_revs Whole turns of the position reference.
+ * @param[in] target_angle Fractional turn of the commanded mechanical position.
+ */
+static inline void ctl_set_scurve_target(ctl_scurve_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
+{
+    planner->target_revs = target_revs;
+    planner->target_angle = target_angle;
+    planner->flag_target_reached = 0;
+}
+
+/**
+ * @brief Executes Time-Division Multiplexed (TDM) S-Curve Trajectory Planning.
+ * @param[in,out] planner Scurve planner instance.
+ */
+static inline void ctl_step_scurve_planner_tdm(ctl_scurve_planner_t* planner)
+{
+    if (!planner->flag_enable || planner->flag_fault_divergence)
+        return;
+    uint32_t cur_slot = ctl_divider_get_cnt(planner->div_shared);
+    if (cur_slot == 1)
+    {
+        ctrl_gt dist_to_go = ctl_calc_pos_err_4param(planner->target_revs,
+            planner->target_angle,
+            planner->planner_revs,
+            planner->planner_angle);
+        ctrl_gt abs_v = (planner->planner_vel_pu > 0.0f) ? planner->planner_vel_pu : -planner->planner_vel_pu;
+        ctrl_gt abs_a = (planner->planner_acc_pu > 0.0f) ? planner->planner_acc_pu : -planner->planner_acc_pu;
+        ctrl_gt abs_dist = (dist_to_go > 0.0f) ? dist_to_go : -dist_to_go;
+        if (abs_dist <= planner->arrival_tol_revs && abs_v <= planner->arrival_tol_vel)
+        {
+            planner->planner_acc_pu = 0.0f;
+            planner->planner_vel_pu = 0.0f;
+            planner->planner_revs = planner->target_revs;
+            planner->planner_angle = planner->target_angle;
+            planner->flag_target_reached = 1;
+            return;
+        }
+        ctrl_gt dir_judge = dist_to_go * planner->planner_vel_pu;
+        fast_gt moving_towards = (dir_judge >= 0.0f) ? 1 : 0;
+        ctrl_gt direction = (dist_to_go > 0.0f) ? 1.0f : (-1.0f);
+        ctrl_gt s_brake = (planner->coef_k1_vsq * (abs_v * abs_v)) + (planner->coef_k2_v * abs_v);
+        ctrl_gt v_flare = planner->coef_k3_flare * (abs_a * abs_a);
+        ctrl_gt target_acc = 0.0f;
+        if (moving_towards && (abs_dist <= s_brake))
+        {
+            if (abs_v <= v_flare)
+            {
+                target_acc = 0.0f;
+            }
+            else
+            {
+                target_acc = (-direction) * planner->max_accel_limit;
+            }
+        }
+        else
+        {
+            target_acc = direction * planner->max_accel_limit;
+        }
+        ctrl_gt delta_acc = target_acc - planner->planner_acc_pu;
+        delta_acc = saturation_static_inline(delta_acc, planner->max_jerk_step, -planner->max_jerk_step);
+        planner->planner_acc_pu += delta_acc;
+        planner->planner_vel_pu += planner->planner_acc_pu * planner->dt;
+        if (planner->planner_vel_pu > planner->max_vel_limit)
+        {
+            planner->planner_vel_pu = planner->max_vel_limit;
+            planner->planner_acc_pu = 0.0f;
+        }
+        else if (planner->planner_vel_pu < -planner->max_vel_limit)
+        {
+            planner->planner_vel_pu = -planner->max_vel_limit;
+            planner->planner_acc_pu = 0.0f;
+        }
+        ctrl_gt delta_angle = planner->planner_vel_pu * planner->scale_v_to_rev;
+        planner->planner_angle += delta_angle;
+        while (planner->planner_angle >= 1.0f)
+        {
+            planner->planner_angle -= 1.0f;
+            planner->planner_revs++;
+        }
+        while (planner->planner_angle < 0.0f)
+        {
+            planner->planner_angle += 1.0f;
+            planner->planner_revs--;
+        }
+    }
+    else if (cur_slot == 2)
+    {
+        ctrl_gt following_error = ctl_calc_pos_err_4param(planner->planner_revs,
+            planner->planner_angle,
+            planner->pos_if->revolutions,
+            planner->pos_if->position);
+        ctrl_gt abs_err = (following_error > 0.0f) ? following_error : -following_error;
+        if (abs_err > planner->tracking_err_limit)
+        {
+            planner->divergence_cnt++;
+            if (planner->divergence_cnt >= planner->divergence_limit)
+            {
+                planner->flag_fault_divergence = 1;
+                planner->planner_vel_pu = 0.0f;
+                planner->planner_acc_pu = 0.0f;
+            }
+        }
+        else
+        {
+            if (planner->divergence_cnt > 0)
+                planner->divergence_cnt--;
+        }
+    }
+}
+
+/**
+ * @brief Initialize the scurve planner.
+ * @param[out] planner Scurve planner instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_scurve_planner(ctl_scurve_planner_t* planner, const ctl_scurve_planner_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs_motion > 1.0e-12f) ? init->fs_motion : 1000.0f;
+    parameter_gt omega_base = (init->omega_base > 1.0e-12f) ? init->omega_base : 1.0f;
+    parameter_gt dt_phy = 1.0f / fs_safe;
+    planner->dt = dt_phy;
+    planner->max_vel_limit = init->max_vel_pu;
+    planner->max_accel_limit = init->max_accel_pu;
+    planner->max_jerk_step = init->max_jerk_pu * dt_phy;
+    parameter_gt scale_v_to_rev_phy = (omega_base / 6.283185307179586476925286766559f) * dt_phy;
+    planner->scale_v_to_rev = scale_v_to_rev_phy;
+    parameter_gt k1 = (1.0f / (2.0f * init->max_accel_pu)) * scale_v_to_rev_phy;
+    parameter_gt k2 = (init->max_accel_pu / (2.0f * init->max_jerk_pu)) * scale_v_to_rev_phy;
+    parameter_gt k3 = 1.0f / (2.0f * init->max_jerk_pu);
+    planner->coef_k1_vsq = k1;
+    planner->coef_k2_v = k2;
+    planner->coef_k3_flare = k3;
+    planner->arrival_tol_vel = init->max_accel_pu * dt_phy * 1.5f;
+    planner->arrival_tol_revs = init->max_vel_pu * scale_v_to_rev_phy * 2.0f;
+    planner->tracking_err_limit = init->tracking_err_limit;
+    planner->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+    if (planner->divergence_limit < 1)
+        planner->divergence_limit = 1;
+    planner->planner_revs = 0;
+    planner->planner_angle = 0.0f;
+    planner->planner_vel_pu = 0.0f;
+    planner->planner_acc_pu = 0.0f;
+    planner->target_revs = 0;
+    planner->target_angle = 0.0f;
+    planner->pos_if = NULL;
+    planner->div_shared = NULL;
+    planner->divergence_cnt = 0;
+    planner->flag_enable = 0;
+    planner->flag_fault_divergence = 0;
+    planner->flag_target_reached = 1;
+}

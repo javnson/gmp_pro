@@ -2,11 +2,161 @@
 /**
  * @file itoc_protection.h
  * @brief Provides a three-stage inverse-time trip protector (circuit breaker model).
- * @details Float C profile of ctl/component/intrinsic/protection/itoc_protection.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_trip_protector(), ctl_clear_trip_protector_fault(), ctl_step_trip_protector()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/protection/itoc_protection.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/protection/itoc_protection.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Enumeration for the fault status and trip reason.
+ */
+typedef enum
+{
+    /**
+     * @brief No fault detected.
+     */
+    TRIP_STATUS_OK = 0,
+    /**
+     * @brief Fault triggered by Long-Time Delay.
+     */
+    TRIP_STATUS_LTD_TRIP = 1,
+    /**
+     * @brief Fault triggered by Short-Time Delay.
+     */
+    TRIP_STATUS_STD_TRIP = 2,
+    /**
+     * @brief Fault triggered by Instantaneous level.
+     */
+    TRIP_STATUS_INST_TRIP = 3,
+} ctl_trip_status_t;
+
+/**
+ * @brief Data structure for the three-stage trip protector.
+ */
+typedef struct _tag_trip_protector_t
+{
+    /**
+     * @brief Pointer to the variable to be monitored (e.g., current).
+     */
+    const ctrl_gt* source;
+    /**
+     * @brief Current threshold for Long-Time Delay trip.
+     */
+    ctrl_gt level_ltd;
+    /**
+     * @brief Trip delay for LTD in samples.
+     */
+    uint32_t delay_ltd_samples;
+    /**
+     * @brief Current threshold for Short-Time Delay trip.
+     */
+    ctrl_gt level_std;
+    /**
+     * @brief Trip delay for STD in samples.
+     */
+    uint32_t delay_std_samples;
+    /**
+     * @brief Current threshold for Instantaneous trip.
+     */
+    ctrl_gt level_inst;
+    /**
+     * @brief Counter for LTD duration.
+     */
+    uint32_t ltd_counter;
+    /**
+     * @brief Counter for STD duration.
+     */
+    uint32_t std_counter;
+    /**
+     * @brief The current latched fault status.
+     */
+    ctl_trip_status_t fault_status;
+} ctl_trip_protector_t;
+
+/**
+ * @brief Clears the internal states and any latched fault.
+ * @param[out] prot Pointer to the trip protector instance.
+ */
+static inline void ctl_clear_trip_protector_fault(ctl_trip_protector_t* prot)
+{
+    prot->ltd_counter = 0;
+    prot->std_counter = 0;
+    prot->fault_status = TRIP_STATUS_OK;
+}
+
+/**
+ * @brief Executes one step of the trip protection logic.
+ * @details Checks the source value against the three trip levels in order of priority:
+ * INST -> STD -> LTD. A fault, once triggered, is latched.
+ * @param[in,out] prot Pointer to the trip protector instance.
+ * @return ctl_trip_status_t The current fault status.
+ */
+static inline ctl_trip_status_t ctl_step_trip_protector(ctl_trip_protector_t* prot)
+{
+    if (prot->fault_status != TRIP_STATUS_OK)
+    {
+        return prot->fault_status;
+    }
+    ctrl_gt current_abs = abs_static_inline(*prot->source);
+    if (current_abs >= prot->level_inst)
+    {
+        prot->fault_status = TRIP_STATUS_INST_TRIP;
+        return prot->fault_status;
+    }
+    if (current_abs >= prot->level_std)
+    {
+        prot->std_counter++;
+        if (prot->std_counter >= prot->delay_std_samples)
+        {
+            prot->fault_status = TRIP_STATUS_STD_TRIP;
+        }
+    }
+    else
+    {
+        prot->std_counter = 0;
+    }
+    if (current_abs >= prot->level_ltd)
+    {
+        prot->ltd_counter++;
+        if (prot->ltd_counter >= prot->delay_ltd_samples)
+        {
+            prot->fault_status = TRIP_STATUS_LTD_TRIP;
+        }
+    }
+    else
+    {
+        prot->ltd_counter = 0;
+    }
+    return prot->fault_status;
+}
+
+/**
+ * @brief Initializes the three-stage trip protector.
+ * @param[out] prot Pointer to the trip protector instance.
+ * @param[in] source Pointer to the variable to monitor.
+ * @param[in] level_ltd The current level for LTD trip.
+ * @param[in] delay_ltd_ms The trip delay for LTD in milliseconds.
+ * @param[in] level_std The current level for STD trip.
+ * @param[in] delay_std_ms The trip delay for STD in milliseconds.
+ * @param[in] level_inst The current level for instantaneous trip.
+ * @param[in] fs The sampling frequency in Hz.
+ */
+static inline void ctl_init_trip_protector(ctl_trip_protector_t* prot,
+    const ctrl_gt* source,
+    parameter_gt level_ltd,
+    parameter_gt delay_ltd_ms,
+    parameter_gt level_std,
+    parameter_gt delay_std_ms,
+    parameter_gt level_inst,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    prot->source = source;
+    prot->level_ltd = level_ltd;
+    prot->level_std = level_std;
+    prot->level_inst = level_inst;
+    prot->delay_ltd_samples = (uint32_t)(delay_ltd_ms * fs / 1000.0f);
+    prot->delay_std_samples = (uint32_t)(delay_std_ms * fs / 1000.0f);
+    ctl_clear_trip_protector_fault(prot);
+}

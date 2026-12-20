@@ -2,10 +2,33 @@
 /**
  * @file gmp_sil_std_interface.h
  * @brief Defines a universal standard interface for GMP Software-in-the-Loop (SIL) simulations.
- * @details Float C profile of ctl/component/interface/gmp_sil_std_interface.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
+ * @details Standalone float C implementation derived from ctl/component/interface/gmp_sil_std_interface.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/gmp_sil_std_interface.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Defines the standard data exchange structure for SIL simulation.
+ * @details This structure is typically mapped to the inputs and outputs of a
+ * simulation block (e.g., an S-Function in Simulink).
+ */
+typedef struct _tag_sil_std_if
+{
+    /**
+     * @brief Simulation enable flag. Typically 1.0 for enabled, 0.0 for disabled.
+     */
+    float enable;
+    /**
+     * @brief Array for PWM channel outputs. The values can represent raw timer compare values or scaled duty cycles.
+     */
+    uint32_t pwm_channel[24];
+    /**
+     * @brief Array for general-purpose data outputs from the controller. Useful for logging or triggering events in the simulation.
+     */
+    float dout[24];
+    /**
+     * @brief Array for monitoring internal controller variables. Can be used to observe states, intermediate calculations, etc.
+     */
+    float monitor_port[24];
+} ctl_sil_std_ift;

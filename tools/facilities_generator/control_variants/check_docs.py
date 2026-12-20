@@ -92,8 +92,6 @@ def main():
         )
         if tree == "ctl/component":
             text += f'GENERATE_TAGFILE = "{(folder/"ctl.tag").as_posix()}"\n'
-        elif tree == "ctl/component_f":
-            text += f'TAGFILES = "{(work/"component"/"ctl.tag").as_posix()}=../../component/html"\n'
         config.write_text(text, encoding="utf-8")
         subprocess.run([args.doxygen, str(config)], cwd=ROOT, check=True)
         index = ET.parse(folder / "xml/index.xml")

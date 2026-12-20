@@ -20,7 +20,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from api_docs import Contracts, caption, block, declarations
+from api_docs import Contracts, caption, block
 from cpp_api import NATIVE, cpp_body, methods_for
 import tree_sitter_c
 from tree_sitter import Language, Parser
@@ -492,26 +492,12 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for p, text in pool.map(formatted, ((k, v) for k, v in index.items() if v[0] is not None)):
             generated[p] = text
-    for name in units:
-        if name != MATH:
-            platform = "#include <ctl/math_block/gmp_math.h>\n" if name == "dsa/dsa_dl_scope.h" else ""
-            api = [a.name + "()" for a in declarations(read(CTL / name)) if a.kind == "function"]
-            links = "".join("\n@see " + ", ".join(api[i : i + 3]) for i in range(0, len(api), 3))
-            float_doc = block(
-                f"@file {Path(name).name}\n@brief {caption(CTL/name)}\n"
-                f"@details Float C profile of ctl/component/{name}. The original header defines the API and units.\n"
-                "@note Compile every C translation unit with the same float control and parameter profile."
-                + links
-            )
-            generated[FLOAT / name] = (
-                BANNERS
-                + float_doc
-                + "\n#pragma once\n"
-                + platform
-                + "#include <ctl/component_f/config.h>\n"
-                + ("" if platform else "#include <ctl/math_block/gmp_math.h>\n")
-                + f"#include <ctl/component/{name}>\n"
-            )
+    from standalone import MANUAL, standalone_files
+
+    for source in MANUAL | {"config.h"}:
+        if not (FLOAT / source).is_file():
+            raise ValueError("Missing standalone C implementation: " + source)
+    generated.update(standalone_files(units, args.formatter, args.jobs, BANNERS))
     stale = [
         p
         for d in (FLOAT, CPP)

@@ -4,7 +4,10 @@ import json
 import shutil
 from pathlib import Path
 
-from framework_registry import load_registry, RegistrySelectionError, portable_float, resolve_selected_modules
+from framework_registry import (
+    FLOAT_CONFIG, RegistrySelectionError, load_registry, resolve_selected_modules, standalone_controls,
+    standalone_headers,
+)
 
 def run_inc_sync():
     print("\n" + "=" * 60)
@@ -32,7 +35,6 @@ def run_inc_sync():
         local_config = json.load(f)
 
     sync_mode = local_config.get("sync_mode", "all")
-    emit_external_include_paths = local_config.get("emit_external_include_paths", True)
     local_include_dirs = local_config.get("local_include_dirs", [dest_inc_dir.name])
     if sync_mode not in ("all", "inc_only"):
         print("[SKIP] Current configuration mode does not require header file synchronization.")
@@ -49,10 +51,11 @@ def run_inc_sync():
     except RegistrySelectionError as error:
         print(f"[ERROR] Cannot resolve Facility dependencies: {error}")
         return False
-    if portable_float(selected_modules):
+    standalone = standalone_controls(selected_modules)
+    emit_external_include_paths = local_config.get("emit_external_include_paths", not standalone)
+    if standalone and FLOAT_CONFIG in selected_modules:
         float_dir = "gmp_inc/ctl/component_f"
         local_include_dirs = [float_dir, *(d for d in local_include_dirs if d != float_dir)]
-        print("[INFO] Compile every C translation unit with -DGMP_CTL_PORTABLE.")
     for root, module in selected_modules:
         module_data = global_registry["modules"][root][module]
         all_inc_patterns.extend(module_data.get("inc_patterns", []))
@@ -95,6 +98,12 @@ def run_inc_sync():
                     
             if not matched_ext:
                 inc_map[f_abs.name] = f_abs
+
+    # Reject an incomplete checkout before pruning a previously working mirror.
+    missing = set(standalone_headers(global_registry, selected_modules)).difference(inc_map)
+    if missing:
+        print("[ERROR] Missing standalone headers: " + ", ".join(sorted(missing)))
+        return False
 
     # 3. Execute synchronization and pruning
     dest_inc_dir.mkdir(parents=True, exist_ok=True)

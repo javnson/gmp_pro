@@ -2,16 +2,464 @@
 /**
  * @file proportional_resonant.h
  * @brief Universal Discrete Resonant (R, PR, QR, QPR) Controllers Component.
- * @details Float C profile of ctl/component/intrinsic/discrete/proportional_resonant.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_calc_resonant_ctrl_coef(), ctl_init_resonant_controller(), ctl_clear_resonant_controller()
- * @see ctl_step_resonant_controller(), ctl_init_pr_controller(), ctl_clear_pr_controller()
- * @see ctl_step_pr_controller(), ctl_calc_qr_ctrl_coef(), ctl_init_qr_controller()
- * @see ctl_init_qr_controller_prewarped(), ctl_clear_qr_controller(), ctl_step_qr_controller()
- * @see ctl_init_qpr_controller(), ctl_init_qpr_controller_prewarped(), ctl_clear_qpr_controller()
- * @see ctl_step_qpr_controller()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/discrete/proportional_resonant.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/discrete/proportional_resonant.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Packed Discrete Coefficient Structure for ideal Resonant (R) controller.
+ */
+typedef struct _tag_ctl_resonant_coef
+{
+    /**
+     * @brief Numerator weight for current input e[n].
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator weight for historical input e[n-2].
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Denominator weight for historical output u[n-1].
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Denominator weight for historical output u[n-2].
+     */
+    ctrl_gt a2;
+} ctl_resonant_coef_t;
+
+/**
+ * @brief Runtime execution instance for the pure Resonant (R) controller.
+ * @details Implements an ideal resonant controller which provides infinite gain
+ * at the resonant frequency.
+ *
+ * Continuous-time transfer function:
+ * @f[ G(s) = k_r \frac{2s}{s^2 + \omega_r^2} @f]
+ *
+ * After discretization using the Bilinear Transform, the transfer function is:
+ * @f[ G(z) = k_r \frac{2T(1-z^{-2})}{(T^2\omega_r^2+4) - 2(T^2\omega_r^2-4)z^{-1} + (T^2\omega_r^2+4)z^{-2}} @f]
+ */
+typedef struct _tag_ctl_resonant_controller
+{
+    /**
+     * @brief Current execution step result output, u[n].
+     */
+    ctrl_gt output;
+    /**
+     * @brief Historical error input delay buffer, e[n-1].
+     */
+    ctrl_gt input_1;
+    /**
+     * @brief Historical error input delay buffer, e[n-2].
+     */
+    ctrl_gt input_2;
+    /**
+     * @brief Historical feedback output delay buffer, u[n-1].
+     */
+    ctrl_gt output_1;
+    /**
+     * @brief Historical feedback output delay buffer, u[n-2].
+     */
+    ctrl_gt output_2;
+    /**
+     * @brief Standard active discrete parameter block.
+     */
+    ctl_resonant_coef_t coef;
+} resonant_ctrl_t;
+
+/**
+ * @brief Runtime execution instance for the parallel Proportional-Resonant (PR) controller.
+ * @details Combines a proportional gain with a resonant controller.
+ *
+ * Continuous-time transfer function:
+ * @f[ G(s) = k_p + k_r \frac{2s}{s^2 + \omega_r^2} @f]
+ */
+typedef struct _tag_ctl_pr_controller
+{
+    /**
+     * @brief Imbedded pure resonant core block.
+     */
+    resonant_ctrl_t resonant_part;
+    /**
+     * @brief Bounded proportional gain constant.
+     */
+    ctrl_gt kp;
+} pr_ctrl_t;
+
+/**
+ * @brief Packed Discrete Coefficient Structure for Quasi-Resonant (QR) controller.
+ */
+typedef struct _tag_ctl_qr_coef
+{
+    /**
+     * @brief Numerator weight for current input e[n].
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator weight for historical input e[n-2].
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Denominator weight for historical output u[n-1].
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Denominator weight for historical output u[n-2].
+     */
+    ctrl_gt a2;
+} ctl_qr_coef_t;
+
+/**
+ * @brief Runtime execution instance for the non-ideal Quasi-Resonant (QR) controller.
+ * @details A non-ideal resonant controller with finite gain at the resonant
+ * frequency, which improves stability and robustness to frequency variations.
+ *
+ * Continuous-time transfer function:
+ * @f[ G(s) = k_r \frac{2\omega_c s}{s^2 + 2\omega_c s + \omega_r^2} @f]
+ */
+typedef struct _tag_ctl_qr_controller
+{
+    /**
+     * @brief Current execution step result output, u[n].
+     */
+    ctrl_gt output;
+    /**
+     * @brief Historical error input delay buffer, e[n-1].
+     */
+    ctrl_gt input_1;
+    /**
+     * @brief Historical error input delay buffer, e[n-2].
+     */
+    ctrl_gt input_2;
+    /**
+     * @brief Historical feedback output delay buffer, u[n-1].
+     */
+    ctrl_gt output_1;
+    /**
+     * @brief Historical feedback output delay buffer, u[n-2].
+     */
+    ctrl_gt output_2;
+    /**
+     * @brief Standard active discrete parameter block.
+     */
+    ctl_qr_coef_t coef;
+} qr_ctrl_t;
+
+/**
+ * @brief Runtime execution instance for the Quasi-Proportional-Resonant (QPR) controller.
+ * @details Combines a proportional gain with a quasi-resonant controller.
+ *
+ * Continuous-time transfer function:
+ * @f[ G(s) = K_p + K_r \frac{2\omega_c s}{s^2 + 2\omega_c s + \omega_r^2} @f]
+ */
+typedef struct _tag_ctl_qpr_controller
+{
+    /**
+     * @brief Imbedded quasi-resonant core block.
+     */
+    qr_ctrl_t resonant_part;
+    /**
+     * @brief Bounded proportional gain constant.
+     */
+    ctrl_gt kp;
+} qpr_ctrl_t, ctl_qpr_t;
+
+/**
+ * @brief Clears historical error inputs and feedback output accumulators of the R controller.
+ * @param[out] r Pointer to the resonant controller instance.
+ */
+static inline void ctl_clear_resonant_controller(resonant_ctrl_t* r)
+{
+    r->output = 0.0f;
+    r->output_1 = 0.0f;
+    r->output_2 = 0.0f;
+    r->input_1 = 0.0f;
+    r->input_2 = 0.0f;
+}
+
+/**
+ * @brief Executes one step computation of the pure Resonant (R) controller.
+ * @param[in,out] r Pointer to the resonant controller instance.
+ * @param[in] input The current error tracking sample, e[n].
+ * @return ctrl_gt The calculated resonant output, u[n].
+ */
+static inline ctrl_gt ctl_step_resonant_controller(resonant_ctrl_t* r, ctrl_gt input)
+{
+    r->output =
+        (r->coef.a1 * r->output_1) + (r->coef.a2 * r->output_2) + (r->coef.b0 * input) + (r->coef.b2 * r->input_2);
+    r->input_2 = r->input_1;
+    r->input_1 = input;
+    r->output_2 = r->output_1;
+    r->output_1 = r->output;
+    return r->output;
+}
+
+/**
+ * @brief Clears internal historical assets of the PR controller.
+ * @param[out] pr Pointer to the PR controller instance.
+ */
+static inline void ctl_clear_pr_controller(pr_ctrl_t* pr)
+{
+    ctl_clear_resonant_controller(&pr->resonant_part);
+}
+
+/**
+ * @brief Executes one step computation of the Proportional-Resonant (PR) controller.
+ * @param[in,out] pr Pointer to the PR controller instance.
+ * @param[in] input The current error tracking sample, e[n].
+ * @return ctrl_gt The synthesized composite control effort.
+ */
+static inline ctrl_gt ctl_step_pr_controller(pr_ctrl_t* pr, ctrl_gt input)
+{
+    ctrl_gt p_out = pr->kp * input;
+    ctrl_gt r_out = ctl_step_resonant_controller(&pr->resonant_part, input);
+    return p_out + r_out;
+}
+
+/**
+ * @brief Clears historical error inputs and feedback output accumulators of the QR controller.
+ * @param[out] qr Pointer to the quasi-resonant controller instance.
+ */
+static inline void ctl_clear_qr_controller(qr_ctrl_t* qr)
+{
+    qr->output = 0.0f;
+    qr->output_1 = 0.0f;
+    qr->output_2 = 0.0f;
+    qr->input_1 = 0.0f;
+    qr->input_2 = 0.0f;
+}
+
+/**
+ * @brief Executes one step computation of the Quasi-Resonant (QR) controller.
+ * @param[in,out] qr Pointer to the quasi-resonant controller instance.
+ * @param[in] input The current error tracking sample, e[n].
+ * @return ctrl_gt The calculated quasi-resonant output, u[n].
+ */
+static inline ctrl_gt ctl_step_qr_controller(qr_ctrl_t* qr, ctrl_gt input)
+{
+    qr->output = (qr->coef.a1 * qr->output_1) + (qr->coef.a2 * qr->output_2) + (qr->coef.b0 * input) +
+                 (qr->coef.b2 * qr->input_2);
+    qr->input_2 = qr->input_1;
+    qr->input_1 = input;
+    qr->output_2 = qr->output_1;
+    qr->output_1 = qr->output;
+    return qr->output;
+}
+
+/**
+ * @brief Clears internal historical assets of the QPR controller.
+ * @param[out] qpr Pointer to the QPR controller instance.
+ */
+static inline void ctl_clear_qpr_controller(qpr_ctrl_t* qpr)
+{
+    ctl_clear_qr_controller(&qpr->resonant_part);
+}
+
+/**
+ * @brief Executes one step computation of the Quasi-Proportional-Resonant (QPR) controller.
+ * @param[in,out] qpr Pointer to the QPR controller instance.
+ * @param[in] input The current error tracking sample, e[n].
+ * @return ctrl_gt The synthesized composite control effort.
+ */
+static inline ctrl_gt ctl_step_qpr_controller(qpr_ctrl_t* qpr, ctrl_gt input)
+{
+    ctrl_gt p_out = qpr->kp * input;
+    ctrl_gt r_out = ctl_step_qr_controller(&qpr->resonant_part, input);
+    return p_out + r_out;
+}
+
+/**
+ * @brief Calculates ideal pure Resonant (R) coefficients using standard Tustin transform.
+ * @param[out] coef Pointer to the destination pure resonant coefficient block.
+ * @param[in] target_kr Expected resonant gain.
+ * @param[in] target_freq_resonant Expected resonant frequency center (Hz).
+ * @param[in] fs Sampling and execution frequency (Hz).
+ */
+static inline void ctl_calc_resonant_ctrl_coef(ctl_resonant_coef_t* coef,
+    parameter_gt target_kr,
+    parameter_gt target_freq_resonant,
+    parameter_gt fs)
+{
+    assert(coef != NULL);
+    assert(fs > 0.0f);
+    if ((target_freq_resonant <= 0.0f) || (target_freq_resonant >= (fs * 0.5f)) || (target_kr < 0.0f))
+    {
+        return;
+    }
+    parameter_gt T = 1.0f / fs;
+    parameter_gt wr = 6.283185307179586476925286766559f * target_freq_resonant;
+    parameter_gt wr_sq_T_sq = wr * wr * T * T;
+    parameter_gt den = wr_sq_T_sq + 4.0f;
+    parameter_gt inv_den = 1.0f / den;
+    coef->b0 = target_kr * 2.0f * T * inv_den;
+    coef->b2 = -target_kr * 2.0f * T * inv_den;
+    coef->a1 = 2.0f * (4.0f - wr_sq_T_sq) * inv_den;
+    coef->a2 = -1.0f;
+}
+
+/**
+ * @brief Initializes a standalone ideal pure Resonant (R) controller instance.
+ * @param[out] r Pointer to the pure resonant controller instance.
+ * @param[in] kr Gain of the resonant term.
+ * @param[in] freq_resonant Resonant frequency center (Hz).
+ * @param[in] fs Sampling and execution frequency (Hz).
+ */
+static inline void ctl_init_resonant_controller(resonant_ctrl_t* r,
+    parameter_gt kr,
+    parameter_gt freq_resonant,
+    parameter_gt fs)
+{
+    assert(r != NULL);
+    ctl_calc_resonant_ctrl_coef(&r->coef, kr, freq_resonant, fs);
+    ctl_clear_resonant_controller(r);
+}
+
+/**
+ * @brief Initialize the PR controller.
+ * @param[out] pr PR controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] kr Resonant gain.
+ * @param[in] freq_resonant Resonance frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_init_pr_controller(pr_ctrl_t* pr,
+    parameter_gt kp,
+    parameter_gt kr,
+    parameter_gt freq_resonant,
+    parameter_gt fs)
+{
+    assert(pr != NULL);
+    pr->kp = kp;
+    ctl_init_resonant_controller(&pr->resonant_part, kr, freq_resonant, fs);
+}
+
+/**
+ * @brief Helper function to calculate QR coefficients based on a specific K value.
+ * @details Solves the Tustin substitution algebra.
+ * Transfer Function: G(s) = Kr * (2*Wc*s) / (s^2 + 2*Wc*s + Wr^2)
+ * Substitution: s = K * (1-z^-1)/(1+z^-1)
+ * @param[out] coef Pointer to the destination QR coefficient block.
+ * @param[in] kr Gain of the resonant term.
+ * @param[in] wc Cutoff angular frequency (rad/s), sets the bandwidth.
+ * @param[in] wr Resonant center angular frequency (rad/s).
+ * @param[in] k_tustin The Tustin mapping factor (2*fs or prewarped K).
+ */
+static inline void ctl_calc_qr_ctrl_coef(ctl_qr_coef_t* coef,
+    parameter_gt kr,
+    parameter_gt wc,
+    parameter_gt wr,
+    parameter_gt k_tustin)
+{
+    assert(coef != NULL);
+    parameter_gt k_sq = k_tustin * k_tustin;
+    parameter_gt wr_sq = wr * wr;
+    parameter_gt D0 = k_sq + (2.0f * wc * k_tustin) + wr_sq;
+    if (D0 < 1.0e-12f)
+    {
+        D0 = 1.0e-12f;
+    }
+    parameter_gt inv_D0 = 1.0f / D0;
+    parameter_gt b0_val = (2.0f * kr * wc * k_tustin) * inv_D0;
+    coef->b0 = b0_val;
+    coef->b2 = -b0_val;
+    coef->a1 = (2.0f * k_sq - 2.0f * wr_sq) * inv_D0;
+    coef->a2 = (2.0f * wc * k_tustin - k_sq - wr_sq) * inv_D0;
+}
+
+/**
+ * @brief Initializes a quasi-resonant (QR) controller using standard Bilinear Tustin transform.
+ * @note Suitable for tracking low-frequency AC references relative to the sampling frequency.
+ * @param[out] qr Pointer to the QR controller instance.
+ * @param[in] kr Gain of the resonant term.
+ * @param[in] freq_resonant Resonant center frequency (Hz).
+ * @param[in] freq_cut Cutoff frequency / bandwidth half-width (Hz).
+ * @param[in] fs Sampling and execution frequency (Hz).
+ */
+static inline void ctl_init_qr_controller(qr_ctrl_t* qr,
+    parameter_gt kr,
+    parameter_gt freq_resonant,
+    parameter_gt freq_cut,
+    parameter_gt fs)
+{
+    assert(qr != NULL);
+    assert(fs > 0.0f);
+    parameter_gt wr = 6.283185307179586476925286766559f * freq_resonant;
+    parameter_gt wc = 6.283185307179586476925286766559f * freq_cut;
+    parameter_gt k_val = 2.0f * fs;
+    ctl_calc_qr_ctrl_coef(&qr->coef, kr, wc, wr, k_val);
+    ctl_clear_qr_controller(qr);
+}
+
+/**
+ * @brief Initializes a quasi-resonant (QR) controller with center frequency pre-warping.
+ * @note Crucial for selective high-order harmonic elimination loops to correct continuous-to-discrete warping grid effects.
+ * @param[out] qr Pointer to the QR controller instance.
+ * @param[in] kr Gain of the resonant term.
+ * @param[in] freq_resonant Resonant center frequency (Hz).
+ * @param[in] freq_cut Cutoff frequency / bandwidth half-width (Hz).
+ * @param[in] fs Sampling and execution frequency (Hz).
+ */
+static inline void ctl_init_qr_controller_prewarped(qr_ctrl_t* qr,
+    parameter_gt kr,
+    parameter_gt freq_resonant,
+    parameter_gt freq_cut,
+    parameter_gt fs)
+{
+    assert(qr != NULL);
+    assert(fs > 0.0f);
+    parameter_gt wr = 6.283185307179586476925286766559f * freq_resonant;
+    parameter_gt wc = 6.283185307179586476925286766559f * freq_cut;
+    parameter_gt half_angle = 3.141592653589793238462643383279f * freq_resonant / fs;
+    if (half_angle < 1.0e-12f)
+        half_angle = 1.0e-12f;
+    if (half_angle > (3.141592653589793238462643383279f * 0.5f - 1.0e-12f))
+        half_angle = 3.141592653589793238462643383279f * 0.5f - 1.0e-12f;
+    parameter_gt k_pre = wr / tanf(half_angle);
+    ctl_calc_qr_ctrl_coef(&qr->coef, kr, wc, wr, k_pre);
+    ctl_clear_qr_controller(qr);
+}
+
+/**
+ * @brief Initialize the QPR controller.
+ * @param[out] qpr QPR controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] kr Resonant gain.
+ * @param[in] freq_resonant Resonance frequency in Hz.
+ * @param[in] freq_cut Cutoff frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_init_qpr_controller(qpr_ctrl_t* qpr,
+    parameter_gt kp,
+    parameter_gt kr,
+    parameter_gt freq_resonant,
+    parameter_gt freq_cut,
+    parameter_gt fs)
+{
+    assert(qpr != NULL);
+    qpr->kp = kp;
+    ctl_init_qr_controller(&qpr->resonant_part, kr, freq_resonant, freq_cut, fs);
+}
+
+/**
+ * @brief Initialize the QPR controller prewarped.
+ * @param[out] qpr QPR controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] kr Resonant gain.
+ * @param[in] freq_resonant Resonance frequency in Hz.
+ * @param[in] freq_cut Cutoff frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_init_qpr_controller_prewarped(qpr_ctrl_t* qpr,
+    parameter_gt kp,
+    parameter_gt kr,
+    parameter_gt freq_resonant,
+    parameter_gt freq_cut,
+    parameter_gt fs)
+{
+    assert(qpr != NULL);
+    qpr->kp = kp;
+    ctl_init_qr_controller_prewarped(&qpr->resonant_part, kr, freq_resonant, freq_cut, fs);
+}

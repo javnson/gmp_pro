@@ -2,12 +2,118 @@
 /**
  * @file protection.h
  * @brief Provides a generic boundary protection monitoring system.
- * @details Float C profile of ctl/component/intrinsic/protection/protection.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_protection_monitor(), ctl_step_protection_monitor(), ctl_clear_protection_fault()
- * @see ctl_is_protection_fault_active(), ctl_get_protection_fault_index()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/protection/protection.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/protection/protection.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Defines a single item to be monitored.
+ */
+typedef struct _tag_protection_item_t
+{
+    /**
+     * @brief Pointer to the variable to be monitored.
+     */
+    const ctrl_gt* source;
+    /**
+     * @brief The upper limit for the variable.
+     */
+    ctrl_gt supremum;
+    /**
+     * @brief The lower limit for the variable.
+     */
+    ctrl_gt infimum;
+} ctl_protection_item_t;
+
+/**
+ * @brief Data structure for the protection monitor.
+ */
+typedef struct _tag_protection_monitor_t
+{
+    /**
+     * @brief The number of items in the protection set.
+     */
+    uint32_t num_items;
+    /**
+     * @brief Pointer to the array of items to monitor.
+     */
+    const ctl_protection_item_t* item_set;
+    /**
+     * @brief Stores the index of the first item that failed the check (-1 if no fault).
+     */
+    int32_t fault_index;
+} ctl_protection_monitor_t;
+
+/**
+ * @brief Executes one step of the protection check.
+ * @details Iterates through all monitored items. If an item's value is outside
+ * its [infimum, supremum] range, it records the index of that item and returns
+ * true. The check stops at the first fault found. If a fault already exists,
+ * it is not cleared by this function.
+ * @param[in,out] mon Pointer to the protection monitor instance.
+ * @return fast_gt Returns 1 if a new fault is detected, 0 otherwise.
+ */
+static inline fast_gt ctl_step_protection_monitor(ctl_protection_monitor_t* mon)
+{
+    uint32_t i;
+    if (mon->fault_index != -1)
+    {
+        return 0;
+    }
+    for (i = 0; i < mon->num_items; ++i)
+    {
+        const ctl_protection_item_t* item = &mon->item_set[i];
+        if ((*item->source > item->supremum) || (*item->source < item->infimum))
+        {
+            mon->fault_index = (int32_t)i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Clears any latched fault in the monitor.
+ * @param[out] mon Pointer to the protection monitor instance.
+ */
+static inline void ctl_clear_protection_fault(ctl_protection_monitor_t* mon)
+{
+    mon->fault_index = -1;
+}
+
+/**
+ * @brief Checks if a fault has occurred.
+ * @param[in] mon Pointer to the protection monitor instance.
+ * @return fast_gt Returns 1 if a fault is active, 0 otherwise.
+ */
+static inline fast_gt ctl_is_protection_fault_active(const ctl_protection_monitor_t* mon)
+{
+    return mon->fault_index != -1;
+}
+
+/**
+ * @brief Gets the index of the item that caused the fault.
+ * @param[in] mon Pointer to the protection monitor instance.
+ * @return int32_t The index of the faulted item, or -1 if no fault is active.
+ */
+static inline int32_t ctl_get_protection_fault_index(const ctl_protection_monitor_t* mon)
+{
+    return mon->fault_index;
+}
+
+/**
+ * @brief Initializes the protection monitor.
+ * @param[out] mon Pointer to the protection monitor instance.
+ * @param[in] item_set A pointer to an array of protection items.
+ * @param[in] num_items The number of items in the item_set array.
+ */
+static inline void ctl_init_protection_monitor(ctl_protection_monitor_t* mon,
+    const ctl_protection_item_t* item_set,
+    uint32_t num_items)
+{
+    mon->item_set = item_set;
+    mon->num_items = num_items;
+    mon->fault_index = -1;
+}

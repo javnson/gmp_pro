@@ -2,12 +2,75 @@
 /**
  * @file divider.h
  * @brief Provides a simple counter-based frequency divider.
- * @details Float C profile of ctl/component/intrinsic/basic/divider.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_divider(), ctl_step_divider(), ctl_clear_divider()
- * @see ctl_divider_get_cnt()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/basic/divider.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/basic/divider.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the frequency divider.
+ */
+typedef struct _tag_divider_t
+{
+    /**
+     * @brief The internal counter, increments at each step.
+     */
+    uint32_t counter;
+    /**
+     * @brief The period of the divider. The output will trigger when counter reaches this value.
+     */
+    uint32_t target;
+} ctl_divider_t;
+
+/**
+ * @brief Executes one step of the frequency divider.
+ * @details Increments the internal counter. When the counter reaches the target value,
+ * it resets the counter and returns 1. Otherwise, it returns 0.
+ * @param[in,out] obj Pointer to the divider instance.
+ * @return fast_gt Returns 1 if the division period is complete (trigger event), otherwise 0.
+ */
+static inline fast_gt ctl_step_divider(ctl_divider_t* obj)
+{
+    obj->counter++;
+    if (obj->counter >= obj->target)
+    {
+        obj->counter = 0;
+        return 1;
+    }
+    return 0;
+}
+
+/**
+ * @brief Clears the internal counter of the divider.
+ * @details Resets the counter to 0, effectively restarting the division cycle.
+ * @param[out] obj Pointer to the divider instance.
+ */
+static inline void ctl_clear_divider(ctl_divider_t* obj)
+{
+    obj->counter = 0;
+}
+
+/**
+ * @brief Get counter of divider object.
+ * @details Get current divider's counter.
+ * @param[in] obj Pointer to the divider instance.
+ * @return Elapsed control ticks in the current divider period.
+ */
+static inline uint32_t ctl_divider_get_cnt(ctl_divider_t* obj)
+{
+    return obj->counter;
+}
+
+/**
+ * @brief Initializes the frequency divider module.
+ * @param[out] obj Pointer to the divider instance.
+ * @param[in] counter_period The desired division ratio. The output frequency will be
+ * the input frequency divided by this value. A value of 1
+ * means the output triggers on every call.
+ */
+static inline void ctl_init_divider(ctl_divider_t* obj, uint32_t counter_period)
+{
+    obj->counter = 0;
+    obj->target = counter_period;
+}

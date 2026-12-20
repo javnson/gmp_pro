@@ -2,12 +2,172 @@
 /**
  * @file inv_gfm_handover.h
  * @brief Reference transfer between GFL and GFM controllers in a shared frame.
- * @details Float C profile of ctl/component/digital_power/inv/inv_gfm_handover.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_reset_inv_gfm_handover(), ctl_takeover_inv_gfm_angle(), ctl_mix_inv_gfm_reference()
- * @see ctl_track_inv_gfm_reference(), ctl_match_inv_gfm_reference(), ctl_release_inv_gfm_reference()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/inv/inv_gfm_handover.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/inv/inv_gfm_handover.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Caller-owned state of a single voltage or current handover.
+ */
+typedef struct _tag_inv_gfm_handover
+{
+    /**
+     * @brief Tracked or latched correction in p.u.
+     */
+    ctl_vector2_t track;
+    /**
+     * @brief Previous limited command in p.u.
+     */
+    ctl_vector2_t last;
+    /**
+     * @brief Captured voltage or current in p.u.
+     */
+    ctl_vector2_t sample;
+    /**
+     * @brief 1 after capture, 0 after reset.
+     */
+    fast_gt captured;
+} inv_gfm_handover_t;
+
+/**
+ * @brief Initialize the state before standby or reuse it after a completed transfer.
+ * @param[out] s Handover state for one converter.
+ * @param[in] applied Actual limited d,q reference in p.u. May point to s->last.
+ * @post Clears the capture flag, sample and correction.
+ */
+static inline void ctl_reset_inv_gfm_handover(inv_gfm_handover_t* s, const ctl_vector2_t* applied)
+{
+    assert(s && applied);
+    s->last = *applied;
+    s->track.dat[0] = s->track.dat[1] = 0;
+    s->sample.dat[0] = s->sample.dat[1] = 0;
+    s->captured = 0;
+}
+
+/**
+ * @brief Apply a reserve-angle mismatch once on the takeover edge.
+ * @param[in] active Unwrapped working angle in rad or p.u. (1.0 == 2*pi rad).
+ * @param[in] mismatch Reserve minus working angle in the same unit and orientation.
+ * @return Unwrapped reserve angle in the input unit.
+ * @note The caller remaps local vectors if continuity in the common frame is required.
+ */
+static inline ctrl_gt ctl_takeover_inv_gfm_angle(ctrl_gt active, ctrl_gt mismatch)
+{
+    return active + mismatch;
+}
+
+/**
+ * @brief Blend two local references each control period without storing state.
+ * @param[in] from Initial d,q command in p.u.
+ * @param[in] to Destination d,q command in p.u.
+ * @param[in] progress Dimensionless fraction, clipped to [0, 1].
+ * @param[out] out Blended d,q command in p.u. May alias either input.
+ * @post The endpoints copy the selected command exactly.
+ */
+static inline void ctl_mix_inv_gfm_reference(const ctl_vector2_t* from,
+    const ctl_vector2_t* to,
+    ctrl_gt progress,
+    ctl_vector2_t* out)
+{
+    assert(from && to && out);
+    if (progress <= 0)
+        *out = *from;
+    else if (progress >= 1.0f)
+        *out = *to;
+    else
+    {
+        const ctrl_gt rest = 1.0f - progress;
+        out->dat[0] = (rest * from->dat[0]) + (progress * to->dat[0]);
+        out->dat[1] = (rest * from->dat[1]) + (progress * to->dat[1]);
+    }
+}
+
+/**
+ * @brief Update the standby correction once per control period after limiting.
+ * @param[in,out] s Reset state before the transfer starts.
+ * @param[in] applied Working command in p.u. after limiting.
+ * @param[in] standby Uncorrected standby command in p.u.
+ * @param[in] gain Dimensionless per-sample gain in [0, 1]. Use 0 for latching.
+ * @post Stores the applied command and updates the correction.
+ * @pre Stop tracking on the trigger sample and use ctl_release_inv_gfm_reference().
+ */
+static inline void ctl_track_inv_gfm_reference(inv_gfm_handover_t* s,
+    const ctl_vector2_t* applied,
+    const ctl_vector2_t* standby,
+    ctrl_gt gain)
+{
+    assert(s && applied && standby);
+    assert(gain >= 0 && gain <= 1.0f);
+    s->last = *applied;
+    if (gain > 0)
+    {
+        int j;
+        for (j = 0; j < 2; ++j)
+            s->track.dat[j] += gain * (applied->dat[j] - standby->dat[j] - s->track.dat[j]);
+    }
+}
+
+/**
+ * @brief Capture a measurement once and blend it toward a live target every sample.
+ * @param[in,out] s Reset state reserved for matching during this transfer.
+ * @param[in] measured Local voltage or current in p.u. Captured on the trigger sample.
+ * @param[in] target Live target in p.u. of the same physical quantity.
+ * @param[in] progress Dimensionless fraction from 0 at the trigger to 1 at completion.
+ * @param[out] out Matched d,q command in p.u. before external limiting.
+ * @post The original measurement remains latched until reset.
+ */
+static inline void ctl_match_inv_gfm_reference(inv_gfm_handover_t* s,
+    const ctl_vector2_t* measured,
+    const ctl_vector2_t* target,
+    ctrl_gt progress,
+    ctl_vector2_t* out)
+{
+    assert(s && measured && target && out);
+    if (!s->captured)
+    {
+        s->sample = *measured;
+        s->captured = 1;
+    }
+    ctl_mix_inv_gfm_reference(&s->sample, target, progress, out);
+}
+
+/**
+ * @brief Release a tracked or latched correction each sample from the trigger onward.
+ * @param[in,out] s State holding the last applied command and standby correction.
+ * @param[in] target Live destination command in p.u.
+ * @param[in] progress Dimensionless fraction from 0 to 1 in either transfer direction.
+ * @param[in] latch Keep constant throughout the transfer. Use 1 for latching, 0 for tracking.
+ * @param[out] out Corrected d,q command in p.u. before external limiting.
+ * @post At progress 1 the output equals the live target exactly.
+ * @pre Start at progress 0. Do not interleave tracking, matching or reset until complete.
+ */
+static inline void ctl_release_inv_gfm_reference(inv_gfm_handover_t* s,
+    const ctl_vector2_t* target,
+    ctrl_gt progress,
+    fast_gt latch,
+    ctl_vector2_t* out)
+{
+    assert(s && target && out);
+    if (!s->captured)
+    {
+        if (latch)
+        {
+            s->track.dat[0] = s->last.dat[0] - target->dat[0];
+            s->track.dat[1] = s->last.dat[1] - target->dat[1];
+        }
+        s->captured = 1;
+    }
+    if (progress >= 1.0f)
+        *out = *target;
+    else if (progress <= 0 && latch)
+        *out = s->last;
+    else
+    {
+        const ctrl_gt fraction = saturation_static_inline(progress, 1.0f, 0);
+        const ctrl_gt rest = 1.0f - fraction;
+        out->dat[0] = target->dat[0] + (rest * s->track.dat[0]);
+        out->dat[1] = target->dat[1] + (rest * s->track.dat[1]);
+    }
+}

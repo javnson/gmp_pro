@@ -2,13 +2,142 @@
 /**
  * @file interface_base.h
  * @brief Defines the basic data interface types for control peripherals like ADC, DAC, and PWM.
- * @details Float C profile of ctl/component/interface/interface_base.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_get_adc_result(), ctl_set_pwm_target(), ctl_set_dac_target()
- * @see ctl_get_adc_diff_result(), ctl_get_dual_adc_result_vec(), ctl_set_dual_pwm()
- * @see ctl_set_dual_pwm_vec(), ctl_set_dual_dac()
+ * @details Standalone float C implementation derived from ctl/component/interface/interface_base.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/interface_base.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Base structure for a single-channel peripheral interface.
+ * @details The `value` member holds a per-unit representation of the data.
+ * - For ADC/CAP: Output result (scaled and biased).
+ * - For DAC/PWM: Input target value.
+ */
+typedef struct _tag_channel_base_t
+{
+    /**
+     * @brief Signal value in the interface domain.
+     */
+    ctrl_gt value;
+} adc_ift, dac_ift, pwm_ift, cap_ift;
+
+/**
+ * @brief Base structure for a dual-channel peripheral interface.
+ */
+typedef struct _tag_dual_channel_base_t
+{
+    /**
+     * @brief Signal value in the interface domain.
+     */
+    vector2_gt value;
+} dual_adc_ift, dual_dac_ift, dual_pwm_ift;
+
+/**
+ * @brief Base structure for a three-channel peripheral interface.
+ */
+typedef struct _tag_tri_channel_base_t
+{
+    /**
+     * @brief Signal value in the interface domain.
+     */
+    vector3_gt value;
+} tri_adc_ift, tri_dac_ift, tri_pwm_ift;
+
+/**
+ * @brief Base structure for a four-channel peripheral interface.
+ */
+typedef struct _tag_quad_channel_base_t
+{
+    /**
+     * @brief Signal value in the interface domain.
+     */
+    vector4_gt value;
+} quad_adc_ift, quad_dac_ift, quad_pwm_ift;
+
+/**
+ * @brief Gets the result from a single ADC channel interface.
+ * @param[in] adc Pointer to the `adc_ift` object.
+ * @return The ADC value in per-unit.
+ */
+static inline ctrl_gt ctl_get_adc_result(adc_ift* adc)
+{
+    if (adc != NULL)
+        return adc->value;
+    else
+        return 0;
+}
+
+/**
+ * @brief Sets the target for a single PWM channel interface.
+ * @param[in,out] pwm Pointer to the `pwm_ift` object.
+ * @param[in] target The target value in per-unit.
+ */
+static inline void ctl_set_pwm_target(pwm_ift* pwm, ctrl_gt target)
+{
+    pwm->value = target;
+}
+
+/**
+ * @brief Sets the target for a single DAC channel interface.
+ * @param[in,out] dac Pointer to the `dac_ift` object.
+ * @param[in] target The target value in per-unit.
+ */
+static inline void ctl_set_dac_target(dac_ift* dac, ctrl_gt target)
+{
+    dac->value = target;
+}
+
+/**
+ * @brief Gets the differential result from a dual ADC interface (ch0 - ch1).
+ * @param[in] adc Pointer to the `dual_adc_ift` object.
+ * @return The differential value.
+ */
+static inline ctrl_gt ctl_get_adc_diff_result(dual_adc_ift* adc)
+{
+    return adc->value.dat[0] - adc->value.dat[1];
+}
+
+/**
+ * @brief Gets the result from a dual ADC interface as a 2D vector.
+ * @param[in] adc Pointer to the `dual_adc_ift` object.
+ * @param[out] vec Pointer to a `vector2_gt` to store the result.
+ */
+static inline void ctl_get_dual_adc_result_vec(dual_adc_ift* adc, vector2_gt* vec)
+{
+    ctl_vector2_copy(vec, &adc->value);
+}
+
+/**
+ * @brief Sets the targets for a dual PWM interface.
+ * @param[in,out] pwm Pointer to the `dual_pwm_ift` object.
+ * @param[in] phase1 Target value for the first channel.
+ * @param[in] phase2 Target value for the second channel.
+ */
+static inline void ctl_set_dual_pwm(dual_pwm_ift* pwm, ctrl_gt phase1, ctrl_gt phase2)
+{
+    pwm->value.dat[0] = phase1;
+    pwm->value.dat[1] = phase2;
+}
+
+/**
+ * @brief Sets the targets for a dual PWM interface using a 2D vector.
+ * @param[in,out] pwm Pointer to the `dual_pwm_ift` object.
+ * @param[in] vec Pointer to a `vector2_gt` containing the target values.
+ */
+static inline void ctl_set_dual_pwm_vec(dual_pwm_ift* pwm, vector2_gt* vec)
+{
+    ctl_vector2_copy(&pwm->value, vec);
+}
+
+/**
+ * @brief Sets the targets for a dual DAC interface.
+ * @param[in,out] dac Pointer to the `dual_dac_ift` object.
+ * @param[in] phase1 Target value for the first channel.
+ * @param[in] phase2 Target value for the second channel.
+ */
+static inline void ctl_set_dual_dac(dual_dac_ift* dac, ctrl_gt phase1, ctrl_gt phase2)
+{
+    dac->value.dat[0] = phase1;
+    dac->value.dat[1] = phase2;
+}

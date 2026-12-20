@@ -2,12 +2,218 @@
 /**
  * @file pll_ddsrf.h
  * @brief Decoupled dual synchronous-frame PLL for unbalanced grid voltages.
- * @details Float C profile of ctl/component/digital_power/inv/pll_ddsrf.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_ddsrf_pll(), ctl_init_ddsrf_pll_auto_tune(), ctl_clear_ddsrf_pll()
- * @see ctl_step_ddsrf_pll()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/inv/pll_ddsrf.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/inv/pll_ddsrf.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+
+/**
+ * @brief Data structure for the Decoupled Double Synchronous Reference Frame (DDSRF) PLL.
+ * @details This PLL structure handles unbalanced grid conditions by decoupling the
+ * positive and negative sequence components.
+ */
+typedef struct _tag_ddsrf_pll
+{
+    /**
+     * @brief Alpha-axis voltage input in p.u.
+     */
+    ctrl_gt e_alpha;
+    /**
+     * @brief Beta-axis voltage input in p.u.
+     */
+    ctrl_gt e_beta;
+    /**
+     * @brief Positive-frame voltage before decoupling in p.u.
+     */
+    ctl_vector2_t v_pos_raw;
+    /**
+     * @brief Negative-frame voltage before decoupling in p.u.
+     */
+    ctl_vector2_t v_neg_raw;
+    /**
+     * @brief Decoupled (Filtered) Positive Sequence Voltage (DC).
+     */
+    ctl_vector2_t v_pos_dc;
+    /**
+     * @brief Decoupled (Filtered) Negative Sequence Voltage (DC).
+     */
+    ctl_vector2_t v_neg_dc;
+    /**
+     * @brief Positive-frame d-axis voltage estimate in p.u.
+     */
+    ctrl_gt v_pos_mag;
+    /**
+     * @brief Signed d-axis voltage in the negative frame in p.u. Use both axes for magnitude.
+     */
+    ctrl_gt v_neg_mag;
+    /**
+     * @brief Integrated electrical angle in turns, 1.0 == 2*pi rad.
+     */
+    ctrl_gt theta;
+    /**
+     * @brief Electrical sine and cosine indexed by phasor_sin and phasor_cos.
+     */
+    ctl_vector2_t phasor;
+    /**
+     * @brief Estimated electrical frequency divided by nominal frequency in Hz.
+     */
+    ctrl_gt freq_pu;
+    /**
+     * @brief PLL q-axis voltage error in p.u.
+     */
+    ctrl_gt e_error;
+    /**
+     * @brief Double-angle sine and cosine used for sequence decoupling.
+     */
+    ctl_vector2_t phasor_2w;
+    /**
+     * @brief Electrical turns per tick at nominal frequency.
+     */
+    ctrl_gt freq_sf;
+    /**
+     * @brief PI controller for the phase-locking loop. Output is the frequency deviation.
+     */
+    ctl_pid_t pid_pll;
+    /**
+     * @brief Positive-sequence d-axis voltage filter.
+     */
+    ctl_filter_IIR1_t lpf_pos_d;
+    /**
+     * @brief Positive-sequence q-axis voltage filter.
+     */
+    ctl_filter_IIR1_t lpf_pos_q;
+    /**
+     * @brief Negative-sequence d-axis voltage filter.
+     */
+    ctl_filter_IIR1_t lpf_neg_d;
+    /**
+     * @brief Negative-sequence q-axis voltage filter.
+     */
+    ctl_filter_IIR1_t lpf_neg_q;
+} ddsrf_pll_t;
+
+/**
+ * @brief Reset sequence filters and phase state to zero angle and nominal frequency.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ */
+static inline void ctl_clear_ddsrf_pll(ddsrf_pll_t* pll)
+{
+    pll->e_alpha = 0.0f;
+    pll->e_beta = 0.0f;
+    pll->e_error = 0.0f;
+    pll->theta = 0.0f;
+    pll->freq_pu = 1.0f;
+    ctl_set_phasor_via_angle(pll->theta, &pll->phasor);
+    ctl_vector2_clear(&pll->v_pos_raw);
+    ctl_vector2_clear(&pll->v_neg_raw);
+    ctl_vector2_clear(&pll->v_pos_dc);
+    ctl_vector2_clear(&pll->v_neg_dc);
+    ctl_clear_filter_iir1(&pll->lpf_pos_d);
+    ctl_clear_filter_iir1(&pll->lpf_pos_q);
+    ctl_clear_filter_iir1(&pll->lpf_neg_d);
+    ctl_clear_filter_iir1(&pll->lpf_neg_q);
+    ctl_clear_pid(&pll->pid_pll);
+    pll->v_pos_mag = 0.0f;
+    pll->v_neg_mag = 0.0f;
+}
+
+/**
+ * @brief Extract the positive sequence in two rotating frames and advance the electrical angle at f_ctrl.
+ * @details The phasor is evaluated at the start of the sample. The returned electrical angle includes the
+ * current frequency increment.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] alpha Stationary alpha-axis voltage in p.u.
+ * @param[in] beta Stationary beta-axis voltage in p.u.
+ * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
+ */
+static inline ctrl_gt ctl_step_ddsrf_pll(ddsrf_pll_t* pll, ctrl_gt alpha, ctrl_gt beta)
+{
+    pll->e_alpha = alpha;
+    pll->e_beta = beta;
+    ctl_vector2_t v_ab_2;
+    v_ab_2.dat[phase_alpha] = alpha;
+    v_ab_2.dat[phase_beta] = beta;
+    ctl_set_phasor_via_angle(pll->theta, &pll->phasor);
+    ctl_set_phasor_via_angle(pll->theta * 2.0f, &pll->phasor_2w);
+    ctrl_gt cos_2theta = pll->phasor_2w.dat[phasor_cos];
+    ctrl_gt sin_2theta = pll->phasor_2w.dat[phasor_sin];
+    ctl_ct_park2(&v_ab_2, &pll->phasor, &pll->v_pos_raw);
+    ctl_ct_park2_neg(&v_ab_2, &pll->phasor, &pll->v_neg_raw);
+    ctrl_gt term_p1 = (float)pll->v_neg_dc.dat[phase_d] * cos_2theta;
+    ctrl_gt term_p2 = (float)pll->v_neg_dc.dat[phase_q] * sin_2theta;
+    ctrl_gt term_p3 = (float)pll->v_neg_dc.dat[phase_q] * cos_2theta;
+    ctrl_gt term_p4 = (float)pll->v_neg_dc.dat[phase_d] * sin_2theta;
+    ctrl_gt v_pos_d_decoupled = pll->v_pos_raw.dat[phase_d] - (term_p1 + term_p2);
+    ctrl_gt v_pos_q_decoupled = pll->v_pos_raw.dat[phase_q] - (term_p3 - term_p4);
+    ctrl_gt term_n1 = (float)pll->v_pos_dc.dat[phase_d] * cos_2theta;
+    ctrl_gt term_n2 = (float)pll->v_pos_dc.dat[phase_q] * sin_2theta;
+    ctrl_gt term_n3 = (float)pll->v_pos_dc.dat[phase_q] * cos_2theta;
+    ctrl_gt term_n4 = (float)pll->v_pos_dc.dat[phase_d] * sin_2theta;
+    ctrl_gt v_neg_d_decoupled = pll->v_neg_raw.dat[phase_d] - (term_n1 - term_n2);
+    ctrl_gt v_neg_q_decoupled = pll->v_neg_raw.dat[phase_q] - (term_n3 + term_n4);
+    pll->v_pos_dc.dat[phase_d] = ctl_step_filter_iir1(&pll->lpf_pos_d, v_pos_d_decoupled);
+    pll->v_pos_dc.dat[phase_q] = ctl_step_filter_iir1(&pll->lpf_pos_q, v_pos_q_decoupled);
+    pll->v_neg_dc.dat[phase_d] = ctl_step_filter_iir1(&pll->lpf_neg_d, v_neg_d_decoupled);
+    pll->v_neg_dc.dat[phase_q] = ctl_step_filter_iir1(&pll->lpf_neg_q, v_neg_q_decoupled);
+    pll->e_error = pll->v_pos_dc.dat[phase_q];
+    ctl_step_pid_par(&pll->pid_pll, pll->e_error);
+    pll->freq_pu = 1.0f + pll->pid_pll.out;
+    pll->theta += pll->freq_pu * pll->freq_sf;
+    pll->theta = pll->theta - ((int32_t)pll->theta);
+    pll->v_pos_mag = pll->v_pos_dc.dat[phase_d];
+    pll->v_neg_mag = pll->v_neg_dc.dat[phase_d];
+    return pll->theta;
+}
+
+/**
+ * @brief Initialize both rotating frames, decoupling filters and the PLL regulator.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_ki PLL integral gain per second.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] decoupling_fc Cutoff frequency of the sequence decoupling filters in Hz.
+ */
+static inline void ctl_init_ddsrf_pll(ddsrf_pll_t* pll,
+    parameter_gt f_base,
+    parameter_gt pid_kp,
+    parameter_gt pid_ki,
+    parameter_gt f_ctrl,
+    parameter_gt decoupling_fc)
+{
+    ctl_clear_ddsrf_pll(pll);
+    pll->freq_sf = f_base / f_ctrl;
+    ctl_init_pid(&pll->pid_pll, pid_kp, pid_ki, 0, f_ctrl);
+    ctl_init_filter_iir1_lpf(&pll->lpf_pos_d, f_ctrl, decoupling_fc);
+    ctl_init_filter_iir1_lpf(&pll->lpf_pos_q, f_ctrl, decoupling_fc);
+    ctl_init_filter_iir1_lpf(&pll->lpf_neg_d, f_ctrl, decoupling_fc);
+    ctl_init_filter_iir1_lpf(&pll->lpf_neg_q, f_ctrl, decoupling_fc);
+}
+
+/**
+ * @brief Derive the DDSRF regulator and decoupling filters from the design bandwidth.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+ * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
+ */
+static inline void ctl_init_ddsrf_pll_auto_tune(ddsrf_pll_t* pll,
+    parameter_gt f_base,
+    parameter_gt f_ctrl,
+    parameter_gt voltage_mag,
+    parameter_gt bandwidth_hz)
+{
+    parameter_gt omega_n = 6.283185307179586476925286766559f * bandwidth_hz;
+    parameter_gt loop_gain_constant = 6.283185307179586476925286766559f * voltage_mag * f_base;
+    if (loop_gain_constant < 0.0001f)
+        loop_gain_constant = 0.0001f;
+    parameter_gt damping = 0.707f;
+    parameter_gt kp = (2.0f * damping * omega_n) / loop_gain_constant;
+    parameter_gt ki = (omega_n * omega_n) / loop_gain_constant;
+    parameter_gt decoupling_fc = f_base / 1.414f;
+    ctl_init_ddsrf_pll(pll, f_base, kp, ki, f_ctrl, decoupling_fc);
+}

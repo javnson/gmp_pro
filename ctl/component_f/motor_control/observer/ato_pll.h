@@ -2,12 +2,116 @@
 /**
  * @file ato_pll.h
  * @brief Implements an industrial Angle Tracking Observer (Closed-loop PLL).
- * @details Float C profile of ctl/component/motor_control/observer/ato_pll.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_ato_pll(), ctl_clear_ato_pll(), ctl_set_ato_pll_gains()
- * @see ctl_sync_ato_pll(), ctl_step_ato_pll()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/observer/ato_pll.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/observer/ato_pll.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+
+/**
+ * @brief Ato PLL data and operating state.
+ */
+typedef struct _tag_ato_pll_t
+{
+    /**
+     * @brief Standard PID controller for tracking loop.
+     */
+    ctl_pid_t pi_ctrl;
+    /**
+     * @brief Scale factor: integrates PU speed to PU angle (W_base * Ts / 2*PI).
+     */
+    ctrl_gt sf_w_to_angle;
+    /**
+     * @brief Estimated electrical angle (0.0 ~ 1.0 PU).
+     */
+    ctrl_gt elec_angle_pu;
+    /**
+     * @brief Estimated electrical speed (PU, 1.0 = W_base).
+     */
+    ctrl_gt elec_speed_pu;
+} ctl_ato_pll_t;
+
+/**
+ * @brief Clears the internal states of the PLL.
+ * @param[in,out] pll Ato PLL instance.
+ */
+static inline void ctl_clear_ato_pll(ctl_ato_pll_t* pll)
+{
+    ctl_clear_pid(&pll->pi_ctrl);
+    pll->elec_angle_pu = 0.0f;
+    pll->elec_speed_pu = 0.0f;
+}
+
+/**
+ * @brief Dynamically updates the PLL tracking gains (Gain Scheduling API).
+ * @details Allows outer loops to adjust PLL bandwidth based on speed for robustness.
+ * @param[in,out] pll Ato PLL instance.
+ * @param[in] kp_pu_new Updated proportional gain on the tracking loop base.
+ * @param[in] ki_pu_new Updated integral gain on the tracking loop base.
+ */
+static inline void ctl_set_ato_pll_gains(ctl_ato_pll_t* pll, ctrl_gt kp_pu_new, ctrl_gt ki_pu_new)
+{
+    pll->pi_ctrl.kp = kp_pu_new;
+    pll->pi_ctrl.ki = ki_pu_new;
+}
+
+/**
+ * @brief Forces the PLL angle and speed to specific values (Bumpless start).
+ * @param[in,out] pll Ato PLL instance.
+ * @param[in] angle_pu Electrical angle in turns, 1.0 == 2*pi rad.
+ * @param[in] speed_pu Speed in p.u.
+ */
+static inline void ctl_sync_ato_pll(ctl_ato_pll_t* pll, ctrl_gt angle_pu, ctrl_gt speed_pu)
+{
+    pll->elec_angle_pu = angle_pu;
+    pll->elec_speed_pu = speed_pu;
+    pll->pi_ctrl.i_term = speed_pu;
+}
+
+/**
+ * @brief Executes one step of the Angle Tracking Observer.
+ * @param[in,out] pll Ato PLL instance.
+ * @param[in] phase_err Phase tracking error.
+ */
+static inline void ctl_step_ato_pll(ctl_ato_pll_t* pll, ctrl_gt phase_err)
+{
+    pll->elec_speed_pu = ctl_step_pid_par(&pll->pi_ctrl, phase_err);
+    pll->elec_angle_pu += pll->elec_speed_pu * pll->sf_w_to_angle;
+    pll->elec_angle_pu = pll->elec_angle_pu - ((int32_t)pll->elec_angle_pu);
+}
+
+/**
+ * @brief Auto-tunes and initializes the Angle Tracking Observer.
+ * @param[out] pll ATO instance.
+ * @param[in] bandwidth_hz Closed-loop natural-frequency target in Hz.
+ * @param[in] damping_ratio Second-order damping ratio (normally 0.7 to 1.0).
+ * @param[in] omega_base Electrical angular-speed base in rad/s.
+ * @param[in] fs Execution rate in Hz.
+ * @param[in] spd_limit_max Maximum electrical speed in PU.
+ * @param[in] spd_limit_min Minimum electrical speed in PU.
+ */
+static inline void ctl_init_ato_pll(ctl_ato_pll_t* pll,
+    parameter_gt bandwidth_hz,
+    parameter_gt damping_ratio,
+    parameter_gt omega_base,
+    parameter_gt fs,
+    parameter_gt spd_limit_max,
+    parameter_gt spd_limit_min)
+{
+    parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+    parameter_gt w_base = (omega_base > 1e-6f) ? omega_base : 1.0f;
+    parameter_gt ts = 1.0f / fs_safe;
+    parameter_gt wn = 6.283185307179586476925286766559f * bandwidth_hz;
+    parameter_gt zeta = damping_ratio;
+    parameter_gt kp_phy = 2.0f * zeta * wn;
+    parameter_gt ki_phy = wn * wn;
+    parameter_gt pu_scale = 6.283185307179586476925286766559f / w_base;
+    parameter_gt kp_pu_val = kp_phy * pu_scale;
+    parameter_gt ki_pu_val = ki_phy * pu_scale;
+    ctl_init_pid(&pll->pi_ctrl, kp_pu_val, ki_pu_val, 0.0f, fs_safe);
+    ctl_set_pid_limit(&pll->pi_ctrl, spd_limit_max, spd_limit_min);
+    ctl_set_pid_int_limit(&pll->pi_ctrl, spd_limit_max, spd_limit_min);
+    pll->sf_w_to_angle = w_base * ts / 6.283185307179586476925286766559f;
+    ctl_clear_ato_pll(pll);
+}

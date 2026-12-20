@@ -2,13 +2,317 @@
 /**
  * @file adv_pwm_channel.h
  * @brief Advanced Per-Unitized PWM Modulation Engine for Digital Power Electronics.
- * @details Float C profile of ctl/component/interface/adv_pwm_channel.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_adv_pwm_channel(), ctl_step_adv_pwm_channel(), ctl_step_adv_pwm_channel_inv()
- * @see ctl_get_adv_pwm_channel_ctrl_port(), ctl_init_adv_pwm_dual_channel(), ctl_step_adv_pwm_dual_channel()
- * @see ctl_step_adv_pwm_dual_channel_inv(), ctl_get_adv_pwm_dual_channel_ctrl_port()
+ * @details Standalone float C implementation derived from ctl/component/interface/adv_pwm_channel.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/adv_pwm_channel.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Normalized Per-Unit control interface bundle for advanced PWM tracking.
+ * @details All components hold standard per-unit values (ctrl_gt) mapped to the period timebase.
+ */
+typedef struct _tag_adv_pwm_ift
+{
+    /**
+     * @brief INPUT: Per-unit scaled period. 1.0 PU represents nominal period base. Higher values extend period (decrease frequency).
+     */
+    ctrl_gt period;
+    /**
+     * @brief INPUT: Per-unit phase shift offset based on current period timebase (1.0 PU = 360 degrees / 2*pi).
+     */
+    ctrl_gt phase;
+    /**
+     * @brief INPUT: Per-unit unipolar active duty cycle command based on current period (1.0 PU = 100% / Full Period).
+     */
+    ctrl_gt duty;
+    /**
+     * @brief INPUT: Per-unit dead time based on the current period.
+     * @details For example 200 ns at 100 kHz is 0.02 PU.  The hardware
+     * adapter may write the result to both DBRED and DBFED.
+     */
+    ctrl_gt deadband;
+} adv_pwm_ift;
+
+/**
+ * @brief Hard runtime instance structure for the advanced decoupled PWM channel.
+ */
+typedef struct _tag_adv_pwm_channel
+{
+    /**
+     * @brief Internal copy of the continuous per-unit control reference commands.
+     */
+    adv_pwm_ift raw;
+    /**
+     * @brief PARAMETER: Fixed hardware tick period value corresponding to nominal 1.0 PU period.
+     */
+    pwm_gt period_base;
+    /**
+     * @brief OUTPUT: Computed definitive absolute integer period ticks for the hardware register (e.g., TBPRD).
+     */
+    pwm_gt period;
+    /**
+     * @brief OUTPUT: Computed definitive absolute integer phase shift sync ticks for hardware register (e.g., TBPHS).
+     */
+    pwm_gt phase;
+    /**
+     * @brief OUTPUT: Computed definitive absolute integer compare match threshold ticks for hardware register (e.g., CMPA).
+     */
+    pwm_gt duty;
+    /**
+     * @brief OUTPUT: Absolute dead-band ticks (DBRED/DBFED).
+     */
+    pwm_gt deadband;
+} adv_pwm_channel_t;
+
+/**
+ * @brief Fully symmetric Per-Unit control interface bundle for advanced dual-channel tracking.
+ * @details Eliminates hard-coded functional naming dependencies to allow maximum mathematical scalability.
+ */
+typedef struct _tag_adv_pwm_dual_ift
+{
+    /**
+     * @brief INPUT: Per-unit scaled period. 1.0 PU represents nominal period base.
+     */
+    ctrl_gt period;
+    /**
+     * @brief INPUT: Vectorized per-unit absolute phase shifts for Channel 0 and Channel 1 (1.0 PU = 360 degrees).
+     */
+    ctrl_gt phase[2];
+    /**
+     * @brief INPUT: Vectorized per-unit unipolar active duty cycles for Channel 0 and Channel 1 (1.0 PU = 100% / Full Period).
+     */
+    ctrl_gt duty[2];
+    /**
+     * @brief INPUT: Shared per-unit dead time for both complementary legs.
+     */
+    ctrl_gt deadband;
+} adv_pwm_dual_ift;
+
+/**
+ * @brief Fully symmetric runtime instance structure for the advanced dual-channel full-bridge module.
+ * @details Mirrors the input interface array layout to achieve single-cycle structural assembly blocks moving.
+ */
+typedef struct _tag_adv_pwm_dual_channel
+{
+    /**
+     * @brief Internal copy of the continuous vectorized per-unit control references.
+     */
+    adv_pwm_dual_ift raw;
+    /**
+     * @brief PARAMETER: Fixed hardware tick period value defining the 1.0 PU period baseline.
+     */
+    pwm_gt period_base;
+    /**
+     * @brief OUTPUT: Computed absolute integer period ticks for hardware register (TBPRD).
+     */
+    pwm_gt period;
+    /**
+     * @brief OUTPUT: Computed absolute integer phase synchronization ticks matrix for Leg 0 and Leg 1 (TBPHS).
+     */
+    pwm_gt phase[2];
+    /**
+     * @brief OUTPUT: Computed absolute integer compare thresholds matrix for Leg 0 and Leg 1 (CMPA).
+     */
+    pwm_gt duty[2];
+    /**
+     * @brief OUTPUT: Shared absolute dead-band ticks.
+     */
+    pwm_gt deadband;
+} adv_pwm_dual_channel_t;
+
+/**
+ * @brief Executes one advanced unipolar modulation step compiling raw PU commands into hardware registers ticks.
+ * @details All calculations derive from the real-time compiled period to sustain absolute mathematical linearity.
+ * @param[in,out] pwm_obj Pointer to the advanced PWM channel instance.
+ * @param[in] input_ref Pointer to the upstream normalized triple-control command interface bundle.
+ */
+static inline void ctl_step_adv_pwm_channel(adv_pwm_channel_t* pwm_obj, const adv_pwm_ift* input_ref)
+{
+    if (input_ref->period <= 0.01f)
+    {
+        pwm_obj->raw.period = 0.01f;
+    }
+    else
+    {
+        pwm_obj->raw.period = input_ref->period;
+    }
+    pwm_obj->period = (pwm_gt)((float)pwm_obj->raw.period * (float)pwm_obj->period_base);
+    pwm_obj->raw.phase = input_ref->phase;
+    while (pwm_obj->raw.phase < 0.0f)
+        pwm_obj->raw.phase += 1.0f;
+    while (pwm_obj->raw.phase >= 1.0f)
+        pwm_obj->raw.phase -= 1.0f;
+    pwm_obj->phase = (pwm_gt)((float)pwm_obj->raw.phase * (float)pwm_obj->period);
+    if (input_ref->duty <= 0.0f)
+    {
+        pwm_obj->raw.duty = 0.0f;
+        pwm_obj->duty = 0;
+    }
+    else if (input_ref->duty >= 1.0f)
+    {
+        pwm_obj->raw.duty = 1.0f;
+        pwm_obj->duty = pwm_obj->period;
+    }
+    else
+    {
+        pwm_obj->raw.duty = input_ref->duty;
+        pwm_obj->duty = (pwm_gt)((float)pwm_obj->raw.duty * (float)pwm_obj->period);
+    }
+    pwm_obj->phase = (pwm_gt)saturation_static_inline((float)pwm_obj->phase, (float)pwm_obj->period, (float)0);
+    pwm_obj->duty = (pwm_gt)saturation_static_inline((float)pwm_obj->duty, (float)pwm_obj->period, (float)0);
+    pwm_obj->raw.deadband = saturation_static_inline(input_ref->deadband, 0.49f, 0.0f);
+    pwm_obj->deadband = (pwm_gt)((float)pwm_obj->raw.deadband * (float)pwm_obj->period);
+}
+
+/**
+ * @brief Executes one advanced step compiling inverse complementary thresholds.
+ * @details Mappings: Period = period, Phase = phase, Duty = (period - (duty * period)).
+ * @param[in,out] pwm_obj Pointer to the advanced PWM channel instance.
+ * @param[in] input_ref Pointer to the upstream normalized triple-control command interface bundle.
+ */
+static inline void ctl_step_adv_pwm_channel_inv(adv_pwm_channel_t* pwm_obj, const adv_pwm_ift* input_ref)
+{
+    ctl_step_adv_pwm_channel(pwm_obj, input_ref);
+    pwm_obj->duty = pwm_obj->period - pwm_obj->duty;
+}
+
+/**
+ * @brief Fetches control interface reference intercept port of the advanced channel.
+ * @param[in] pwm Pointer to the advanced channel instance.
+ * @return adv_pwm_ift* External normalized control port reference pointer.
+ */
+static inline adv_pwm_ift* ctl_get_adv_pwm_channel_ctrl_port(adv_pwm_channel_t* pwm)
+{
+    return &pwm->raw;
+}
+
+/**
+ * @brief Executes one advanced matrix full-bridge modulation step compiling raw PU vectors into ticks matrices.
+ * @details Linearly scales all phase and duty ticks concurrently based on the real-time calculated active period.
+ * @param[in,out] pwm_obj Pointer to the advanced dual PWM channel instance.
+ * @param[in] input_ref Pointer to the upstream normalized symmetric control vector interface bundle.
+ */
+static inline void ctl_step_adv_pwm_dual_channel(adv_pwm_dual_channel_t* pwm_obj, const adv_pwm_dual_ift* input_ref)
+{
+    int i;
+    if (input_ref->period <= 0.01f)
+    {
+        pwm_obj->raw.period = 0.01f;
+    }
+    else
+    {
+        pwm_obj->raw.period = input_ref->period;
+    }
+    pwm_obj->period = (pwm_gt)((float)pwm_obj->raw.period * (float)pwm_obj->period_base);
+    pwm_obj->raw.deadband = saturation_static_inline(input_ref->deadband, 0.49f, 0.0f);
+    pwm_obj->deadband = (pwm_gt)((float)pwm_obj->raw.deadband * (float)pwm_obj->period);
+    for (i = 0; i < 2; ++i)
+    {
+        ctrl_gt phase_cmd = input_ref->phase[i];
+        while (phase_cmd < 0.0f)
+            phase_cmd += 1.0f;
+        while (phase_cmd >= 1.0f)
+            phase_cmd -= 1.0f;
+        pwm_obj->raw.phase[i] = phase_cmd;
+        pwm_obj->phase[i] = (pwm_gt)(phase_cmd * (float)pwm_obj->period);
+        pwm_obj->phase[i] =
+            (pwm_gt)saturation_static_inline((float)pwm_obj->phase[i], (float)pwm_obj->period, (float)0);
+        ctrl_gt duty_cmd = input_ref->duty[i];
+        if (duty_cmd <= 0.0f)
+        {
+            pwm_obj->raw.duty[i] = 0.0f;
+            pwm_obj->duty[i] = 0;
+        }
+        else if (duty_cmd >= 1.0f)
+        {
+            pwm_obj->raw.duty[i] = 1.0f;
+            pwm_obj->duty[i] = pwm_obj->period;
+        }
+        else
+        {
+            pwm_obj->raw.duty[i] = duty_cmd;
+            pwm_obj->duty[i] = (pwm_gt)((float)pwm_obj->raw.duty[i] * (float)pwm_obj->period);
+        }
+        pwm_obj->duty[i] = (pwm_gt)saturation_static_inline((float)pwm_obj->duty[i], (float)pwm_obj->period, (float)0);
+    }
+}
+
+/**
+ * @brief Executes one advanced symmetric step compiling inverse complementary full-bridge thresholds matrix.
+ * @details Formula: Output Period = period, Phase[i] = phase[i], Duty[i] = (period - forward_duty[i]).
+ * @param[in,out] pwm_obj Pointer to the advanced dual PWM channel instance.
+ * @param[in] input_ref Pointer to the upstream normalized symmetric control vector interface bundle.
+ */
+static inline void ctl_step_adv_pwm_dual_channel_inv(adv_pwm_dual_channel_t* pwm_obj, const adv_pwm_dual_ift* input_ref)
+{
+    int i;
+    ctl_step_adv_pwm_dual_channel(pwm_obj, input_ref);
+    for (i = 0; i < 2; ++i)
+    {
+        pwm_gt forward_duty_ticks = pwm_obj->duty[i];
+        if (pwm_obj->period >= forward_duty_ticks)
+        {
+            pwm_obj->duty[i] = pwm_obj->period - forward_duty_ticks;
+        }
+        else
+        {
+            pwm_obj->duty[i] = 0;
+        }
+        pwm_obj->duty[i] = (pwm_gt)saturation_static_inline((float)pwm_obj->duty[i], (float)pwm_obj->period, (float)0);
+    }
+}
+
+/**
+ * @brief Fetches control ports intercept bundle reference of the symmetrical advanced channel.
+ * @param[in] pwm Pointer to the advanced dual channel instance.
+ * @return adv_pwm_dual_ift* External normalized symmetric control vector reference pointer.
+ */
+static inline adv_pwm_dual_ift* ctl_get_adv_pwm_dual_channel_ctrl_port(adv_pwm_dual_channel_t* pwm)
+{
+    return &pwm->raw;
+}
+
+/**
+ * @brief Initializes the advanced decoupled PU PWM channel.
+ * @param[out] pwm_obj Pointer to the advanced PWM channel instance.
+ * @param[in] nominal_period_base Base period counts (ticks) defining the 1.0 PU period threshold.
+ */
+static inline void ctl_init_adv_pwm_channel(adv_pwm_channel_t* pwm_obj, pwm_gt nominal_period_base)
+{
+    assert(pwm_obj != NULL);
+    assert(nominal_period_base > 0);
+    pwm_obj->raw.period = 0.0f;
+    pwm_obj->raw.phase = 0.0f;
+    pwm_obj->raw.duty = 0.0f;
+    pwm_obj->raw.deadband = 0.0f;
+    pwm_obj->period_base = nominal_period_base;
+    pwm_obj->period = nominal_period_base;
+    pwm_obj->phase = 0;
+    pwm_obj->duty = 0;
+    pwm_obj->deadband = 0;
+}
+
+/**
+ * @brief Initializes the lean symmetric advanced dual-channel/full-bridge PWM entity.
+ * @param[out] pwm_obj Pointer to the advanced dual PWM channel instance.
+ * @param[in] nominal_period_base Base period counts (ticks) defining the 1.0 PU period threshold.
+ */
+static inline void ctl_init_adv_pwm_dual_channel(adv_pwm_dual_channel_t* pwm_obj, pwm_gt nominal_period_base)
+{
+    fast_gt i;
+    assert(pwm_obj != NULL);
+    assert(nominal_period_base > 0);
+    pwm_obj->raw.period = 0.0f;
+    pwm_obj->raw.deadband = 0.0f;
+    for (i = 0; i < 2; ++i)
+    {
+        pwm_obj->raw.phase[i] = 0.0f;
+        pwm_obj->raw.duty[i] = 0.0f;
+        pwm_obj->phase[i] = 0;
+        pwm_obj->duty[i] = 0;
+    }
+    pwm_obj->period_base = nominal_period_base;
+    pwm_obj->period = nominal_period_base;
+    pwm_obj->deadband = 0;
+}

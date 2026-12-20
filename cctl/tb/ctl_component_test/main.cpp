@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <string>
 #include <vector>
 
 namespace
@@ -84,7 +87,8 @@ bool run(Runner fn, const char* test, const char* backend, double tol, Samples& 
  */
 int main(int argc, char** argv)
 {
-    const bool dump = argc == 3 && std::strcmp(argv[2], "--samples") == 0;
+    const bool preset = argc == 3 && std::strcmp(argv[2], "--preset") == 0;
+    const bool dump = preset || (argc == 3 && std::strcmp(argv[2], "--samples") == 0);
     if (argc != 2 && !dump)
         return 2;
     const char* test = argv[1];
@@ -132,6 +136,32 @@ int main(int argc, char** argv)
     }
     if (!dump)
         std::printf("%s: max |C - C++| %.9g\n", test, peak);
+    if (preset)
+    {
+        // These calibration macros formerly used double intermediates. Compare
+        // their final binary32 values within one representable float step.
+        std::string line;
+        for (const auto& sample : native)
+        {
+            if (!std::getline(std::cin, line))
+                return 1;
+            const auto pos = line.rfind(' ');
+            if (pos == std::string::npos || line.substr(0, pos) != sample.name)
+                return 1;
+            char* end = nullptr;
+            const char* value = line.c_str() + pos + 1;
+            const float previous = static_cast<float>(std::strtod(value, &end));
+            if (end == value || *end || !std::isfinite(previous))
+                return 1;
+            const float current = static_cast<float>(sample.value);
+            if (!std::isfinite(current) || (current != previous && std::nextafter(previous, current) != current))
+            {
+                std::fprintf(stderr, "%s: %.9g vs %.9g exceeds one float step\n", sample.name, previous, current);
+                return 1;
+            }
+        }
+        return std::getline(std::cin, line) ? 1 : 0;
+    }
     if (dump)
         for (const auto& sample : native)
             std::printf("%s %.17g\n", sample.name, sample.value);

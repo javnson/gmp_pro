@@ -2,12 +2,119 @@
 /**
  * @file sogi.h
  * @brief Provides a continuous-form Second-Order Generalized Integrator (SOGI).
- * @details Float C profile of ctl/component/intrinsic/continuous/sogi.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_sogi(), ctl_clear_sogi(), ctl_step_sogi()
- * @see ctl_get_sogi_direct_out(), ctl_get_sogi_quadrature_out()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/continuous/sogi.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/continuous/sogi.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for a continuous-form SOGI.
+ * @details Implements a SOGI based on the state-space equations:
+ * @f[ \frac{d(y_d)}{dt} = \omega_r (k(u - y_d) - y_q) @f]
+ * @f[ \frac{d(y_q)}{dt} = \omega_r y_d @f]
+ * where @f$ y_d @f$ is the direct (in-phase) output and @f$ y_q @f$ is the
+ * quadrature output.
+ *
+ * The corresponding transfer functions are:
+ * Direct (Band-Pass) Output:
+ * @f[ \frac{Y_d(s)}{U(s)} = \frac{k \omega_r s}{s^2 + k \omega_r s + \omega_r^2} @f]
+ * Quadrature (Low-Pass) Output:
+ * @f[ \frac{Y_q(s)}{U(s)} = \frac{k \omega_r^2}{s^2 + k \omega_r s + \omega_r^2} @f]
+ */
+typedef struct _tag_sogi_t
+{
+    /**
+     * @brief Damping factor (k).
+     */
+    ctrl_gt k_damp;
+    /**
+     * @brief Resonant frequency gain (omega_r * T).
+     */
+    ctrl_gt k_r;
+    /**
+     * @brief Overall output gain.
+     */
+    ctrl_gt gain;
+    /**
+     * @brief Direct (in-phase) integrator state, y_d.
+     */
+    ctrl_gt d_integrate;
+    /**
+     * @brief Quadrature integrator state, y_q.
+     */
+    ctrl_gt q_integrate;
+    /**
+     * @brief Intermediate variable for calculation.
+     */
+    ctrl_gt integrate_reference;
+} ctl_sogi_t;
+
+/**
+ * @brief Clears the internal states of the SOGI controller.
+ * @param[out] sogi Pointer to the SOGI instance.
+ */
+static inline void ctl_clear_sogi(ctl_sogi_t* sogi)
+{
+    sogi->d_integrate = 0.0f;
+    sogi->q_integrate = 0.0f;
+    sogi->integrate_reference = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the SOGI controller.
+ * @param[in,out] sogi Pointer to the SOGI instance.
+ * @param[in] input The current input signal.
+ * @return ctrl_gt The gain-adjusted direct (in-phase) output.
+ */
+static inline ctrl_gt ctl_step_sogi(ctl_sogi_t* sogi, ctrl_gt input)
+{
+    ctrl_gt err = input - sogi->d_integrate;
+    sogi->integrate_reference = sogi->k_damp * err;
+    sogi->d_integrate += sogi->k_r * (sogi->integrate_reference - sogi->q_integrate);
+    sogi->q_integrate += sogi->k_r * sogi->d_integrate;
+    return sogi->d_integrate * sogi->gain;
+}
+
+/**
+ * @brief Gets the direct (in-phase) output before gain application.
+ * @param[in] sogi Pointer to the SOGI instance.
+ * @return ctrl_gt The direct signal component.
+ */
+static inline ctrl_gt ctl_get_sogi_direct_out(ctl_sogi_t* sogi)
+{
+    return sogi->d_integrate;
+}
+
+/**
+ * @brief Gets the quadrature output.
+ * @param[in] sogi Pointer to the SOGI instance.
+ * @return ctrl_gt The quadrature signal component.
+ */
+static inline ctrl_gt ctl_get_sogi_quadrature_out(ctl_sogi_t* sogi)
+{
+    return sogi->q_integrate;
+}
+
+/**
+ * @brief Initializes the continuous-form SOGI controller.
+ * @param[out] sogi Pointer to the SOGI instance.
+ * @param[in] gain Overall gain of the controller.
+ * @param[in] freq_r Resonant frequency in Hz.
+ * @param[in] damp Damping factor k (a value of sqrt(2) is common).
+ * @param[in] fs Sampling frequency in Hz.
+ */
+static inline void ctl_init_sogi(ctl_sogi_t* sogi,
+    parameter_gt gain,
+    parameter_gt freq_r,
+    parameter_gt damp,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    parameter_gt Ts = 1.0f / fs;
+    parameter_gt omega_r = 2.0f * 3.141592653589793238462643383279f * freq_r;
+    sogi->gain = gain;
+    sogi->k_damp = damp;
+    sogi->k_r = omega_r * Ts;
+    ctl_clear_sogi(sogi);
+}

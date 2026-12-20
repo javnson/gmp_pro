@@ -2,13 +2,172 @@
 /**
  * @file saturation.h
  * @brief Provides standard and bipolar saturation (limiter) blocks.
- * @details Float C profile of ctl/component/intrinsic/basic/saturation.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_saturation(), ctl_step_saturation(), ctl_set_saturation_limits()
- * @see ctl_init_bipolar_saturation(), ctl_step_bipolar_saturation(), ctl_init_atanh_saturation()
- * @see ctl_step_atanh_saturation()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/basic/saturation.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/basic/saturation.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for a standard saturation block.
+ */
+typedef struct _tag_saturation_t
+{
+    /**
+     * @brief The last calculated output.
+     */
+    ctrl_gt out;
+    /**
+     * @brief The lower limit of the output.
+     */
+    ctrl_gt out_min;
+    /**
+     * @brief The upper limit of the output.
+     */
+    ctrl_gt out_max;
+} ctl_saturation_t;
+
+/**
+ * @brief Data structure for a bipolar saturation block.
+ * @details This block applies different saturation bands for positive and negative inputs.
+ * For positive inputs, the output is clamped to [out_min, out_max].
+ * For negative inputs, the output is clamped to [-out_max, -out_min].
+ * This is useful for creating a dead-zone around zero if out_min > 0.
+ */
+typedef struct _tag_bipolar_saturation_t
+{
+    /**
+     * @brief The last calculated output.
+     */
+    ctrl_gt out;
+    /**
+     * @brief The inner limit (magnitude). Should be positive.
+     */
+    ctrl_gt out_min;
+    /**
+     * @brief The outer limit (magnitude). Should be positive.
+     */
+    ctrl_gt out_max;
+} ctl_bipolar_saturation_t;
+
+/**
+ * @brief Data structure for a atan soft saturation block.
+ * @details This block defined a soft saturation block.
+ * @f[ out = gain\times tan^{-1} (sf \times x) @f]
+ * output will clamp to [-gain, gain].
+ */
+typedef struct _tag_atan_saturation_t
+{
+    /**
+     * @brief The last calculated output.
+     */
+    ctrl_gt out;
+    /**
+     * @brief The output gain, output limit (magnitude). Should be positive.
+     */
+    ctrl_gt gain;
+    /**
+     * @brief The input scale factor
+     */
+    ctrl_gt sf;
+} ctl_atan_saturation_t;
+
+/**
+ * @brief Executes one step of the saturation block.
+ * @details Clamps the input value to be within [out_min, out_max].
+ * @param[in,out] obj Pointer to the saturation instance.
+ * @param[in] input The signal to be limited.
+ * @return ctrl_gt The saturated output value.
+ */
+static inline ctrl_gt ctl_step_saturation(ctl_saturation_t* obj, ctrl_gt input)
+{
+    obj->out = saturation_static_inline(input, obj->out_max, obj->out_min);
+    return obj->out;
+}
+
+/**
+ * @brief Sets new limits for the saturation block.
+ * @param[out] obj Pointer to the saturation instance.
+ * @param[in] out_min The new lower limit.
+ * @param[in] out_max The new upper limit.
+ */
+static inline void ctl_set_saturation_limits(ctl_saturation_t* obj, ctrl_gt out_min, ctrl_gt out_max)
+{
+    obj->out_min = out_min;
+    obj->out_max = out_max;
+}
+
+/**
+ * @brief Executes one step of the bipolar saturation block.
+ * @param[in,out] obj Pointer to the bipolar saturation instance.
+ * @param[in] input The signal to be limited.
+ * @return ctrl_gt The saturated output value.
+ */
+static inline ctrl_gt ctl_step_bipolar_saturation(ctl_bipolar_saturation_t* obj, ctrl_gt input)
+{
+    if (input > 0)
+    {
+        obj->out = saturation_static_inline(input, obj->out_max, obj->out_min);
+    }
+    else if (input < 0)
+    {
+        obj->out = saturation_static_inline(input, -obj->out_min, -obj->out_max);
+    }
+    else
+    {
+        obj->out = 0.0f;
+    }
+    return obj->out;
+}
+
+/**
+ * @brief step the soft atan saturation module.
+ * @param[in] sat handle of saturation.
+ * @param[in] input input to saturation.
+ * @return Output after applying the configured nonlinear limit.
+ */
+static inline ctrl_gt ctl_step_atanh_saturation(ctl_atan_saturation_t* sat, ctrl_gt input)
+{
+    sat->out = (float)sat->gain * atan2f(input * sat->sf, 1.0f);
+    return sat->out;
+}
+
+/**
+ * @brief Initializes the standard saturation block.
+ * @param[out] obj Pointer to the saturation instance.
+ * @param[in] out_min The lower saturation limit.
+ * @param[in] out_max The upper saturation limit.
+ */
+static inline void ctl_init_saturation(ctl_saturation_t* obj, ctrl_gt out_min, ctrl_gt out_max)
+{
+    assert(out_min < out_max);
+    obj->out_min = out_min;
+    obj->out_max = out_max;
+}
+
+/**
+ * @brief Initializes the bipolar saturation block.
+ * @param[out] obj Pointer to the bipolar saturation instance.
+ * @param[in] out_min The inner limit (e.g., dead-zone edge). Must be >= 0.
+ * @param[in] out_max The outer limit. Must be >= out_min.
+ */
+static inline void ctl_init_bipolar_saturation(ctl_bipolar_saturation_t* obj, ctrl_gt out_min, ctrl_gt out_max)
+{
+    assert(out_min < out_max);
+    obj->out_min = out_min;
+    obj->out_max = out_max;
+    obj->out = 0;
+}
+
+/**
+ * @brief initialize a atan soft saturation module.
+ * @param[out] sat handle of saturation
+ * @param[in] gain gain of saturatioin output.
+ * @param[in] scale_factor scale factor of input
+ */
+static inline void ctl_init_atanh_saturation(ctl_atan_saturation_t* sat, ctrl_gt gain, ctrl_gt scale_factor)
+{
+    sat->gain = gain * 0.636619772367581343075535053490f;
+    sat->sf = scale_factor;
+    sat->out = 0;
+}

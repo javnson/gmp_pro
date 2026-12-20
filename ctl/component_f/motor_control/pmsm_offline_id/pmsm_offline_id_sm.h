@@ -2,22 +2,2784 @@
 /**
  * @file pmsm_offline_id_sm.h
  * @brief PMSM offline id sm control interface.
- * @details Float C profile of ctl/component/motor_control/pmsm_offline_id/pmsm_offline_id_sm.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_oid_rs_dt(), ctl_step_oid_rs_dt_isr(), ctl_loop_oid_rs_dt()
- * @see ctl_init_oid_ldq(), ctl_step_oid_ldq_isr(), ctl_loop_oid_ldq()
- * @see ctl_init_oid_flux(), ctl_step_oid_flux_isr(), ctl_loop_oid_flux()
- * @see ctl_init_oid_encoder(), ctl_step_oid_encoder_isr(), ctl_loop_oid_encoder()
- * @see ctl_init_oid_mech(), ctl_step_oid_mech_isr(), ctl_loop_oid_mech()
- * @see ctl_step_pmsm_offline_id(), ctl_loop_pmsm_offline_id(), ctl_init_pmsm_offline_id_sm()
- * @see ctl_id_route_foc_angle(), ctl_id_set_foc_state(), ctl_id_get_idq()
- * @see ctl_id_get_vdq(), ctl_id_get_udc(), ctl_id_get_speed()
- * @see ctl_id_disable_output(), ctl_id_set_pwm_output(), ctl_id_commit_encoder_calibration()
- * @see ctl_id_apply_dc_current(), ctl_id_apply_voltage_pulse(), ctl_disable_pmsm_offline_id()
- * @see ctl_id_set_static_angle(), ctl_id_set_vf_target_speed(), ctl_oid_get_next_state()
- * @see ctl_oid_init_target_state(), ctl_enable_pmsm_offline_id(), ctl_clear_pmsm_offline_id()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/pmsm_offline_id/pmsm_offline_id_sm.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/pmsm_offline_id/pmsm_offline_id_sm.h>
+#include "../../detail/control_math.h"
+#include "../../dsa/dsa_scope.h"
+#include "../../intrinsic/basic/state_sequencer.h"
+#include "../basic/vf_generator.h"
+#include "../consultant/mech_consultant.h"
+#include "../consultant/pmsm_consultant.h"
+#include "../consultant/pu_consultant.h"
+#include "../interface/encoder_switcher.h"
+#include "../interface/motor_universal_interface.h"
+
+/** @brief Pmsm id encoder max anchors. */
+#define PMSM_ID_ENCODER_MAX_ANCHORS (32U)
+
+/**
+ * @brief State enumeration for the Stator Resistance (Rs) & Dead-Time (DT) sub-state machine.
+ * @details This state machine executes a nested loop sequence to identify Rs and Vcomp:
+ * Outer Loop: 6 electrical rotor positions (Angles).
+ * Inner Loop: N discrete current levels (Steps).
+ * * Execution Flow:
+ * INIT -> [Loop: Angles -> ALIGN_SETTLE -> [Loop: Steps -> STEP_DELAY -> MEASURE -> EVALUATE] ] -> CALCULATE -> COMPLETE
+ */
+typedef enum _tag_pmsm_offline_id_rs_dt_sm
+{
+    /**
+     * @brief 0: Idle / Bypassed.
+     * @details PWM is off or the module is skipped. Safe state.
+     */
+    PMSM_ID_RSDT_DISABLED = 0,
+    /**
+     * @brief 1: Initialization.
+     * @details Triggers the background loop to pre-calculate tick delays and current arrays.
+     * @note Debug: Resets `angle_idx` = 0, `step_idx` = 0, `tick_timer` = 0.
+     */
+    PMSM_ID_RSDT_INIT,
+    /**
+     * @brief 2: Mechanical & Electrical Alignment.
+     * @details Forces the FOC static angle to `angle_pu_array[angle_idx]` and injects maximum
+     * current to pull the rotor to the target position.
+     * @note Debug: `tick_timer` increments until it reaches `align_ticks` (derived from `cfg.align_time_s`).
+     */
+    PMSM_ID_RSDT_ALIGN_SETTLE,
+    /**
+     * @brief 3: Step Current Transient Delay.
+     * @details Applies the specific target current `current_step_array[step_idx]` and waits for
+     * the L/R inductive transient to fully decay into a steady DC state.
+     * @note Debug: `tick_timer` increments until it reaches `measure_delay_ticks` (derived from `cfg.measure_delay_s`).
+     */
+    PMSM_ID_RSDT_STEP_DELAY,
+    /**
+     * @brief 4: Data Measurement & Accumulation.
+     * @details Integrates voltage commands (`vdq_ref`) and actual currents (`idq0`) over a fixed number of ISR cycles.
+     * @note Debug: `tick_timer` increments until it reaches `cfg.measure_points`.
+     * Variables `sum_u` and `sum_i` will actively accumulate during this state.
+     */
+    PMSM_ID_RSDT_MEASURE,
+    /**
+     * @brief 5: Loop Evaluation & Routing.
+     * @details A 0-tick transient state. Evaluates if all steps for the current angle are done,
+     * and if all 6 angles are completed.
+     * @note Debug: Watch `step_idx` and `angle_idx` increment here. Routes back to `STEP_DELAY`,
+     * `ALIGN_SETTLE`, or moves forward to `CALCULATE`.
+     */
+    PMSM_ID_RSDT_STEP_EVALUATE,
+    /**
+     * @brief 6: Least-Squares Calculation.
+     * @details Hands over execution to the background loop to perform linear regression on the
+     * accumulated Data Analyzer points. Output is safely clamped to 0V/0A.
+     * @note Debug: Watch for `rs_mean` and `vcomp_mean` to be populated in the main context.
+     */
+    PMSM_ID_RSDT_CALCULATE,
+    /**
+     * @brief 7: Identification Complete.
+     * @details Signals the master state machine that Rs and DT parameters have been successfully
+     * updated in the global consultant structure. Output is disabled.
+     */
+    PMSM_ID_RSDT_COMPLETE,
+    /**
+     * @brief 8: Fault / Exception.
+     * @details Entered upon over-current, timeout, or mathematical singularities during fitting.
+     * Output is immediately disabled.
+     */
+    PMSM_ID_RSDT_FAULT
+} pmsm_offline_id_rs_dt_sm_t;
+
+/**
+ * @brief Configuration for Stator Resistance (Rs) & Dead-Time (DT) Identification.
+ */
+typedef struct _tag_pmsm_oid_cfg_rs_dt
+{
+    /**
+     * @brief Maximum DC current to inject (e.g., 0.8pu).
+     */
+    parameter_gt max_current_pu;
+    /**
+     * @brief Minimum DC current to inject (e.g., 0.2pu).
+     */
+    parameter_gt min_current_pu;
+    /**
+     * @brief Number of current steps between min and max (e.g., 5).
+     */
+    uint16_t steps;
+    /**
+     * @brief Time to wait for mechanical rotor alignment (s).
+     */
+    parameter_gt align_time_s;
+    /**
+     * @brief Time to wait for L/R transient to decay BEFORE measuring (s).
+     */
+    parameter_gt measure_delay_s;
+    /**
+     * @brief Number of sampling points to average per step during MEASURE state.
+     */
+    uint16_t measure_points;
+} pmsm_oid_cfg_rs_dt_t;
+
+/**
+ * @brief Sub-process context for Resistance and Dead-time identification.
+ */
+typedef struct _tag_pmsm_offline_id_rs_dt
+{
+    /**
+     * @brief Sub-SM: Current state of Rs & DT identification.
+     */
+    pmsm_offline_id_rs_dt_sm_t sm;
+    /**
+     * @brief Configuration specific to this module.
+     */
+    pmsm_oid_cfg_rs_dt_t cfg;
+    /**
+     * @brief ISR ticks corresponding to align_time_s.
+     */
+    uint32_t align_ticks;
+    /**
+     * @brief ISR ticks corresponding to measure_delay_s.
+     */
+    uint32_t measure_delay_ticks;
+    /**
+     * @brief Current increment per step.
+     */
+    ctrl_gt step_size_pu;
+    /**
+     * @brief 1.0f / measure_points, to avoid division in ISR.
+     */
+    ctrl_gt inv_measure_points;
+    /**
+     * @brief Pre-calculated electrical angles.
+     */
+    ctrl_gt angle_pu_array[6];
+    /**
+     * @brief Current electrical angle index (0 to 5).
+     */
+    uint16_t angle_idx;
+    /**
+     * @brief Current active electrical angle.
+     */
+    ctrl_gt angle_pu;
+    /**
+     * @brief Current injected current step index.
+     */
+    uint16_t step_idx;
+    /**
+     * @brief The active DC current reference being applied.
+     */
+    ctrl_gt current_ref_pu;
+    /**
+     * @brief Pure ctrl_gt voltage accumulator for max speed.
+     */
+    ctrl_gt sum_u;
+    /**
+     * @brief Pure ctrl_gt current accumulator for max speed.
+     */
+    ctrl_gt sum_i;
+    /**
+     * @brief Identified resistance (PU).
+     */
+    parameter_gt rs_array[6];
+    /**
+     * @brief Identified dead-time voltage (PU).
+     */
+    parameter_gt vcomp_array[6];
+    /**
+     * @brief Stator resistance mean.
+     */
+    parameter_gt rs_mean;
+    /**
+     * @brief Stator resistance var.
+     */
+    parameter_gt rs_var;
+    /**
+     * @brief Vcomp mean.
+     */
+    parameter_gt vcomp_mean;
+    /**
+     * @brief Vcomp var.
+     */
+    parameter_gt vcomp_var;
+} pmsm_offline_id_rs_dt_t;
+
+/**
+ * @brief Sub-state machine for d-axis and q-axis Inductance (Ld, Lq) identification.
+ * Execution flow: INIT -> [Loop: D-axis, Q-axis -> [Loop: N Bias Steps -> BIAS_SETTLE -> PULSE -> COOLDOWN] ] -> CALC -> COMPLETE.
+ */
+typedef enum _tag_pmsm_offline_id_ld_lq_sm
+{
+    /**
+     * @brief 0: Disabled/Bypass. Allows the main SM to skip this step.
+     */
+    PMSM_ID_LDQ_DISABLED = 0,
+    /**
+     * @brief 1: Initialize logic. Set target axis to D-axis (theta = alignment_offset).
+     */
+    PMSM_ID_LDQ_INIT,
+    /**
+     * @brief 2: Apply DC Bias Current (Id_bias or Iq_bias) using PI controllers.
+     */
+    PMSM_ID_LDQ_BIAS_SETTLE,
+    /**
+     * @brief 3: Open-loop Voltage Pulse Injection.
+     */
+    PMSM_ID_LDQ_PULSE_MEASURE,
+    /**
+     * @brief 4: Flux/Energy Reset.
+     */
+    PMSM_ID_LDQ_COOLDOWN,
+    /**
+     * @brief 5: Loop Controller.
+     */
+    PMSM_ID_LDQ_STEP_EVALUATE,
+    /**
+     * @brief 6: Trigger Math library.
+     */
+    PMSM_ID_LDQ_CALCULATE,
+    /**
+     * @brief 7: Update the ctl_consultant_pu_pmsm_t structure.
+     */
+    PMSM_ID_LDQ_COMPLETE,
+    /**
+     * @brief 8: Exception handling. Triggered by over-current during pulse,
+     */
+    PMSM_ID_LDQ_FAULT
+} pmsm_offline_id_ld_lq_sm_t;
+
+/**
+ * @brief Configuration for Inductance (Ld, Lq) Identification.
+ */
+typedef struct _tag_pmsm_oid_cfg_ld_lq
+{
+    /**
+     * @brief Voltage magnitude for the high-frequency pulse (e.g., 0.3pu).
+     */
+    parameter_gt pulse_voltage_pu;
+    /**
+     * @brief Maximum DC bias current for saturation curve (e.g., 1.0pu).
+     */
+    parameter_gt max_bias_curr_pu;
+    /**
+     * @brief Number of bias current steps (e.g., 5).
+     */
+    uint16_t bias_steps;
+    /**
+     * @brief NEW: D-axis DC current applied during Lq measurement to lock rotor.
+     */
+    parameter_gt align_current_pu;
+    /**
+     * @brief NEW: Time to wait for DC bias and alignment current to stabilize.
+     */
+    parameter_gt settle_time_s;
+    /**
+     * @brief Extremely short duration of the voltage pulse (e.g., 0.001s).
+     */
+    parameter_gt pulse_time_s;
+    /**
+     * @brief Time to wait for flux to reset between pulses (e.g., 0.1s).
+     */
+    parameter_gt cooldown_time_s;
+} pmsm_oid_cfg_ld_lq_t;
+
+/**
+ * @brief Sub-process context for Inductance (Ld, Lq) identification.
+ */
+typedef struct _tag_pmsm_offline_id_ldq
+{
+    /**
+     * @brief Sub-SM: Current state of Ld/Lq identification.
+     */
+    pmsm_offline_id_ld_lq_sm_t sm;
+    /**
+     * @brief Configuration specific to this module.
+     */
+    pmsm_oid_cfg_ld_lq_t cfg;
+    /**
+     * @brief ISR ticks corresponding to settle_time_s.
+     */
+    uint32_t settle_ticks;
+    /**
+     * @brief ISR ticks corresponding to pulse_time_s.
+     */
+    uint32_t pulse_ticks;
+    /**
+     * @brief ISR ticks corresponding to cooldown_time_s.
+     */
+    uint32_t cooldown_ticks;
+    /**
+     * @brief Current increment per bias step.
+     */
+    ctrl_gt step_size_pu;
+    /**
+     * @brief Time step per ISR tick (1.0 / isr_freq_hz).
+     */
+    parameter_gt dt_sec;
+    /**
+     * @brief Current bias current step index.
+     */
+    uint16_t bias_step_idx;
+    /**
+     * @brief Flag: 0 for D-axis measurement, 1 for Q-axis.
+     */
+    fast_gt is_measuring_q_axis;
+    /**
+     * @brief The active DC bias current being applied.
+     */
+    ctrl_gt bias_curr_ref_pu;
+    /**
+     * @brief Steady-state Vd before pulse.
+     */
+    ctrl_gt frozen_vd_pu;
+    /**
+     * @brief Steady-state Vq before pulse.
+     */
+    ctrl_gt frozen_vq_pu;
+    /**
+     * @brief Steady-state Id before pulse (I_0).
+     */
+    ctrl_gt frozen_id_pu;
+    /**
+     * @brief Steady-state Iq before pulse (I_0).
+     */
+    ctrl_gt frozen_iq_pu;
+    /**
+     * @brief Steady-state Vdc at pulse (I_0).
+     */
+    ctrl_gt frozen_udc_pu;
+    /**
+     * @brief Identified Ld (PU) for each bias step.
+     */
+    parameter_gt ld_array[16];
+    /**
+     * @brief Identified Lq (PU) for each bias step.
+     */
+    parameter_gt lq_array[16];
+} pmsm_offline_id_ldq_t;
+
+/**
+ * @brief State enumeration for the PM Flux Linkage (Psi_m) sub-state machine.
+ * @details This state machine executes a step-wise speed profile in I/F mode:
+ * Execution Flow:
+ * INIT -> [Loop: Steps -> RAMP_SPEED -> SETTLE -> MEASURE -> EVALUATE] -> RAMP_STOP -> CALCULATE -> COMPLETE
+ */
+typedef enum _tag_pmsm_offline_id_flux_sm
+{
+    /**
+     * @brief 0: Disabled/Bypass. Safe state.
+     */
+    PMSM_ID_FLUX_DISABLED = 0,
+    /**
+     * @brief 1: Initialization.
+     * @details Pre-calculates step sizes and timing ticks in the background loop.
+     * @note Debug: Resets `step_idx` = 0, `is_first_entry` = 1.
+     */
+    PMSM_ID_FLUX_INIT,
+    /**
+     * @brief 2: Speed Trajectory Generator.
+     * @details Sets the target speed for the V/F generator and waits for the ramp to finish.
+     * @note Debug: Watch `ctx->vf_gen.current_freq_pu` approach `target_w_pu`.
+     */
+    PMSM_ID_FLUX_RAMP_SPEED,
+    /**
+     * @brief 3: Mechanical Stabilization.
+     * @details Waits for the "spring-pendulum" oscillation of the rotor to dampen.
+     * @note Debug: `tick_timer` increments until `settle_ticks`.
+     */
+    PMSM_ID_FLUX_SETTLE,
+    /**
+     * @brief 4: Data Collection.
+     * @details Accumulates Ud, Uq, Id, Iq, and W_ref over a fixed number of ISR ticks.
+     * @note Debug: `tick_timer` increments until `cfg.measure_points`.
+     */
+    PMSM_ID_FLUX_MEASURE,
+    /**
+     * @brief 5: Loop Controller.
+     * @details Evaluates if all speed steps are completed to route to STOP or next SPEED.
+     */
+    PMSM_ID_FLUX_STEP_EVALUATE,
+    /**
+     * @brief 6: Safe Shutdown.
+     * @details Ramps the speed down to 0 smoothly to avoid regenerative over-voltage.
+     */
+    PMSM_ID_FLUX_RAMP_STOP,
+    /**
+     * @brief 7: Mathematical Fitting.
+     * @details Hands over to the background loop. Calculates |E| and uses Data Analyzer to find Psi_m.
+     */
+    PMSM_ID_FLUX_CALCULATE,
+    /**
+     * @brief 8: Update ctl_consultant_pu_pmsm_t structure. Signal Main SM.
+     */
+    PMSM_ID_FLUX_COMPLETE,
+    /**
+     * @brief 9: Exception handling. (Over-current, Loss of Sync, OVP).
+     */
+    PMSM_ID_FLUX_FAULT
+} pmsm_offline_id_flux_sm_t;
+
+/**
+ * @brief Configuration for Flux Linkage (Psi_m) Identification.
+ */
+typedef struct _tag_pmsm_oid_cfg_flux
+{
+    /**
+     * @brief Minimum speed for measurement (e.g., 0.15pu).
+     */
+    parameter_gt min_target_speed_pu;
+    /**
+     * @brief Maximum speed for measurement (e.g., 0.35pu).
+     */
+    parameter_gt max_target_speed_pu;
+    /**
+     * @brief Number of speed steps (e.g., 5).
+     */
+    uint16_t steps;
+    /**
+     * @brief Constant dragging current magnitude (e.g., 0.2pu).
+     */
+    parameter_gt if_current_pu;
+    /**
+     * @brief Time to wait for rotor oscillation to dampen (s).
+     */
+    parameter_gt settle_time_s;
+    /**
+     * @brief Number of sampling points to average per step.
+     */
+    uint16_t measure_points;
+} pmsm_oid_cfg_flux_t;
+
+/**
+ * @brief Sub-process context for Flux Linkage (Psi_m) identification.
+ */
+typedef struct _tag_pmsm_offline_id_flux
+{
+    /**
+     * @brief Sub-SM: Current state of Flux identification.
+     */
+    pmsm_offline_id_flux_sm_t sm;
+    /**
+     * @brief Configuration specific to this module.
+     */
+    pmsm_oid_cfg_flux_t cfg;
+    /**
+     * @brief ISR ticks corresponding to settle_time_s.
+     */
+    uint32_t settle_ticks;
+    /**
+     * @brief Speed increment per step.
+     */
+    ctrl_gt step_size_pu;
+    /**
+     * @brief 1.0f / measure_points, to avoid division in ISR.
+     */
+    ctrl_gt inv_measure_points;
+    /**
+     * @brief Current speed step index.
+     */
+    uint16_t step_idx;
+    /**
+     * @brief Target speed for the current ramp.
+     */
+    ctrl_gt target_w_pu;
+    /**
+     * @brief D-axis voltage accumulator.
+     */
+    ctrl_gt sum_ud;
+    /**
+     * @brief Q-axis voltage accumulator.
+     */
+    ctrl_gt sum_uq;
+    /**
+     * @brief D-axis current accumulator.
+     */
+    ctrl_gt sum_id;
+    /**
+     * @brief Q-axis current accumulator.
+     */
+    ctrl_gt sum_iq;
+    /**
+     * @brief Speed accumulator.
+     */
+    ctrl_gt sum_w;
+} pmsm_offline_id_flux_t;
+
+/**
+ * @brief Encoder calibration sub-state machine.
+ */
+typedef enum _tag_pmsm_offline_id_encoder_sm
+{
+    /**
+     * @brief PMSM ID ENCODER DISABLED.
+     */
+    PMSM_ID_ENCODER_DISABLED = 0,
+    /**
+     * @brief PMSM ID ENCODER INIT.
+     */
+    PMSM_ID_ENCODER_INIT,
+    /**
+     * @brief PMSM ID ENCODER NOISE CHECK.
+     */
+    PMSM_ID_ENCODER_NOISE_CHECK,
+    /**
+     * @brief PMSM ID ENCODER ALIGN ZERO.
+     */
+    PMSM_ID_ENCODER_ALIGN_ZERO,
+    /**
+     * @brief PMSM ID ENCODER SWEEP.
+     */
+    PMSM_ID_ENCODER_SWEEP,
+    /**
+     * @brief PMSM ID ENCODER ANCHOR SETTLE.
+     */
+    PMSM_ID_ENCODER_ANCHOR_SETTLE,
+    /**
+     * @brief PMSM ID ENCODER CALCULATE.
+     */
+    PMSM_ID_ENCODER_CALCULATE,
+    /**
+     * @brief PMSM ID ENCODER COMPLETE.
+     */
+    PMSM_ID_ENCODER_COMPLETE,
+    /**
+     * @brief PMSM ID ENCODER FAULT.
+     */
+    PMSM_ID_ENCODER_FAULT
+} pmsm_offline_id_encoder_sm_t;
+
+/**
+ * @brief Diagnosed encoder failure reason.
+ */
+typedef enum _tag_pmsm_offline_id_encoder_fault
+{
+    /**
+     * @brief PMSM ID ENCODER FAULT NONE.
+     */
+    PMSM_ID_ENCODER_FAULT_NONE = 0,
+    /**
+     * @brief PMSM ID ENCODER FAULT INVALID CONFIG.
+     */
+    PMSM_ID_ENCODER_FAULT_INVALID_CONFIG,
+    /**
+     * @brief PMSM ID ENCODER FAULT RANDOM JUMP.
+     */
+    PMSM_ID_ENCODER_FAULT_RANDOM_JUMP,
+    /**
+     * @brief PMSM ID ENCODER FAULT NO MOTION.
+     */
+    PMSM_ID_ENCODER_FAULT_NO_MOTION,
+    /**
+     * @brief PMSM ID ENCODER FAULT NONUNIFORM.
+     */
+    PMSM_ID_ENCODER_FAULT_NONUNIFORM,
+    /**
+     * @brief PMSM ID ENCODER FAULT ZERO RETURN.
+     */
+    PMSM_ID_ENCODER_FAULT_ZERO_RETURN,
+    /**
+     * @brief PMSM ID ENCODER FAULT TIMEOUT.
+     */
+    PMSM_ID_ENCODER_FAULT_TIMEOUT
+} pmsm_offline_id_encoder_fault_t;
+
+/**
+ * @brief User settings for sensored encoder calibration.
+ */
+typedef struct _tag_pmsm_oid_cfg_encoder
+{
+    /**
+     * @brief Closed-loop Id used to lock the rotor to phase A.
+     */
+    parameter_gt align_current_pu;
+    /**
+     * @brief PWM-off observation time before energizing the motor.
+     */
+    parameter_gt noise_check_time_s;
+    /**
+     * @brief Initial phase-A alignment dwell time.
+     */
+    parameter_gt align_settle_time_s;
+    /**
+     * @brief Electrical revolutions per second during each sweep.
+     */
+    parameter_gt sweep_elec_hz;
+    /**
+     * @brief Dwell at phase A after each electrical revolution.
+     */
+    parameter_gt anchor_settle_time_s;
+    /**
+     * @brief Maximum wrapped encoder step accepted per ISR sample.
+     */
+    parameter_gt max_sample_jump_pu;
+    /**
+     * @brief Maximum position span accepted during the PWM-off check.
+     */
+    parameter_gt max_stationary_span_pu;
+    /**
+     * @brief Minimum net mechanical motion per electrical revolution.
+     */
+    parameter_gt min_cycle_motion_pu;
+    /**
+     * @brief Maximum absolute deviation of cycle motion from its mean.
+     */
+    parameter_gt max_cycle_deviation_pu;
+    /**
+     * @brief Maximum wrapped error when returning to the first anchor.
+     */
+    parameter_gt zero_return_tolerance_pu;
+    /**
+     * @brief Search limit and safety bound for detected pole pairs.
+     */
+    uint16_t max_pole_pairs;
+} pmsm_oid_cfg_encoder_t;
+
+/**
+ * @brief Runtime and result storage for sensored encoder calibration.
+ */
+typedef struct _tag_pmsm_offline_id_encoder
+{
+    /**
+     * @brief Sm.
+     */
+    pmsm_offline_id_encoder_sm_t sm;
+    /**
+     * @brief Fault.
+     */
+    pmsm_offline_id_encoder_fault_t fault;
+    /**
+     * @brief Cfg.
+     */
+    pmsm_oid_cfg_encoder_t cfg;
+    /**
+     * @brief Noise in control interrupts.
+     */
+    uint32_t noise_ticks;
+    /**
+     * @brief Align in control interrupts.
+     */
+    uint32_t align_ticks;
+    /**
+     * @brief Anchor in control interrupts.
+     */
+    uint32_t anchor_ticks;
+    /**
+     * @brief Sweep timeout in control interrupts.
+     */
+    uint32_t sweep_timeout_ticks;
+    /**
+     * @brief Cycle count.
+     */
+    uint32_t cycle_count;
+    /**
+     * @brief Sweep tick.
+     */
+    uint32_t sweep_tick;
+    /**
+     * @brief Last position in p.u.
+     */
+    ctrl_gt last_position_pu;
+    /**
+     * @brief First anchor in p.u.
+     */
+    ctrl_gt first_anchor_pu;
+    /**
+     * @brief Stationary minimum in p.u.
+     */
+    ctrl_gt stationary_min_pu;
+    /**
+     * @brief Stationary maximum in p.u.
+     */
+    ctrl_gt stationary_max_pu;
+    /**
+     * @brief Cycle net motion in p.u.
+     */
+    ctrl_gt cycle_net_motion_pu;
+    /**
+     * @brief Command angle in p.u.
+     */
+    ctrl_gt command_angle_pu;
+    /**
+     * @brief Align current p.u. controller.
+     */
+    ctrl_gt align_current_pu_ctrl;
+    /**
+     * @brief Maximum sample jump p.u. controller.
+     */
+    ctrl_gt max_sample_jump_pu_ctrl;
+    /**
+     * @brief Sweep step in p.u.
+     */
+    ctrl_gt sweep_step_pu;
+    /**
+     * @brief Cycle ready.
+     */
+    fast_gt cycle_ready;
+    /**
+     * @brief Cycle motion in p.u.
+     */
+    parameter_gt cycle_motion_pu[(32U)];
+    /**
+     * @brief Electrical angle in turns, 1.0 == 2*pi rad.
+     */
+    parameter_gt encoder_offset_pu;
+    /**
+     * @brief Identified pole pairs.
+     */
+    uint16_t identified_pole_pairs;
+} pmsm_offline_id_encoder_t;
+
+/**
+ * @brief State enumeration for the Mechanical Parameters (J, B) sub-state machine.
+ * @details Uses a real encoder and the real FOC current loop.  It records the
+ * 30%-70% acceleration curve under constant Iq, disables PWM at 75%, then
+ * records the 70%-30% free-coast curve.
+ */
+typedef enum _tag_pmsm_offline_id_mech_sm
+{
+    /**
+     * @brief PMSM ID MECH DISABLED.
+     */
+    PMSM_ID_MECH_DISABLED = 0,
+    /**
+     * @brief PMSM ID MECH INIT.
+     */
+    PMSM_ID_MECH_INIT,
+    /**
+     * @brief PMSM ID MECH ACCEL TO WINDOW.
+     */
+    PMSM_ID_MECH_ACCEL_TO_WINDOW,
+    /**
+     * @brief PMSM ID MECH ACCEL RECORD.
+     */
+    PMSM_ID_MECH_ACCEL_RECORD,
+    /**
+     * @brief PMSM ID MECH ACCEL TO PWM OFF.
+     */
+    PMSM_ID_MECH_ACCEL_TO_PWM_OFF,
+    /**
+     * @brief PMSM ID MECH COAST TO WINDOW.
+     */
+    PMSM_ID_MECH_COAST_TO_WINDOW,
+    /**
+     * @brief PMSM ID MECH COAST RECORD.
+     */
+    PMSM_ID_MECH_COAST_RECORD,
+    /**
+     * @brief PMSM ID MECH CALCULATE.
+     */
+    PMSM_ID_MECH_CALCULATE,
+    /**
+     * @brief PMSM ID MECH COMPLETE.
+     */
+    PMSM_ID_MECH_COMPLETE,
+    /**
+     * @brief PMSM ID MECH FAULT.
+     */
+    PMSM_ID_MECH_FAULT
+} pmsm_offline_id_mech_sm_t;
+
+/**
+ * @brief Configuration for Mechanical Parameters (Inertia J, Damping B) Identification.
+ */
+typedef struct _tag_pmsm_oid_cfg_mech
+{
+    /**
+     * @brief User-selected target mechanical speed in PU.
+     */
+    parameter_gt target_speed_pu;
+    /**
+     * @brief Lower fitting threshold relative to target speed.
+     */
+    parameter_gt fit_low_ratio;
+    /**
+     * @brief Upper fitting threshold relative to target speed.
+     */
+    parameter_gt fit_high_ratio;
+    /**
+     * @brief Speed ratio at which PWM is disabled.
+     */
+    parameter_gt pwm_off_ratio;
+    /**
+     * @brief User-selected constant q-axis acceleration current.
+     */
+    parameter_gt accel_iq_pu;
+    /**
+     * @brief Overall acceleration/coast timeout.
+     */
+    parameter_gt max_test_time_s;
+    /**
+     * @brief Expected maximum combined recording duration.
+     */
+    parameter_gt record_time_s;
+    /**
+     * @brief Minimum R-squared accepted for both alpha-vs-speed fits.
+     */
+    parameter_gt min_fit_r2;
+    /**
+     * @brief Minimum samples required in each curve.
+     */
+    uint32_t min_fit_samples;
+} pmsm_oid_cfg_mech_t;
+
+/**
+ * @brief Sub-process context for Mechanical (J, B) identification.
+ */
+typedef struct _tag_pmsm_offline_id_mech
+{
+    /**
+     * @brief Sub-SM: Current state of Mechanical identification.
+     */
+    pmsm_offline_id_mech_sm_t sm;
+    /**
+     * @brief Configuration specific to this module.
+     */
+    pmsm_oid_cfg_mech_t cfg;
+    /**
+     * @brief Timeout in control interrupts.
+     */
+    uint32_t timeout_ticks;
+    /**
+     * @brief Elapsed in control interrupts.
+     */
+    uint32_t elapsed_ticks;
+    /**
+     * @brief DA start index for acceleration phase.
+     */
+    uint32_t da_idx_accel_start;
+    /**
+     * @brief DA end index for acceleration phase.
+     */
+    uint32_t da_idx_accel_end;
+    /**
+     * @brief DA start index for deceleration phase.
+     */
+    uint32_t da_idx_decel_start;
+    /**
+     * @brief DA end index for deceleration phase.
+     */
+    uint32_t da_idx_decel_end;
+    /**
+     * @brief Accel slope.
+     */
+    parameter_gt accel_slope;
+    /**
+     * @brief Accel intercept.
+     */
+    parameter_gt accel_intercept;
+    /**
+     * @brief Accel r2.
+     */
+    parameter_gt accel_r2;
+    /**
+     * @brief Coast slope.
+     */
+    parameter_gt coast_slope;
+    /**
+     * @brief Coast intercept.
+     */
+    parameter_gt coast_intercept;
+    /**
+     * @brief Coast r2.
+     */
+    parameter_gt coast_r2;
+    /**
+     * @brief Average accel IQ in p.u.
+     */
+    parameter_gt average_accel_iq_pu;
+    /**
+     * @brief Load torque Nm.
+     */
+    parameter_gt load_torque_Nm;
+} pmsm_offline_id_mech_t;
+
+/**
+ * @brief State machine for PMSM offline parameter identification.
+ * Follows a strict top-down sequence: Manual Verification -> Prepare -> Electrical -> Mechanical -> Complete.
+ */
+typedef enum _tag_pmsm_offline_id_sm
+{
+    /**
+     * @brief 0: Idle. PWM is OFF. Identification system is inactive.
+     */
+    PMSM_OFFLINE_ID_DISABLED = 0,
+    /**
+     * @brief 1: Test Run Mode. User manually drives motor in I/F mode.
+     */
+    PMSM_OFFLINE_ID_TEST_RUN,
+    /**
+     * @brief 2: Ready State. Acts as the staging ground for the automated sequence.
+     */
+    PMSM_OFFLINE_ID_READY,
+    /**
+     * @brief 3: Hardware Preparation Phase (Merged ADC & Encoder Calib).
+     */
+    PMSM_OFFLINE_ID_PREPARE,
+    /**
+     * @brief 4: Stator Resistance (Rs) & Dead-time (DT) compensation.
+     */
+    PMSM_OFFLINE_ID_RS_DT,
+    /**
+     * @brief 5: Inductance (Ld, Lq) and saturation profiling.
+     */
+    PMSM_OFFLINE_ID_LD_LQ,
+    /**
+     * @brief 6: PM Flux Linkage (Psi_m).
+     */
+    PMSM_OFFLINE_ID_FLUX,
+    /**
+     * @brief 7: Mechanical Parameters (J, B). (Optional)
+     */
+    PMSM_OFFLINE_ID_MECH,
+    /**
+     * @brief 8: Identification Complete. Motor is safely powered off.
+     */
+    PMSM_OFFLINE_ID_COMPLETE,
+    /**
+     * @brief 9: Fault. Triggered by external protection or math singularity.
+     */
+    PMSM_OFFLINE_ID_FAULT,
+    /**
+     * @brief Sensored encoder offset/pole-pair calibration.
+     */
+    PMSM_OFFLINE_ID_ENCODER_CALIB = 10
+} pmsm_offline_id_sm_t;
+
+/**
+ * @brief Basic configuration and feature flags for the identification process.
+ */
+typedef struct _tag_pmsm_oid_cfg_basic
+{
+    /**
+     * @brief Execution frequency of the control loop (Hz).
+     */
+    parameter_gt isr_freq_hz;
+    /**
+     * @brief Motor pole pairs.
+     */
+    parameter_gt pole_pairs;
+    /**
+     * @brief Enables the PREPARE stage for custom calibration.
+     */
+    fast_gt flag_enable_prepare;
+    /**
+     * @brief Enables sensored encoder calibration.
+     */
+    fast_gt flag_enable_encoder_calibration;
+    /**
+     * @brief Enables Rs & DT identification.
+     */
+    fast_gt flag_enable_rs_dt;
+    /**
+     * @brief Enables Ld & Lq identification.
+     */
+    fast_gt flag_enable_ldq;
+    /**
+     * @brief Enables Flux Linkage identification.
+     */
+    fast_gt flag_enable_flux;
+    /**
+     * @brief Enables Mechanical (J, B) identification.
+     */
+    fast_gt flag_enable_mech_id;
+    /**
+     * @brief Flag: 1 if no physical encoder is present.
+     */
+    fast_gt is_sensorless;
+} pmsm_oid_cfg_basic_t;
+
+/**
+ * @brief Master Initialization Structure for PMSM Offline Identification.
+ * @details This is the "Medical Checkup Form" that the user fills out before starting the process.
+ */
+typedef struct _tag_ctl_pmsm_offline_id_init
+{
+    /**
+     * @brief Base Phase Voltage Peak (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base Phase Current Peak (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Base Electrical Angular Velocity (rad/s).
+     */
+    parameter_gt w_base;
+    /**
+     * @brief Cfg basic.
+     */
+    pmsm_oid_cfg_basic_t cfg_basic;
+    /**
+     * @brief Config: Resistance & Dead-time.
+     */
+    pmsm_oid_cfg_rs_dt_t cfg_rs_dt;
+    /**
+     * @brief Config: Inductance saturation.
+     */
+    pmsm_oid_cfg_ld_lq_t cfg_ld_lq;
+    /**
+     * @brief Config: Flux linkage.
+     */
+    pmsm_oid_cfg_flux_t cfg_flux;
+    /**
+     * @brief Config: sensored encoder calibration.
+     */
+    pmsm_oid_cfg_encoder_t cfg_encoder;
+    /**
+     * @brief Config: Mechanical parameters.
+     */
+    pmsm_oid_cfg_mech_t cfg_mech;
+} ctl_pmsm_offline_id_init_t;
+
+/**
+ * @brief Master context structure for the PMSM Offline Identification mechanism.
+ */
+typedef struct _tag_ctl_pmsm_offline_id
+{
+    /**
+     * @brief V/F slope frequency generator for I/F mode.
+     */
+    ctl_slope_f_pu_controller vf_gen;
+    /**
+     * @brief Smooth transition router for angles.
+     */
+    ctl_angle_switcher_t angle_switcher;
+    /**
+     * @brief Data recording and fitting engine.
+     */
+    ctl_dsa_scope_t analyzer;
+    /**
+     * @brief NEW: Global shared state sequencer for all sub-tasks.
+     */
+    ctl_state_seq_t seq;
+    /**
+     * @brief Pointer to the physical encoder (NULL if sensorless).
+     */
+    rotation_ift* enc;
+    /**
+     * @brief Internal dummy encoder for static DC injection tests.
+     */
+    rotation_ift static_angle;
+    /**
+     * @brief The Master State Machine tracker.
+     */
+    pmsm_offline_id_sm_t sm;
+    /**
+     * @brief Context for Rs & DT identification.
+     */
+    pmsm_offline_id_rs_dt_t sub_rs_dt;
+    /**
+     * @brief Context for Ld & Lq identification.
+     */
+    pmsm_offline_id_ldq_t sub_ldq;
+    /**
+     * @brief Context for Flux identification.
+     */
+    pmsm_offline_id_flux_t sub_flux;
+    /**
+     * @brief Context for encoder calibration.
+     */
+    pmsm_offline_id_encoder_t sub_encoder;
+    /**
+     * @brief Context for Mechanical parameter ID.
+     */
+    pmsm_offline_id_mech_t sub_mech;
+    /**
+     * @brief Basic execution configuration.
+     */
+    pmsm_oid_cfg_basic_t cfg_basic;
+    /**
+     * @brief PU bases used during calculation.
+     */
+    ctl_consultant_pu_pmsm_t identified_pu;
+    /**
+     * @brief Identified electrical parameters.
+     */
+    ctl_consultant_pmsm_t pmsm_param;
+    /**
+     * @brief Identified mechanical parameters.
+     */
+    ctl_consultant_mech1_t pmsm_mech_param;
+    /**
+     * @brief Identified deadband Voltage
+     */
+    parameter_gt V_comp_volts;
+} ctl_pmsm_offline_id_t;
+
+/**
+ * @brief Angle source routing options for the offline identification context.
+ */
+typedef enum _tag_pmsm_oid_angle_src
+{
+    /**
+     * @brief Route FOC to the internal static dummy angle.
+     */
+    PMSM_ID_ANGLE_SRC_STATIC = 0,
+    /**
+     * @brief Route FOC to the V/F slope generator.
+     */
+    PMSM_ID_ANGLE_SRC_VF_GEN,
+    /**
+     * @brief Route FOC to the real physical encoder or SMO.
+     */
+    PMSM_ID_ANGLE_SRC_REAL_ENC,
+    /**
+     * @brief Route FOC to the smooth angle transition switcher.
+     */
+    PMSM_ID_ANGLE_SRC_SWITCHER
+} pmsm_oid_angle_src_e;
+
+/**
+ * @brief Operating states for the FOC core during Offline Identification.
+ */
+typedef enum _tag_pmsm_id_foc_state
+{
+    /**
+     * @brief Open-loop voltage mode (PI controllers disabled).
+     */
+    PMSM_ID_VOLTAGE_OPENLOOP = 0,
+    /**
+     * @brief Closed-loop current mode (PI controllers active).
+     */
+    PMSM_ID_CURRENT_CLOSELOOP = 1
+} pmsm_id_foc_state_e;
+
+/**
+ * @brief Safely disables the Offline Identification process.
+ * @details Immediately turns off the FOC PWM outputs and forces the master state
+ * machine into the DISABLED state. Can be used as a soft E-Stop.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_disable_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx);
+
+/**
+ * @brief Applies a constant closed-loop DC current vector.
+ * @details Re-enables the FOC PI controllers if they were disabled, and tracks the target Id/Iq.
+ * Exclusively used in Rs, Encoder Alignment, and steady-state dragging (Flux/Mech).
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] id_pu D-axis current reference in PU.
+ * @param[in] iq_pu Q-axis current reference in PU.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_apply_dc_current(ctl_pmsm_offline_id_t* ctx, ctrl_gt id_pu, ctrl_gt iq_pu);
+
+/**
+ * @brief Applies an open-loop voltage pulse.
+ * @details Disables the FOC PI controllers and directly injects raw Vd/Vq voltages.
+ * Exclusively used for high-frequency pulse injection during Ld/Lq measurement.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] vd_pu D-axis voltage reference in PU.
+ * @param[in] vq_pu Q-axis voltage reference in PU.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_apply_voltage_pulse(ctl_pmsm_offline_id_t* ctx, ctrl_gt vd_pu, ctrl_gt vq_pu);
+
+/**
+ * @brief Commits measured pole pairs and mechanical encoder offset to the host encoder.
+ * @param[in,out] ctx PMSM offline id instance.
+ * @param[in] pole_pairs Number of motor pole pairs.
+ * @param[in] encoder_offset_pu Electrical angle in turns, 1.0 == 2*pi rad.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_commit_encoder_calibration(ctl_pmsm_offline_id_t* ctx,
+    uint16_t pole_pairs,
+    ctrl_gt encoder_offset_pu);
+
+/**
+ * @brief Safely shuts down the FOC output (Zero current/voltage injection).
+ * @details Instantly disables PI controllers and commands 0V on both axes.
+ * Used for transitioning into safe passive states or upon fault detection.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_disable_output(ctl_pmsm_offline_id_t* ctx);
+
+/**
+ * @brief Retrieves the measured actual current (Id or Iq) from the FOC core.
+ * @param[in] ctx Pointer to the master offline ID context.
+ * @param[in] index 0 for D-axis current (Id), 1 for Q-axis current (Iq).
+ * @return ctrl_gt  The measured current in PU.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern ctrl_gt ctl_id_get_idq(ctl_pmsm_offline_id_t* ctx, fast_gt index);
+
+/**
+ * @brief Retrieves the current electrical speed from the FOC core's position interface.
+ * @details Depending on the active angle routing (V/F, SMO, or Encoder),
+ * this returns the synchronized speed of that specific source.
+ * @param[in] ctx Pointer to the master offline ID context.
+ * @return ctrl_gt The electrical speed in PU.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern ctrl_gt ctl_id_get_speed(ctl_pmsm_offline_id_t* ctx);
+
+/**
+ * @brief Retrieves the measured DC bus voltage from the FOC core.
+ * @param[in] ctx Pointer to the master offline ID context.
+ * @return ctrl_gt The DC bus voltage in PU.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern ctrl_gt ctl_id_get_udc(ctl_pmsm_offline_id_t* ctx);
+
+/**
+ * @brief Retrieves the applied voltage reference (Vd or Vq) from the FOC core.
+ * @details In closed-loop, this is the PI output. In open-loop, this is the injected voltage.
+ * @param[in] ctx Pointer to the master offline ID context.
+ * @param[in] index 0 for D-axis voltage (Vd), 1 for Q-axis voltage (Vq).
+ * @return ctrl_gt  The applied voltage reference in PU.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern ctrl_gt ctl_id_get_vdq(ctl_pmsm_offline_id_t* ctx, fast_gt index);
+
+/**
+ * @brief Routes the FOC core's angle input to a specific internal/external source.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] src The target angle source enum.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_route_foc_angle(ctl_pmsm_offline_id_t* ctx, pmsm_oid_angle_src_e src);
+
+/**
+ * @brief Configures the operating state of the external FOC core.
+ * @details Safely switches the FOC core between open-loop voltage injection and
+ * closed-loop current regulation. Automatically disables advanced features like
+ * cross-coupling decoupling and feedforward to ensure pure fundamental responses during ID.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] state The target FOC operating state (Open-loop or Closed-loop).
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_set_foc_state(ctl_pmsm_offline_id_t* ctx, pmsm_id_foc_state_e state);
+
+/**
+ * @brief Enables or physically disables the PWM bridge for coast testing.
+ * @param[in,out] ctx PMSM offline id instance.
+ * @param[in] enable Nonzero enables the requested function.
+ * @note Declaration only. The application must supply this function before use.
+ */
+extern void ctl_id_set_pwm_output(ctl_pmsm_offline_id_t* ctx, fast_gt enable);
+
+static inline void ctl_init_oid_encoder(ctl_pmsm_offline_id_t* ctx);
+static inline void ctl_init_oid_mech(ctl_pmsm_offline_id_t* ctx);
+static inline void ctl_init_oid_rs_dt(ctl_pmsm_offline_id_t* ctx);
+static inline void ctl_init_oid_ldq(ctl_pmsm_offline_id_t* ctx);
+static inline void ctl_init_oid_flux(ctl_pmsm_offline_id_t* ctx);
+
+/**
+ * @brief Sets a fixed electrical angle for static tests (Rs, DT, Ld/Lq).
+ * @note Automatically routes the FOC angle to the static source.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] angle_pu The fixed electrical angle in per-unit [0.0, 1.0).
+ */
+static inline void ctl_id_set_static_angle(ctl_pmsm_offline_id_t* ctx, ctrl_gt angle_pu)
+{
+    ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_STATIC);
+    ctx->static_angle.elec_position = angle_pu;
+}
+
+/**
+ * @brief Sets the target speed for the V/F slope generator.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] target_speed_pu The target electrical speed in PU.
+ */
+static inline void ctl_id_set_vf_target_speed(ctl_pmsm_offline_id_t* ctx, ctrl_gt target_speed_pu)
+{
+    ctx->vf_gen.target_freq_pu = target_speed_pu;
+}
+
+/**
+ * @brief Helper function to navigate to the next enabled state based on configuration.
+ * @param[in] ctx Pointer to the master offline ID context.
+ * @param[in] current_state The state that just finished executing.
+ * @return pmsm_offline_id_sm_t The next state to transition to.
+ */
+static inline pmsm_offline_id_sm_t ctl_oid_get_next_state(ctl_pmsm_offline_id_t* ctx,
+    pmsm_offline_id_sm_t current_state)
+{
+    switch (current_state)
+    {
+    case PMSM_OFFLINE_ID_READY:
+        if (ctx->cfg_basic.flag_enable_prepare)
+            return PMSM_OFFLINE_ID_PREPARE;
+    case PMSM_OFFLINE_ID_PREPARE:
+        if (ctx->cfg_basic.flag_enable_encoder_calibration && !ctx->cfg_basic.is_sensorless)
+            return PMSM_OFFLINE_ID_ENCODER_CALIB;
+    case PMSM_OFFLINE_ID_ENCODER_CALIB:
+        if (ctx->cfg_basic.flag_enable_rs_dt)
+            return PMSM_OFFLINE_ID_RS_DT;
+    case PMSM_OFFLINE_ID_RS_DT:
+        if (ctx->cfg_basic.flag_enable_ldq)
+            return PMSM_OFFLINE_ID_LD_LQ;
+    case PMSM_OFFLINE_ID_LD_LQ:
+        if (ctx->cfg_basic.flag_enable_flux)
+            return PMSM_OFFLINE_ID_FLUX;
+    case PMSM_OFFLINE_ID_FLUX:
+        if (ctx->cfg_basic.flag_enable_mech_id)
+            return PMSM_OFFLINE_ID_MECH;
+    case PMSM_OFFLINE_ID_MECH:
+        return PMSM_OFFLINE_ID_COMPLETE;
+    default:
+        return PMSM_OFFLINE_ID_COMPLETE;
+    }
+}
+
+/**
+ * @brief Helper function to initialize the target state sub-machines.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_oid_init_target_state(ctl_pmsm_offline_id_t* ctx)
+{
+    switch (ctx->sm)
+    {
+    case PMSM_OFFLINE_ID_PREPARE:
+        break;
+    case PMSM_OFFLINE_ID_ENCODER_CALIB:
+        ctl_init_oid_encoder(ctx);
+        break;
+    case PMSM_OFFLINE_ID_RS_DT:
+        ctl_init_oid_rs_dt(ctx);
+        break;
+    case PMSM_OFFLINE_ID_LD_LQ:
+        ctl_init_oid_ldq(ctx);
+        break;
+    case PMSM_OFFLINE_ID_FLUX:
+        ctl_init_oid_flux(ctx);
+        break;
+    case PMSM_OFFLINE_ID_MECH:
+        ctl_init_oid_mech(ctx);
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Enables the Offline Identification process.
+ * @details Commands the state machine to transition from READY to the first
+ * active test stage (PREPARE or otherwise). If the system is not in READY, this is ignored.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_enable_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
+{
+    if (ctx->sm == PMSM_OFFLINE_ID_READY)
+    {
+        ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_READY);
+        ctl_oid_init_target_state(ctx);
+    }
+}
+
+/**
+ * @brief Clears the operational state and faults of the Offline Identification module.
+ * @details Safely stops the motor, wipes the data analyzer memory, resets protection faults,
+ * clears FOC internal integrals, and puts the state machine back into the READY state.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_clear_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
+{
+    ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+    ctl_clear_slope_f_pu(&ctx->vf_gen);
+    ctx->sub_rs_dt.sm = PMSM_ID_RSDT_DISABLED;
+    ctx->sub_ldq.sm = PMSM_ID_LDQ_DISABLED;
+    ctx->sub_flux.sm = PMSM_ID_FLUX_DISABLED;
+    ctx->sub_encoder.sm = PMSM_ID_ENCODER_DISABLED;
+    ctx->sub_mech.sm = PMSM_ID_MECH_DISABLED;
+    ctx->sm = PMSM_OFFLINE_ID_READY;
+}
+
+/**
+ * @brief Convert a time interval into whole interrupt ticks.
+ * @param[in] sec Nonnegative duration in seconds.
+ * @param[in] freq Interrupt frequency in Hz.
+ * @return Tick count truncated toward zero.
+ */
+static inline uint32_t sec_to_ticks(float sec, float freq)
+{
+    return (uint32_t)(sec * freq);
+}
+
+/**
+ * @brief Oid wrap delta.
+ * @param[in] delta Delta.
+ * @return Oid wrap delta result.
+ */
+static inline parameter_gt ctl_oid_wrap_delta(parameter_gt delta)
+{
+    if (delta > 0.5f)
+        delta -= 1.0f;
+    else if (delta < -0.5f)
+        delta += 1.0f;
+    return delta;
+}
+
+/**
+ * @brief Oid abs.
+ * @param[in] value Signal value in the interface domain.
+ * @return Oid abs result.
+ */
+static inline parameter_gt ctl_oid_abs(parameter_gt value)
+{
+    return (value >= 0.0f) ? value : -value;
+}
+
+/**
+ * @brief Oid wrap delta controller.
+ * @param[in] delta Delta.
+ * @return Oid wrap delta controller result.
+ */
+static inline ctrl_gt ctl_oid_wrap_delta_ctrl(ctrl_gt delta)
+{
+    if (delta > 0.5f)
+        delta -= 1.0f;
+    else if (delta < -0.5f)
+        delta += 1.0f;
+    return delta;
+}
+
+/**
+ * @brief Oid encoder fault.
+ * @param[in,out] ctx PMSM offline id instance.
+ * @param[in] fault Fault.
+ */
+static inline void ctl_oid_encoder_fault(ctl_pmsm_offline_id_t* ctx, pmsm_offline_id_encoder_fault_t fault)
+{
+    ctx->sub_encoder.fault = fault;
+    ctx->sub_encoder.sm = PMSM_ID_ENCODER_FAULT;
+    ctl_id_disable_output(ctx);
+    ctl_id_set_pwm_output(ctx, 0);
+}
+
+/**
+ * @brief Initialize the encoder identification state for the offline motor identification sequence.
+ * @param[out] ctx PMSM offline id instance.
+ */
+static inline void ctl_init_oid_encoder(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_encoder_t* sub = &ctx->sub_encoder;
+    uint32_t i;
+    sub->sm = PMSM_ID_ENCODER_INIT;
+    sub->fault = PMSM_ID_ENCODER_FAULT_NONE;
+    sub->cycle_count = 0U;
+    sub->sweep_tick = 0U;
+    sub->cycle_ready = 0;
+    sub->identified_pole_pairs = 0U;
+    sub->encoder_offset_pu = 0.0f;
+    sub->cycle_net_motion_pu = 0.0f;
+    sub->command_angle_pu = 0.0f;
+    sub->align_current_pu_ctrl = sub->cfg.align_current_pu;
+    sub->max_sample_jump_pu_ctrl = sub->cfg.max_sample_jump_pu;
+    sub->sweep_step_pu = sub->cfg.sweep_elec_hz / ctx->cfg_basic.isr_freq_hz;
+    for (i = 0U; i < 32U; ++i)
+        sub->cycle_motion_pu[i] = 0.0f;
+    ctl_clear_state_seq(&ctx->seq, 0U);
+}
+
+/**
+ * @brief Advance the oid encoder isr once per update.
+ * @param[in,out] ctx PMSM offline id instance.
+ */
+static inline void ctl_step_oid_encoder_isr(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_encoder_t* sub = &ctx->sub_encoder;
+    ctrl_gt current_position;
+    ctrl_gt delta;
+    (void)ctl_step_state_seq(&ctx->seq);
+    if (sub->sm == PMSM_ID_ENCODER_DISABLED || sub->sm == PMSM_ID_ENCODER_INIT ||
+        sub->sm == PMSM_ID_ENCODER_CALCULATE || sub->sm == PMSM_ID_ENCODER_COMPLETE ||
+        sub->sm == PMSM_ID_ENCODER_FAULT || ctx->enc == NULL)
+        return;
+    current_position = ctl_get_encoder_position(ctx->enc);
+    delta = ctl_oid_wrap_delta_ctrl(current_position - sub->last_position_pu);
+    sub->last_position_pu = current_position;
+    if (abs_static_inline(delta) > sub->max_sample_jump_pu_ctrl)
+    {
+        ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_RANDOM_JUMP);
+        return;
+    }
+    if (sub->sm == PMSM_ID_ENCODER_NOISE_CHECK)
+    {
+        ctrl_gt unwrapped = sub->cycle_net_motion_pu + delta;
+        sub->cycle_net_motion_pu = unwrapped;
+        if (unwrapped < sub->stationary_min_pu)
+            sub->stationary_min_pu = unwrapped;
+        if (unwrapped > sub->stationary_max_pu)
+            sub->stationary_max_pu = unwrapped;
+        return;
+    }
+    if (sub->sm == PMSM_ID_ENCODER_ALIGN_ZERO || sub->sm == PMSM_ID_ENCODER_ANCHOR_SETTLE)
+    {
+        ctl_id_set_static_angle(ctx, 0.0f);
+        ctl_id_apply_dc_current(ctx, sub->align_current_pu_ctrl, 0.0f);
+        if (sub->sm == PMSM_ID_ENCODER_ANCHOR_SETTLE)
+            sub->cycle_net_motion_pu += delta;
+        return;
+    }
+    if (sub->sm == PMSM_ID_ENCODER_SWEEP)
+    {
+        ctrl_gt command = sub->command_angle_pu;
+        sub->cycle_net_motion_pu += delta;
+        if (!sub->cycle_ready)
+        {
+            command += sub->sweep_step_pu;
+            sub->sweep_tick++;
+            if (command >= 1.0f)
+            {
+                command = 0.0f;
+                sub->cycle_ready = 1;
+            }
+            else if (sub->sweep_tick >= sub->sweep_timeout_ticks)
+            {
+                ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_TIMEOUT);
+                return;
+            }
+            sub->command_angle_pu = command;
+        }
+        ctl_id_set_static_angle(ctx, sub->command_angle_pu);
+        ctl_id_apply_dc_current(ctx, sub->align_current_pu_ctrl, 0.0f);
+    }
+}
+
+/**
+ * @brief Loop oid encoder.
+ * @param[in,out] ctx PMSM offline id instance.
+ */
+static inline void ctl_loop_oid_encoder(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_encoder_t* sub = &ctx->sub_encoder;
+    pmsm_oid_cfg_encoder_t* cfg = &sub->cfg;
+    ctl_state_seq_e phase = ctl_loop_state_seq(&ctx->seq);
+    parameter_gt current_position = (ctx->enc != NULL) ? ((float)ctl_get_encoder_position(ctx->enc)) : 0.0f;
+    switch (sub->sm)
+    {
+    case PMSM_ID_ENCODER_INIT:
+        if (phase == CTL_ST_FIRST_ENTRY)
+        {
+            if (ctx->enc == NULL || ctx->cfg_basic.is_sensorless || cfg->align_current_pu <= 0.0f ||
+                cfg->sweep_elec_hz <= 0.0f || cfg->max_sample_jump_pu <= 0.0f || cfg->max_pole_pairs == 0U ||
+                cfg->max_pole_pairs >= 32U)
+            {
+                ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_INVALID_CONFIG);
+                break;
+            }
+            sub->noise_ticks = (uint32_t)(cfg->noise_check_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->align_ticks = (uint32_t)(cfg->align_settle_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->anchor_ticks = (uint32_t)(cfg->anchor_settle_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->sweep_timeout_ticks = (uint32_t)(2.0f * ctx->cfg_basic.isr_freq_hz / cfg->sweep_elec_hz) + 1U;
+            sub->last_position_pu = current_position;
+            sub->cycle_net_motion_pu = 0.0f;
+            sub->stationary_min_pu = 0.0f;
+            sub->stationary_max_pu = 0.0f;
+            ctl_id_disable_output(ctx);
+            ctl_id_set_pwm_output(ctx, 0);
+            sub->sm = PMSM_ID_ENCODER_NOISE_CHECK;
+            ctl_clear_state_seq(&ctx->seq, sub->noise_ticks);
+        }
+        break;
+    case PMSM_ID_ENCODER_NOISE_CHECK:
+        if (phase == CTL_ST_LEAVE)
+        {
+            parameter_gt span = sub->stationary_max_pu - sub->stationary_min_pu;
+            if (span > cfg->max_stationary_span_pu)
+            {
+                ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_RANDOM_JUMP);
+                break;
+            }
+            ctl_id_set_pwm_output(ctx, 1);
+            ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
+            ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_STATIC);
+            ctl_id_set_static_angle(ctx, 0.0f);
+            sub->last_position_pu = current_position;
+            sub->sm = PMSM_ID_ENCODER_ALIGN_ZERO;
+            ctl_clear_state_seq(&ctx->seq, sub->align_ticks);
+        }
+        break;
+    case PMSM_ID_ENCODER_ALIGN_ZERO:
+        if (phase == CTL_ST_LEAVE)
+        {
+            sub->first_anchor_pu = current_position;
+            sub->encoder_offset_pu = current_position;
+            sub->last_position_pu = current_position;
+            sub->cycle_net_motion_pu = 0.0f;
+            sub->command_angle_pu = 0.0f;
+            sub->sweep_tick = 0U;
+            sub->cycle_ready = 0;
+            sub->sm = PMSM_ID_ENCODER_SWEEP;
+            ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
+        }
+        break;
+    case PMSM_ID_ENCODER_SWEEP:
+        if (sub->cycle_ready)
+        {
+            sub->sm = PMSM_ID_ENCODER_ANCHOR_SETTLE;
+            ctl_clear_state_seq(&ctx->seq, sub->anchor_ticks);
+        }
+        break;
+    case PMSM_ID_ENCODER_ANCHOR_SETTLE:
+        if (phase == CTL_ST_LEAVE)
+        {
+            parameter_gt motion = sub->cycle_net_motion_pu;
+            parameter_gt return_error = ctl_oid_abs(ctl_oid_wrap_delta(current_position - sub->first_anchor_pu));
+            if (ctl_oid_abs(motion) < cfg->min_cycle_motion_pu)
+            {
+                ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_NO_MOTION);
+                break;
+            }
+            sub->cycle_motion_pu[sub->cycle_count] = motion;
+            sub->cycle_count++;
+            if (return_error <= cfg->zero_return_tolerance_pu)
+            {
+                sub->sm = PMSM_ID_ENCODER_CALCULATE;
+                ctl_clear_state_seq(&ctx->seq, 0U);
+            }
+            else if (sub->cycle_count >= cfg->max_pole_pairs)
+            {
+                ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_ZERO_RETURN);
+            }
+            else
+            {
+                sub->last_position_pu = current_position;
+                sub->cycle_net_motion_pu = 0.0f;
+                sub->command_angle_pu = 0.0f;
+                sub->sweep_tick = 0U;
+                sub->cycle_ready = 0;
+                sub->sm = PMSM_ID_ENCODER_SWEEP;
+                ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
+            }
+        }
+        break;
+    case PMSM_ID_ENCODER_CALCULATE:
+        if (phase == CTL_ST_FIRST_ENTRY)
+        {
+            parameter_gt mean = 0.0f;
+            uint32_t i;
+            for (i = 0U; i < sub->cycle_count; ++i)
+                mean += sub->cycle_motion_pu[i];
+            mean /= (float)sub->cycle_count;
+            for (i = 0U; i < sub->cycle_count; ++i)
+            {
+                if (ctl_oid_abs(sub->cycle_motion_pu[i] - mean) > cfg->max_cycle_deviation_pu)
+                {
+                    ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_NONUNIFORM);
+                    return;
+                }
+            }
+            sub->identified_pole_pairs = (uint16_t)sub->cycle_count;
+            ctx->cfg_basic.pole_pairs = (float)sub->identified_pole_pairs;
+            ctx->pmsm_param.pole_pairs = sub->identified_pole_pairs;
+            ctl_id_commit_encoder_calibration(ctx, sub->identified_pole_pairs, sub->encoder_offset_pu);
+            ctl_id_disable_output(ctx);
+            sub->sm = PMSM_ID_ENCODER_COMPLETE;
+            ctl_clear_state_seq(&ctx->seq, 0U);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Oid fit alpha vs speed.
+ * @param[in,out] scope DSA scope instance.
+ * @param[in] start_idx Start index.
+ * @param[in] end_idx End index.
+ * @param[in] mech_speed_base Mechanical speed base.
+ * @param[in] min_samples Minimum samples.
+ * @param[in] slope Slope.
+ * @param[in] intercept Intercept.
+ * @param[in] r2 R2.
+ * @return Oid fit alpha vs speed result.
+ */
+static inline fast_gt ctl_oid_fit_alpha_vs_speed(ctl_dsa_scope_t* scope,
+    uint32_t start_idx,
+    uint32_t end_idx,
+    parameter_gt mech_speed_base,
+    uint32_t min_samples,
+    parameter_gt* slope,
+    parameter_gt* intercept,
+    parameter_gt* r2)
+{
+    uint32_t i;
+    uint32_t n;
+    parameter_gt sum_ii = 0.0f, sum_it = 0.0f, sum_tt = 0.0f;
+    parameter_gt sum_iy = 0.0f, sum_ty = 0.0f;
+    parameter_gt integral_w = 0.0f, sum_y = 0.0f;
+    parameter_gt w_prev, w_initial;
+    parameter_gt dt = scope->effective_dt_sec;
+    if (end_idx <= start_idx + 1U || end_idx >= scope->depth || dt <= 0.0f)
+        return 0;
+    n = end_idx - start_idx;
+    if (n < min_samples)
+        return 0;
+    w_initial = ((float)ctl_mem_get_2d_soa(&scope->mem, 0U, start_idx, scope->depth)) * mech_speed_base;
+    w_prev = w_initial;
+    for (i = start_idx + 1U; i <= end_idx; ++i)
+    {
+        parameter_gt wm = ((float)ctl_mem_get_2d_soa(&scope->mem, 0U, i, scope->depth)) * mech_speed_base;
+        parameter_gt time = (float)(i - start_idx) * dt;
+        parameter_gt y = wm - w_initial;
+        integral_w += 0.5f * (w_prev + wm) * dt;
+        sum_ii += integral_w * integral_w;
+        sum_it += integral_w * time;
+        sum_tt += time * time;
+        sum_iy += integral_w * y;
+        sum_ty += time * y;
+        sum_y += y;
+        w_prev = wm;
+    }
+    {
+        parameter_gt determinant = sum_ii * sum_tt - sum_it * sum_it;
+        parameter_gt mean_y = sum_y / (float)n;
+        parameter_gt sse = 0.0f, sst = 0.0f;
+        if (ctl_oid_abs(determinant) < 1.0e-12f)
+            return 0;
+        *slope = (sum_iy * sum_tt - sum_it * sum_ty) / determinant;
+        *intercept = (sum_ii * sum_ty - sum_it * sum_iy) / determinant;
+        integral_w = 0.0f;
+        w_prev = w_initial;
+        for (i = start_idx + 1U; i <= end_idx; ++i)
+        {
+            parameter_gt wm = ((float)ctl_mem_get_2d_soa(&scope->mem, 0U, i, scope->depth)) * mech_speed_base;
+            parameter_gt time = (float)(i - start_idx) * dt;
+            parameter_gt y = wm - w_initial;
+            parameter_gt residual;
+            integral_w += 0.5f * (w_prev + wm) * dt;
+            residual = y - ((*slope) * integral_w + (*intercept) * time);
+            sse += residual * residual;
+            sst += (y - mean_y) * (y - mean_y);
+            w_prev = wm;
+        }
+        if (sst <= 1.0e-12f)
+            return 0;
+        *r2 = 1.0f - sse / sst;
+    }
+    return 1;
+}
+
+/**
+ * @brief Initializes the Mechanical Parameters identification sub-task.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_init_oid_mech(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_mech_t* sub = &ctx->sub_mech;
+    sub->sm = PMSM_ID_MECH_INIT;
+    sub->elapsed_ticks = 0U;
+    sub->load_torque_Nm = 0.0f;
+    ctl_clear_state_seq(&ctx->seq, 0U);
+}
+
+/**
+ * @brief ISR step function for Mechanical Parameters identification.
+ * @details Highly optimized state machine managing V/F start, closed-loop handover,
+ * localized speed control, and dual-curve high-speed recording via DSA Scope.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_step_oid_mech_isr(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_mech_t* sub = &ctx->sub_mech;
+    if (sub->sm == PMSM_ID_MECH_DISABLED || sub->sm == PMSM_ID_MECH_INIT || sub->sm == PMSM_ID_MECH_CALCULATE ||
+        sub->sm == PMSM_ID_MECH_COMPLETE || sub->sm == PMSM_ID_MECH_FAULT)
+        return;
+    sub->elapsed_ticks++;
+    if (sub->elapsed_ticks >= sub->timeout_ticks)
+    {
+        sub->sm = PMSM_ID_MECH_FAULT;
+        ctl_id_disable_output(ctx);
+        ctl_id_set_pwm_output(ctx, 0);
+        return;
+    }
+    if (sub->sm == PMSM_ID_MECH_ACCEL_TO_WINDOW || sub->sm == PMSM_ID_MECH_ACCEL_RECORD ||
+        sub->sm == PMSM_ID_MECH_ACCEL_TO_PWM_OFF)
+        ctl_id_apply_dc_current(ctx, 0.0f, sub->cfg.accel_iq_pu);
+    if (sub->sm == PMSM_ID_MECH_ACCEL_RECORD || sub->sm == PMSM_ID_MECH_COAST_RECORD)
+        ctl_step_dsa_scope_2ch(&ctx->analyzer, ctl_id_get_speed(ctx), ctl_id_get_idq(ctx, phase_q));
+}
+
+/**
+ * @brief Background loop function for Mechanical Parameters identification.
+ * @details Safely executes pre-calculations and dual-curve linear regressions.
+ * MUST be called from a low-priority task or main loop.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_loop_oid_mech(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_mech_t* sub = &ctx->sub_mech;
+    pmsm_oid_cfg_mech_t* cfg = &sub->cfg;
+    parameter_gt speed = (float)ctl_id_get_speed(ctx);
+    parameter_gt low = cfg->target_speed_pu * cfg->fit_low_ratio;
+    parameter_gt high = cfg->target_speed_pu * cfg->fit_high_ratio;
+    parameter_gt pwm_off = cfg->target_speed_pu * cfg->pwm_off_ratio;
+    switch (sub->sm)
+    {
+    case PMSM_ID_MECH_INIT:
+        if (ctx->enc == NULL || ctx->cfg_basic.is_sensorless || cfg->target_speed_pu <= 0.0f ||
+            cfg->accel_iq_pu <= 0.0f || cfg->fit_low_ratio <= 0.0f || cfg->fit_low_ratio >= cfg->fit_high_ratio ||
+            cfg->fit_high_ratio >= cfg->pwm_off_ratio || cfg->pwm_off_ratio > 1.0f ||
+            ctx->pmsm_param.flux_linkage <= 0.0f)
+        {
+            sub->sm = PMSM_ID_MECH_FAULT;
+            break;
+        }
+        sub->timeout_ticks = (uint32_t)(cfg->max_test_time_s * ctx->cfg_basic.isr_freq_hz);
+        sub->elapsed_ticks = 0U;
+        ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+        ctl_config_dsa_scope(&ctx->analyzer,
+            2U,
+            ctl_dsa_calc_min_divider(ctx->analyzer.mem.capacity, 2U, cfg->record_time_s, ctx->cfg_basic.isr_freq_hz));
+        ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_REAL_ENC);
+        ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
+        ctl_id_set_pwm_output(ctx, 1);
+        ctl_id_apply_dc_current(ctx, 0.0f, cfg->accel_iq_pu);
+        sub->sm = PMSM_ID_MECH_ACCEL_TO_WINDOW;
+        break;
+    case PMSM_ID_MECH_ACCEL_TO_WINDOW:
+        if (speed >= low)
+        {
+            sub->da_idx_accel_start = ctx->analyzer.current_idx;
+            sub->sm = PMSM_ID_MECH_ACCEL_RECORD;
+        }
+        break;
+    case PMSM_ID_MECH_ACCEL_RECORD:
+        if (ctx->analyzer.current_idx >= ctx->analyzer.depth)
+            sub->sm = PMSM_ID_MECH_FAULT;
+        else if (speed >= high)
+        {
+            sub->da_idx_accel_end = (ctx->analyzer.current_idx > 0U) ? ctx->analyzer.current_idx - 1U : 0U;
+            sub->sm = PMSM_ID_MECH_ACCEL_TO_PWM_OFF;
+        }
+        break;
+    case PMSM_ID_MECH_ACCEL_TO_PWM_OFF:
+        if (speed >= pwm_off)
+        {
+            ctl_id_disable_output(ctx);
+            ctl_id_set_pwm_output(ctx, 0);
+            sub->sm = PMSM_ID_MECH_COAST_TO_WINDOW;
+        }
+        break;
+    case PMSM_ID_MECH_COAST_TO_WINDOW:
+        if (speed <= high)
+        {
+            sub->da_idx_decel_start = ctx->analyzer.current_idx;
+            sub->sm = PMSM_ID_MECH_COAST_RECORD;
+        }
+        break;
+    case PMSM_ID_MECH_COAST_RECORD:
+        if (ctx->analyzer.current_idx >= ctx->analyzer.depth)
+            sub->sm = PMSM_ID_MECH_FAULT;
+        else if (speed <= low)
+        {
+            sub->da_idx_decel_end = (ctx->analyzer.current_idx > 0U) ? ctx->analyzer.current_idx - 1U : 0U;
+            sub->sm = PMSM_ID_MECH_CALCULATE;
+            ctl_clear_state_seq(&ctx->seq, 0U);
+        }
+        break;
+    case PMSM_ID_MECH_CALCULATE: {
+        parameter_gt mech_speed_base = ctx->identified_pu.W_base / (float)ctx->pmsm_param.pole_pairs;
+        parameter_gt iq_sum = 0.0f;
+        parameter_gt iq_count;
+        parameter_gt torque;
+        parameter_gt common_slope;
+        parameter_gt intercept_delta;
+        uint32_t i;
+        fast_gt accel_ok = ctl_oid_fit_alpha_vs_speed(&ctx->analyzer,
+            sub->da_idx_accel_start,
+            sub->da_idx_accel_end,
+            mech_speed_base,
+            cfg->min_fit_samples,
+            &sub->accel_slope,
+            &sub->accel_intercept,
+            &sub->accel_r2);
+        fast_gt coast_ok = ctl_oid_fit_alpha_vs_speed(&ctx->analyzer,
+            sub->da_idx_decel_start,
+            sub->da_idx_decel_end,
+            mech_speed_base,
+            cfg->min_fit_samples,
+            &sub->coast_slope,
+            &sub->coast_intercept,
+            &sub->coast_r2);
+        if (!accel_ok || !coast_ok || sub->accel_r2 < cfg->min_fit_r2 || sub->coast_r2 < cfg->min_fit_r2)
+        {
+            sub->sm = PMSM_ID_MECH_FAULT;
+            break;
+        }
+        for (i = sub->da_idx_accel_start; i <= sub->da_idx_accel_end; ++i)
+            iq_sum += (float)ctl_mem_get_2d_soa(&ctx->analyzer.mem, 1U, i, ctx->analyzer.depth);
+        iq_count = (float)(sub->da_idx_accel_end - sub->da_idx_accel_start + 1U);
+        sub->average_accel_iq_pu = iq_sum / iq_count;
+        torque = 1.5f * (float)ctx->pmsm_param.pole_pairs * ctx->pmsm_param.flux_linkage * sub->average_accel_iq_pu *
+                 ctx->identified_pu.I_base;
+        intercept_delta = sub->accel_intercept - sub->coast_intercept;
+        common_slope = 0.5f * (sub->accel_slope + sub->coast_slope);
+        if (torque <= 0.0f || intercept_delta <= 1.0e-12f || common_slope >= 0.0f)
+        {
+            sub->sm = PMSM_ID_MECH_FAULT;
+            break;
+        }
+        ctx->pmsm_mech_param.J_total = torque / intercept_delta;
+        ctx->pmsm_mech_param.B_viscous = -common_slope * ctx->pmsm_mech_param.J_total;
+        ctx->pmsm_mech_param.tau_m = ctx->pmsm_mech_param.J_total / ctx->pmsm_mech_param.B_viscous;
+        sub->load_torque_Nm = -sub->coast_intercept * ctx->pmsm_mech_param.J_total;
+        ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+        sub->sm = PMSM_ID_MECH_COMPLETE;
+        break;
+    }
+    case PMSM_ID_MECH_FAULT:
+        ctl_id_disable_output(ctx);
+        ctl_id_set_pwm_output(ctx, 0);
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Initializes the Rs & DT identification sub-task.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_init_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
+{
+    ctx->sub_rs_dt.sm = PMSM_ID_RSDT_INIT;
+    ctx->sub_rs_dt.angle_idx = 0;
+    ctx->sub_rs_dt.step_idx = 0;
+    ctx->sub_rs_dt.angle_pu = 0.0f;
+    ctx->sub_rs_dt.current_ref_pu = 0.0f;
+    ctl_clear_state_seq(&ctx->seq, 0);
+}
+
+/**
+ * @brief ISR step function for Rs & DT identification.
+ * @details Executes step-current injection. Leverages DSA Scope to safely log U-I data.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_step_oid_rs_dt_isr(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_rs_dt_t* sub = &ctx->sub_rs_dt;
+    pmsm_oid_cfg_rs_dt_t* cfg = &sub->cfg;
+    ctl_state_seq_e seq_phase = ctl_step_state_seq(&ctx->seq);
+    ctrl_gt udc_pu;
+    switch (sub->sm)
+    {
+    case PMSM_ID_RSDT_DISABLED:
+    case PMSM_ID_RSDT_INIT:
+    case PMSM_ID_RSDT_STEP_EVALUATE:
+    case PMSM_ID_RSDT_CALCULATE:
+    case PMSM_ID_RSDT_COMPLETE:
+    case PMSM_ID_RSDT_FAULT:
+        break;
+    case PMSM_ID_RSDT_ALIGN_SETTLE:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            if (sub->angle_idx < 6)
+            {
+                sub->angle_pu = sub->angle_pu_array[sub->angle_idx];
+            }
+            ctl_id_set_static_angle(ctx, sub->angle_pu);
+            ctl_id_apply_dc_current(ctx, cfg->max_current_pu, 0.0f);
+            break;
+        case CTL_ST_KEEP:
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    case PMSM_ID_RSDT_STEP_DELAY:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            sub->current_ref_pu += sub->step_size_pu;
+            ctl_id_apply_dc_current(ctx, sub->current_ref_pu, 0.0f);
+            break;
+        case CTL_ST_KEEP:
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    case PMSM_ID_RSDT_MEASURE:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            sub->sum_u = 0.0f;
+            sub->sum_i = 0.0f;
+        case CTL_ST_KEEP:
+            udc_pu = ctl_id_get_udc(ctx);
+            sub->sum_u += (float)ctl_id_get_vdq(ctx, phase_d) * udc_pu;
+            sub->sum_i += ctl_id_get_idq(ctx, phase_d);
+            break;
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    }
+}
+
+/**
+ * @brief Background loop function for Rs & DT identification.
+ * @details Executes setup configurations and invokes the DSA Scope for linear regression.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_loop_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_rs_dt_t* sub = &ctx->sub_rs_dt;
+    pmsm_oid_cfg_rs_dt_t* cfg = &sub->cfg;
+    uint16_t i;
+    if (sub->sm == PMSM_ID_RSDT_CALCULATE || sub->sm == PMSM_ID_RSDT_COMPLETE || sub->sm == PMSM_ID_RSDT_FAULT)
+    {
+        ctl_id_disable_output(ctx);
+    }
+    ctl_state_seq_e loop_phase = ctl_loop_state_seq(&ctx->seq);
+    switch (sub->sm)
+    {
+    case PMSM_ID_RSDT_INIT:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            sub->align_ticks = (uint32_t)(cfg->align_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->measure_delay_ticks = (uint32_t)(cfg->measure_delay_s * ctx->cfg_basic.isr_freq_hz);
+            if (cfg->measure_points > 0)
+                sub->inv_measure_points = 1.0f / ((float)cfg->measure_points);
+            else
+                sub->inv_measure_points = 1.0f;
+            if (cfg->steps > 1)
+                sub->step_size_pu = (cfg->max_current_pu - cfg->min_current_pu) / ((float)(cfg->steps - 1));
+            else
+                sub->step_size_pu = 0.0f;
+            for (i = 0; i < 6; i++)
+            {
+                sub->angle_pu_array[i] = (float)i * 0.1666667f;
+            }
+            sub->current_ref_pu = cfg->min_current_pu - sub->step_size_pu;
+            ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_STATIC);
+            ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
+            ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+            ctl_config_dsa_scope(&ctx->analyzer, 2, 1);
+            sub->sm = PMSM_ID_RSDT_ALIGN_SETTLE;
+            ctl_clear_state_seq(&ctx->seq, sub->align_ticks);
+        }
+        break;
+    case PMSM_ID_RSDT_ALIGN_SETTLE:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            sub->sm = PMSM_ID_RSDT_STEP_DELAY;
+            ctl_clear_state_seq(&ctx->seq, sub->measure_delay_ticks);
+        }
+        break;
+    case PMSM_ID_RSDT_STEP_DELAY:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            sub->sm = PMSM_ID_RSDT_MEASURE;
+            ctl_clear_state_seq(&ctx->seq, cfg->measure_points);
+        }
+        break;
+    case PMSM_ID_RSDT_MEASURE:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            ctrl_gt avg_u = sub->sum_u * sub->inv_measure_points;
+            ctrl_gt avg_i = sub->sum_i * sub->inv_measure_points;
+            ctl_step_dsa_scope_2ch(&ctx->analyzer, avg_i, avg_u);
+            sub->sm = PMSM_ID_RSDT_STEP_EVALUATE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    case PMSM_ID_RSDT_STEP_EVALUATE:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            sub->step_idx++;
+            if (sub->step_idx >= cfg->steps)
+            {
+                sub->step_idx = 0;
+                sub->angle_idx++;
+                if (sub->angle_idx >= 6)
+                {
+                    sub->sm = PMSM_ID_RSDT_CALCULATE;
+                    ctl_clear_state_seq(&ctx->seq, 0);
+                }
+                else
+                {
+                    sub->current_ref_pu = cfg->min_current_pu - sub->step_size_pu;
+                    sub->sm = PMSM_ID_RSDT_ALIGN_SETTLE;
+                    ctl_clear_state_seq(&ctx->seq, sub->align_ticks);
+                }
+            }
+            else
+            {
+                sub->sm = PMSM_ID_RSDT_STEP_DELAY;
+                ctl_clear_state_seq(&ctx->seq, sub->measure_delay_ticks);
+            }
+        }
+        break;
+    case PMSM_ID_RSDT_CALCULATE:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            parameter_gt rs_sum = 0.0f, vcomp_sum = 0.0f;
+            for (i = 0; i < 6; i++)
+            {
+                uint32_t start_idx = i * cfg->steps;
+                uint32_t end_idx = start_idx + cfg->steps - 1;
+                parameter_gt slope = 0.0f, intercept = 0.0f;
+                fast_gt fit_ok = ctl_dsa_fit_vs_dim(&ctx->analyzer, 0, 1, start_idx, end_idx, &slope, &intercept);
+                if (fit_ok)
+                {
+                    sub->rs_array[i] = slope;
+                    sub->vcomp_array[i] = intercept;
+                }
+                else
+                {
+                    sub->sm = PMSM_ID_RSDT_FAULT;
+                    return;
+                }
+                rs_sum += sub->rs_array[i];
+                vcomp_sum += sub->vcomp_array[i];
+            }
+            sub->rs_mean = rs_sum / 6.0f;
+            sub->vcomp_mean = vcomp_sum / 6.0f;
+            parameter_gt rs_var_sum = 0.0f, vcomp_var_sum = 0.0f;
+            for (i = 0; i < 6; i++)
+            {
+                parameter_gt d_rs = sub->rs_array[i] - sub->rs_mean;
+                parameter_gt d_vc = sub->vcomp_array[i] - sub->vcomp_mean;
+                rs_var_sum += d_rs * d_rs;
+                vcomp_var_sum += d_vc * d_vc;
+            }
+            sub->rs_var = rs_var_sum / 6.0f;
+            sub->vcomp_var = vcomp_var_sum / 6.0f;
+            parameter_gt Z_base = ctx->identified_pu.V_base / ctx->identified_pu.I_base;
+            ctx->pmsm_param.Rs = (sub->rs_mean * Z_base) / 2.0f;
+            ctx->V_comp_volts = sub->vcomp_mean * ctx->identified_pu.V_base;
+            ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+            sub->sm = PMSM_ID_RSDT_COMPLETE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Initializes the Inductance (Ld, Lq) identification sub-task.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_init_oid_ldq(ctl_pmsm_offline_id_t* ctx)
+{
+    ctx->sub_ldq.sm = PMSM_ID_LDQ_INIT;
+    ctx->sub_ldq.bias_step_idx = 0;
+    ctx->sub_ldq.is_measuring_q_axis = 0;
+    ctx->sub_ldq.bias_curr_ref_pu = 0.0f;
+    ctl_clear_state_seq(&ctx->seq, 0);
+}
+
+/**
+ * @brief ISR step function for Ld & Lq identification.
+ * @details Executes DC bias settling, PI freezing, pulse injection, and DA recording.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_step_oid_ldq_isr(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_ldq_t* sub = &ctx->sub_ldq;
+    pmsm_oid_cfg_ld_lq_t* cfg = &sub->cfg;
+    ctl_state_seq_e seq_phase = ctl_step_state_seq(&ctx->seq);
+    switch (sub->sm)
+    {
+    case PMSM_ID_LDQ_DISABLED:
+    case PMSM_ID_LDQ_INIT:
+    case PMSM_ID_LDQ_STEP_EVALUATE:
+    case PMSM_ID_LDQ_CALCULATE:
+    case PMSM_ID_LDQ_COMPLETE:
+    case PMSM_ID_LDQ_FAULT:
+        break;
+    case PMSM_ID_LDQ_BIAS_SETTLE:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            if (sub->is_measuring_q_axis == 0)
+            {
+                ctl_id_apply_dc_current(ctx, sub->bias_curr_ref_pu, 0.0f);
+            }
+            else
+            {
+                ctl_id_apply_dc_current(ctx, cfg->align_current_pu, sub->bias_curr_ref_pu);
+            }
+            break;
+        case CTL_ST_KEEP:
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    case PMSM_ID_LDQ_PULSE_MEASURE:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            sub->frozen_vd_pu = ctl_id_get_vdq(ctx, 0);
+            sub->frozen_vq_pu = ctl_id_get_vdq(ctx, 1);
+            sub->frozen_id_pu = ctl_id_get_idq(ctx, 0);
+            sub->frozen_iq_pu = ctl_id_get_idq(ctx, 1);
+            sub->frozen_udc_pu = ctl_id_get_udc(ctx);
+            if (sub->is_measuring_q_axis == 0)
+            {
+                ctl_id_apply_voltage_pulse(ctx, sub->frozen_vd_pu + cfg->pulse_voltage_pu, sub->frozen_vq_pu);
+            }
+            else
+            {
+                ctl_id_apply_voltage_pulse(ctx, sub->frozen_vd_pu, sub->frozen_vq_pu + cfg->pulse_voltage_pu);
+            }
+        case CTL_ST_KEEP: {
+            ctrl_gt active_i = (sub->is_measuring_q_axis == 0) ? ctl_id_get_idq(ctx, 0) : ctl_id_get_idq(ctx, 1);
+            ctl_step_dsa_scope_1ch(&ctx->analyzer, active_i);
+            break;
+        }
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    case PMSM_ID_LDQ_COOLDOWN:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            ctl_id_apply_voltage_pulse(ctx, sub->frozen_vd_pu, sub->frozen_vq_pu);
+            break;
+        case CTL_ST_KEEP:
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    }
+}
+
+/**
+ * @brief Background loop function for Ld & Lq identification.
+ * @details Computes pre-requisites and performs the di/dt linear regression using the DA.
+ * MUST be called from a low-priority task or main loop.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_loop_oid_ldq(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_ldq_t* sub = &ctx->sub_ldq;
+    pmsm_oid_cfg_ld_lq_t* cfg = &sub->cfg;
+    if (sub->sm == PMSM_ID_LDQ_CALCULATE || sub->sm == PMSM_ID_LDQ_COMPLETE || sub->sm == PMSM_ID_LDQ_FAULT)
+    {
+        ctl_id_disable_output(ctx);
+    }
+    ctl_state_seq_e loop_phase = ctl_loop_state_seq(&ctx->seq);
+    switch (sub->sm)
+    {
+    case PMSM_ID_LDQ_INIT:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            sub->settle_ticks = (uint32_t)(cfg->settle_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->pulse_ticks = (uint32_t)(cfg->pulse_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->cooldown_ticks = (uint32_t)(cfg->cooldown_time_s * ctx->cfg_basic.isr_freq_hz);
+            sub->dt_sec = 1.0f / ctx->cfg_basic.isr_freq_hz;
+            if (cfg->bias_steps > 1)
+            {
+                sub->step_size_pu = cfg->max_bias_curr_pu / (float)(cfg->bias_steps - 1);
+            }
+            else
+            {
+                sub->step_size_pu = 0.0f;
+            }
+            ctl_id_set_static_angle(ctx, 0.0f);
+            ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
+            ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+            ctl_config_dsa_scope(&ctx->analyzer, 1, 1);
+            sub->bias_curr_ref_pu = 0.0f;
+            sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
+            ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
+        }
+        break;
+    case PMSM_ID_LDQ_BIAS_SETTLE:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            sub->sm = PMSM_ID_LDQ_PULSE_MEASURE;
+            ctl_clear_state_seq(&ctx->seq, sub->pulse_ticks);
+        }
+        break;
+    case PMSM_ID_LDQ_PULSE_MEASURE:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            parameter_gt rs_pu = ctx->sub_rs_dt.rs_mean;
+            parameter_gt actual_pulse_v = cfg->pulse_voltage_pu * sub->frozen_udc_pu;
+            parameter_gt target_delta_i = actual_pulse_v / rs_pu;
+            parameter_gt baseline_i = (sub->is_measuring_q_axis == 0) ? (sub->frozen_id_pu) : (sub->frozen_iq_pu);
+            parameter_gt tau = 0.0f;
+            uint32_t end_idx = (ctx->analyzer.current_idx > 0) ? ctx->analyzer.current_idx - 1 : 0;
+            fast_gt fit_ok =
+                ctl_dsa_fit_first_order_tau(&ctx->analyzer, 0, 0, end_idx, baseline_i, target_delta_i, &tau);
+            if (fit_ok)
+            {
+                parameter_gt L_pu = tau * rs_pu;
+                if (sub->is_measuring_q_axis == 0)
+                {
+                    sub->ld_array[sub->bias_step_idx] = L_pu;
+                }
+                else
+                {
+                    sub->lq_array[sub->bias_step_idx] = L_pu;
+                }
+            }
+            else
+            {
+                sub->sm = PMSM_ID_LDQ_FAULT;
+                return;
+            }
+            ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+            sub->sm = PMSM_ID_LDQ_COOLDOWN;
+            ctl_clear_state_seq(&ctx->seq, sub->cooldown_ticks);
+        }
+        break;
+    case PMSM_ID_LDQ_COOLDOWN:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            sub->sm = PMSM_ID_LDQ_STEP_EVALUATE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    case PMSM_ID_LDQ_STEP_EVALUATE:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            sub->bias_step_idx++;
+            if (sub->bias_step_idx >= cfg->bias_steps)
+            {
+                if (sub->is_measuring_q_axis == 0)
+                {
+                    sub->is_measuring_q_axis = 1;
+                    sub->bias_step_idx = 0;
+                    sub->bias_curr_ref_pu = 0.0f;
+                    sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
+                    ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
+                }
+                else
+                {
+                    sub->sm = PMSM_ID_LDQ_CALCULATE;
+                    ctl_clear_state_seq(&ctx->seq, 0);
+                }
+            }
+            else
+            {
+                sub->bias_curr_ref_pu += sub->step_size_pu;
+                sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
+                ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
+            }
+        }
+        break;
+    case PMSM_ID_LDQ_CALCULATE:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            parameter_gt Z_base = ctx->identified_pu.V_base / ctx->identified_pu.I_base;
+            ctx->pmsm_param.Ld = sub->ld_array[0] * Z_base / 2.0f;
+            ctx->pmsm_param.Lq = sub->lq_array[0] * Z_base / 2.0f;
+            ctx->pmsm_param.saliency_ratio = ctx->pmsm_param.Lq / ctx->pmsm_param.Ld;
+            ctx->pmsm_param.is_ipm = (ctx->pmsm_param.saliency_ratio > 1.05f) ? 1 : 0;
+            sub->sm = PMSM_ID_LDQ_COMPLETE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Initializes the Flux Linkage identification sub-task.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_init_oid_flux(ctl_pmsm_offline_id_t* ctx)
+{
+    ctx->sub_flux.sm = PMSM_ID_FLUX_INIT;
+    ctx->sub_flux.step_idx = 0;
+    ctx->sub_flux.target_w_pu = 0.0f;
+    ctl_clear_state_seq(&ctx->seq, 0);
+}
+
+/**
+ * @brief ISR step function for Flux Linkage identification.
+ * @details Executes V/F ramping, I/F dragging, and pushes averaged data to the DSA Scope.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_step_oid_flux_isr(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_flux_t* sub = &ctx->sub_flux;
+    pmsm_oid_cfg_flux_t* cfg = &sub->cfg;
+    ctl_state_seq_e seq_phase = ctl_step_state_seq(&ctx->seq);
+    ctrl_gt udc_pu;
+    ctrl_gt real_vd;
+    ctrl_gt real_vq;
+    ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_VF_GEN);
+    ctl_step_slope_f_pu(&ctx->vf_gen);
+    if (sub->sm >= PMSM_ID_FLUX_RAMP_SPEED && sub->sm <= PMSM_ID_FLUX_RAMP_STOP)
+    {
+        ctl_id_apply_dc_current(ctx, cfg->if_current_pu, 0.0f);
+    }
+    switch (sub->sm)
+    {
+    case PMSM_ID_FLUX_DISABLED:
+    case PMSM_ID_FLUX_INIT:
+    case PMSM_ID_FLUX_SETTLE:
+    case PMSM_ID_FLUX_STEP_EVALUATE:
+    case PMSM_ID_FLUX_CALCULATE:
+    case PMSM_ID_FLUX_COMPLETE:
+    case PMSM_ID_FLUX_FAULT:
+        break;
+    case PMSM_ID_FLUX_RAMP_SPEED:
+        if (seq_phase == CTL_ST_FIRST_ENTRY)
+        {
+            if (sub->step_idx == 0)
+            {
+                sub->target_w_pu = cfg->min_target_speed_pu;
+            }
+            else
+            {
+                sub->target_w_pu += sub->step_size_pu;
+            }
+            ctl_id_set_vf_target_speed(ctx, sub->target_w_pu);
+        }
+        break;
+    case PMSM_ID_FLUX_MEASURE:
+        switch (seq_phase)
+        {
+        case CTL_ST_FIRST_ENTRY:
+            sub->sum_ud = 0.0f;
+            sub->sum_uq = 0.0f;
+            sub->sum_id = 0.0f;
+            sub->sum_iq = 0.0f;
+            sub->sum_w = 0.0f;
+        case CTL_ST_KEEP:
+            udc_pu = ctl_id_get_udc(ctx);
+            real_vd = (float)ctl_id_get_vdq(ctx, phase_d) * udc_pu;
+            real_vq = (float)ctl_id_get_vdq(ctx, phase_q) * udc_pu;
+            sub->sum_ud += real_vd;
+            sub->sum_uq += real_vq;
+            sub->sum_id += ctl_id_get_idq(ctx, phase_d);
+            sub->sum_iq += ctl_id_get_idq(ctx, phase_q);
+            sub->sum_w += ctx->vf_gen.current_freq_pu;
+            break;
+        case CTL_ST_LEAVE:
+            break;
+        }
+        break;
+    case PMSM_ID_FLUX_RAMP_STOP:
+        if (seq_phase == CTL_ST_FIRST_ENTRY)
+        {
+            ctl_id_set_vf_target_speed(ctx, 0.0f);
+        }
+        break;
+    }
+}
+
+/**
+ * @brief Background loop function for Flux Linkage identification.
+ * @details Computes pre-requisites and performs the linear regression (|E| vs W) using the DA.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_loop_oid_flux(ctl_pmsm_offline_id_t* ctx)
+{
+    pmsm_offline_id_flux_t* sub = &ctx->sub_flux;
+    pmsm_oid_cfg_flux_t* cfg = &sub->cfg;
+    uint32_t i;
+    if (sub->sm == PMSM_ID_FLUX_CALCULATE || sub->sm == PMSM_ID_FLUX_COMPLETE || sub->sm == PMSM_ID_FLUX_FAULT)
+    {
+        ctl_id_disable_output(ctx);
+    }
+    ctl_state_seq_e loop_phase = ctl_loop_state_seq(&ctx->seq);
+    switch (sub->sm)
+    {
+    case PMSM_ID_FLUX_INIT:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            sub->settle_ticks = (uint32_t)(cfg->settle_time_s * ctx->cfg_basic.isr_freq_hz);
+            if (cfg->measure_points > 0)
+            {
+                sub->inv_measure_points = 1.0f / ((float)cfg->measure_points);
+            }
+            else
+            {
+                sub->inv_measure_points = 1.0f;
+            }
+            if (cfg->steps > 1)
+            {
+                sub->step_size_pu = (cfg->max_target_speed_pu - cfg->min_target_speed_pu) / (float)(cfg->steps - 1);
+            }
+            else
+            {
+                sub->step_size_pu = 0.0f;
+            }
+            ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_VF_GEN);
+            ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
+            ctl_clear_slope_f_pu(&ctx->vf_gen);
+            ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+            ctl_config_dsa_scope(&ctx->analyzer, 6, 1);
+            sub->sm = PMSM_ID_FLUX_RAMP_SPEED;
+            ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
+        }
+        break;
+    case PMSM_ID_FLUX_RAMP_SPEED: {
+        sub->target_w_pu = cfg->min_target_speed_pu + sub->step_idx * sub->step_size_pu;
+        ctl_id_set_vf_target_speed(ctx, sub->target_w_pu);
+        ctrl_gt err = sub->target_w_pu - ctx->vf_gen.current_freq_pu;
+        if (err < 0.001f && err > -0.001f)
+        {
+            sub->sm = PMSM_ID_FLUX_SETTLE;
+            ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
+        }
+    }
+    break;
+    case PMSM_ID_FLUX_SETTLE:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            sub->sm = PMSM_ID_FLUX_MEASURE;
+            ctl_clear_state_seq(&ctx->seq, cfg->measure_points);
+        }
+        break;
+    case PMSM_ID_FLUX_MEASURE:
+        if (loop_phase == CTL_ST_LEAVE)
+        {
+            ctrl_gt avg_ud = sub->sum_ud * sub->inv_measure_points;
+            ctrl_gt avg_uq = sub->sum_uq * sub->inv_measure_points;
+            ctrl_gt avg_id = sub->sum_id * sub->inv_measure_points;
+            ctrl_gt avg_iq = sub->sum_iq * sub->inv_measure_points;
+            ctrl_gt avg_w = sub->sum_w * sub->inv_measure_points;
+            uint32_t idx = ctx->analyzer.current_idx;
+            uint32_t depth = ctx->analyzer.depth;
+            if (idx < depth)
+            {
+                ctl_mem_set_2d_soa(&ctx->analyzer.mem, 0, idx, depth, avg_ud);
+                ctl_mem_set_2d_soa(&ctx->analyzer.mem, 1, idx, depth, avg_uq);
+                ctl_mem_set_2d_soa(&ctx->analyzer.mem, 2, idx, depth, avg_id);
+                ctl_mem_set_2d_soa(&ctx->analyzer.mem, 3, idx, depth, avg_iq);
+                ctl_mem_set_2d_soa(&ctx->analyzer.mem, 4, idx, depth, avg_w);
+                ctx->analyzer.current_idx++;
+            }
+            sub->sm = PMSM_ID_FLUX_STEP_EVALUATE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    case PMSM_ID_FLUX_STEP_EVALUATE:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            sub->step_idx++;
+            if (sub->step_idx >= cfg->steps)
+            {
+                sub->sm = PMSM_ID_FLUX_RAMP_STOP;
+                ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
+            }
+            else
+            {
+                sub->sm = PMSM_ID_FLUX_RAMP_SPEED;
+                ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
+            }
+        }
+        break;
+    case PMSM_ID_FLUX_RAMP_STOP:
+        if (ctx->vf_gen.current_freq_pu <= 0.005f)
+        {
+            sub->sm = PMSM_ID_FLUX_CALCULATE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    case PMSM_ID_FLUX_CALCULATE:
+        if (loop_phase == CTL_ST_FIRST_ENTRY)
+        {
+            parameter_gt Z_base = ctx->identified_pu.V_base / ctx->identified_pu.I_base;
+            parameter_gt L_base = Z_base / ctx->identified_pu.W_base;
+            parameter_gt rs_pu = ctx->pmsm_param.Rs / Z_base;
+            parameter_gt ld_pu = ctx->pmsm_param.Ld / L_base;
+            parameter_gt lq_pu = ctx->pmsm_param.Lq / L_base;
+            uint32_t depth = ctx->analyzer.depth;
+            for (i = 0; i < cfg->steps && i < depth; i++)
+            {
+                parameter_gt ud = (float)ctl_mem_get_2d_soa(&ctx->analyzer.mem, 0, i, depth);
+                parameter_gt uq = (float)ctl_mem_get_2d_soa(&ctx->analyzer.mem, 1, i, depth);
+                parameter_gt id = (float)ctl_mem_get_2d_soa(&ctx->analyzer.mem, 2, i, depth);
+                parameter_gt iq = (float)ctl_mem_get_2d_soa(&ctx->analyzer.mem, 3, i, depth);
+                parameter_gt w = (float)ctl_mem_get_2d_soa(&ctx->analyzer.mem, 4, i, depth);
+                parameter_gt i_mag = sqrtf((id * id) + (iq * iq));
+                parameter_gt ud_comp = 0.0f;
+                parameter_gt uq_comp = 0.0f;
+                if (i_mag > 0.001f)
+                {
+                    ud_comp = ctx->sub_rs_dt.vcomp_mean * (id / i_mag);
+                    uq_comp = ctx->sub_rs_dt.vcomp_mean * (iq / i_mag);
+                }
+                parameter_gt ud_real = 0.5f * (ud - ud_comp);
+                parameter_gt uq_real = 0.5f * (uq - uq_comp);
+                parameter_gt ed = ud_real - (rs_pu * id) + (w * lq_pu * iq);
+                parameter_gt eq = uq_real - (rs_pu * iq) - (w * ld_pu * id);
+                parameter_gt e_mag = sqrtf((ed * ed) + (eq * eq));
+                ctl_mem_set_2d_soa(&ctx->analyzer.mem, 5, i, depth, e_mag);
+            }
+            parameter_gt flux_pu = 0.0f, intercept = 0.0f;
+            fast_gt fit_ok = ctl_dsa_fit_vs_dim(&ctx->analyzer, 4, 5, 0, cfg->steps - 1, &flux_pu, &intercept);
+            if (!fit_ok)
+            {
+                sub->sm = PMSM_ID_FLUX_FAULT;
+                return;
+            }
+            parameter_gt flux_base = ctx->identified_pu.V_base / ctx->identified_pu.W_base;
+            ctx->pmsm_param.flux_linkage = flux_pu * flux_base;
+            ctx->identified_pu.Flux_base = flux_base;
+            if (ctx->pmsm_param.is_ipm)
+            {
+                parameter_gt delta_l = ctx->pmsm_param.Lq - ctx->pmsm_param.Ld;
+                if (delta_l > 0.0001f)
+                {
+                    ctx->pmsm_param.char_current = ctx->pmsm_param.flux_linkage / delta_l;
+                }
+            }
+            else
+            {
+                ctx->pmsm_param.char_current = 9999.0f;
+            }
+            ctl_wipe_dsa_scope_memory(&ctx->analyzer);
+            sub->sm = PMSM_ID_FLUX_COMPLETE;
+            ctl_clear_state_seq(&ctx->seq, 0);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief High-frequency ISR step function for PMSM Offline Identification.
+ * @details Routes execution to the active sub-task's ISR, steps angle switcher, and executes FOC.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_step_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
+{
+    if (ctx->sm == PMSM_OFFLINE_ID_DISABLED || ctx->sm == PMSM_OFFLINE_ID_FAULT || ctx->sm == PMSM_OFFLINE_ID_READY ||
+        ctx->sm == PMSM_OFFLINE_ID_COMPLETE)
+    {
+        return;
+    }
+    switch (ctx->sm)
+    {
+    case PMSM_OFFLINE_ID_PREPARE:
+        break;
+    case PMSM_OFFLINE_ID_RS_DT:
+        ctl_step_oid_rs_dt_isr(ctx);
+        if (ctx->sub_rs_dt.sm == PMSM_ID_RSDT_FAULT)
+            ctx->sm = PMSM_OFFLINE_ID_FAULT;
+        break;
+    case PMSM_OFFLINE_ID_LD_LQ:
+        ctl_step_oid_ldq_isr(ctx);
+        if (ctx->sub_ldq.sm == PMSM_ID_LDQ_FAULT)
+            ctx->sm = PMSM_OFFLINE_ID_FAULT;
+        break;
+    case PMSM_OFFLINE_ID_FLUX:
+        ctl_step_oid_flux_isr(ctx);
+        if (ctx->sub_flux.sm == PMSM_ID_FLUX_FAULT)
+            ctx->sm = PMSM_OFFLINE_ID_FAULT;
+        break;
+    case PMSM_OFFLINE_ID_MECH:
+        ctl_step_oid_mech_isr(ctx);
+        if (ctx->sub_mech.sm == PMSM_ID_MECH_FAULT)
+            ctx->sm = PMSM_OFFLINE_ID_FAULT;
+        break;
+    default:
+        break;
+    }
+    ctl_step_angle_switcher(&ctx->angle_switcher);
+}
+
+/**
+ * @brief Background loop function for PMSM Offline Identification.
+ * @details Manages heavy calculations, timeout checking, and state transitions using the Move Next router.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ */
+static inline void ctl_loop_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
+{
+    switch (ctx->sm)
+    {
+    case PMSM_OFFLINE_ID_DISABLED:
+    case PMSM_OFFLINE_ID_READY:
+    case PMSM_OFFLINE_ID_PREPARE:
+        break;
+    case PMSM_OFFLINE_ID_RS_DT:
+        ctl_loop_oid_rs_dt(ctx);
+        if (ctx->sub_rs_dt.sm == PMSM_ID_RSDT_COMPLETE)
+        {
+            ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_RS_DT);
+            ctl_oid_init_target_state(ctx);
+        }
+        break;
+    case PMSM_OFFLINE_ID_LD_LQ:
+        ctl_loop_oid_ldq(ctx);
+        if (ctx->sub_ldq.sm == PMSM_ID_LDQ_COMPLETE)
+        {
+            ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_LD_LQ);
+            ctl_oid_init_target_state(ctx);
+        }
+        break;
+    case PMSM_OFFLINE_ID_FLUX:
+        ctl_loop_oid_flux(ctx);
+        if (ctx->sub_flux.sm == PMSM_ID_FLUX_COMPLETE)
+        {
+            ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_FLUX);
+            ctl_oid_init_target_state(ctx);
+        }
+        break;
+    case PMSM_OFFLINE_ID_MECH:
+        ctl_loop_oid_mech(ctx);
+        if (ctx->sub_mech.sm == PMSM_ID_MECH_COMPLETE)
+        {
+            ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_MECH);
+            ctl_oid_init_target_state(ctx);
+        }
+        break;
+    case PMSM_OFFLINE_ID_COMPLETE:
+        ctl_id_disable_output(ctx);
+        break;
+    case PMSM_OFFLINE_ID_FAULT:
+        ctl_id_disable_output(ctx);
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Initializes the complete PMSM Offline Identification Master State Machine.
+ * @param[out] ctx Pointer to the master offline ID context.
+ * @param[in] init_cfg Pointer to the configuration "checkup form".
+ * @param[in] dsa_buffer Pointer to the memory pool for the DSA Scope.
+ * @param[in] dsa_capacity Total capacity of the DSA Scope memory buffer.
+ */
+static inline void ctl_init_pmsm_offline_id_sm(ctl_pmsm_offline_id_t* ctx,
+    const ctl_pmsm_offline_id_init_t* init_cfg,
+    ctrl_gt* dsa_buffer,
+    uint32_t dsa_capacity)
+{
+    ctx->cfg_basic = init_cfg->cfg_basic;
+    ctx->sub_rs_dt.cfg = init_cfg->cfg_rs_dt;
+    ctx->sub_ldq.cfg = init_cfg->cfg_ld_lq;
+    ctx->sub_flux.cfg = init_cfg->cfg_flux;
+    ctx->sub_mech.cfg = init_cfg->cfg_mech;
+    ctx->sub_encoder.cfg = init_cfg->cfg_encoder;
+    ctl_consultant_pu_pmsm_init(&ctx->identified_pu,
+        init_cfg->v_base,
+        init_cfg->i_base,
+        init_cfg->w_base,
+        (uint32_t)init_cfg->cfg_basic.pole_pairs);
+    ctl_init_const_slope_f_pu_controller(&ctx->vf_gen,
+        20.0f,
+        20.0f,
+        init_cfg->w_base * 60.0f / 6.28f / init_cfg->cfg_basic.pole_pairs / 1000.0f,
+        init_cfg->cfg_basic.pole_pairs,
+        ctx->cfg_basic.isr_freq_hz);
+    ctl_clear_slope_f_pu(&ctx->vf_gen);
+    ctl_init_angle_switcher(&ctx->angle_switcher, 0.5f, ctx->cfg_basic.isr_freq_hz);
+    ctl_init_dsa_scope(&ctx->analyzer, dsa_buffer, dsa_capacity, ctx->cfg_basic.isr_freq_hz);
+    ctl_clear_state_seq(&ctx->seq, 0);
+    ctx->sub_rs_dt.sm = PMSM_ID_RSDT_DISABLED;
+    ctx->sub_ldq.sm = PMSM_ID_LDQ_DISABLED;
+    ctx->sub_flux.sm = PMSM_ID_FLUX_DISABLED;
+    ctx->sub_mech.sm = PMSM_ID_MECH_DISABLED;
+    ctx->pmsm_param.Rs = 0.0f;
+    ctx->pmsm_param.Ld = 0.0f;
+    ctx->pmsm_param.Lq = 0.0f;
+    ctx->pmsm_param.flux_linkage = 0.0f;
+    ctx->pmsm_param.pole_pairs = (uint32_t)init_cfg->cfg_basic.pole_pairs;
+    ctx->pmsm_param.is_ipm = 0;
+    ctx->pmsm_mech_param.J_total = 0.0f;
+    ctx->pmsm_mech_param.B_viscous = 0.0f;
+    ctx->enc = NULL;
+    ctx->sm = PMSM_OFFLINE_ID_READY;
+}

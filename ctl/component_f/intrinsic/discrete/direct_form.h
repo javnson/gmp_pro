@@ -2,17 +2,615 @@
 /**
  * @file direct_form.h
  * @brief Provides implementations for Direct Form (DF) controllers.
- * @details Float C profile of ctl/component/intrinsic/discrete/direct_form.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_df11(), ctl_init_df11(), ctl_step_df11()
- * @see ctl_get_df11_gain(), ctl_get_df11_phase_lag(), ctl_clear_df22()
- * @see ctl_init_df22(), ctl_step_df22(), ctl_get_df22_gain()
- * @see ctl_get_df22_phase_lag(), ctl_clear_df13(), ctl_init_df13()
- * @see ctl_step_df13(), ctl_get_df13_gain(), ctl_get_df13_phase_lag()
- * @see ctl_clear_df23(), ctl_init_df23(), ctl_step_df23()
- * @see ctl_get_df23_gain(), ctl_get_df23_phase_lag()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/discrete/direct_form.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/discrete/direct_form.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the DF11 controller.
+ * @details This structure implements a first-order IIR filter using the
+ * Direct Form I topology.
+ *
+ * The transfer function is:
+ * @f[ H(z) = \frac{b_0 + b_1 z^{-1}}{1 + a_1 z^{-1}} @f]
+ */
+typedef struct _tag_df11_controller_t
+{
+    /**
+     * @brief The pole coefficient a1. Note: The block diagram shows -a1, so the input should be the positive a1.
+     */
+    ctrl_gt a1;
+    /**
+     * @brief The zero coefficient b0.
+     */
+    ctrl_gt b0;
+    /**
+     * @brief The zero coefficient b1.
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Stores the previous input, e(k-1).
+     */
+    ctrl_gt d1;
+    /**
+     * @brief Stores the previous output, u(k-1).
+     */
+    ctrl_gt d2;
+    /**
+     * @brief The current controller output, u(k).
+     */
+    ctrl_gt output;
+} ctl_df11_t;
+
+/**
+ * @brief Data structure for the DF22 controller.
+ * @details This structure implements a second-order IIR filter using the
+ * Direct Form II topology. This form is canonical, meaning it uses the minimum
+ * number of delay elements for a given transfer function.
+ *
+ * The transfer function is:
+ * @f[ H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2}}{1 + a_1 z^{-1} + a_2 z^{-2}} @f]
+ */
+typedef struct _tag_df22_controller_t
+{
+    /**
+     * @brief Denominator coefficients. (a1)
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Denominator coefficients. (a2)
+     */
+    ctrl_gt a2;
+    /**
+     * @brief Numerator coefficients. (b0)
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator coefficients. (b1)
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Numerator coefficients. (b2)
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Stores the intermediate state, x(k-1).
+     */
+    ctrl_gt x1d;
+    /**
+     * @brief Stores the intermediate state, x(k-2).
+     */
+    ctrl_gt x2d;
+    /**
+     * @brief The current controller output, u(k).
+     */
+    ctrl_gt output;
+} ctl_df22_t;
+
+/**
+ * @brief Data structure for the DF13 controller.
+ * @details This structure implements a third-order IIR filter using the
+ * Direct Form I topology.
+ *
+ * The transfer function is:
+ * @f[ H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2} + b_3 z^{-3}}{1 + a_1 z^{-1} + a_2 z^{-2} + a_3 z^{-3}} @f]
+ */
+typedef struct _tag_df13_controller_t
+{
+    /**
+     * @brief Denominator coefficients. (a1)
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Denominator coefficients. (a2)
+     */
+    ctrl_gt a2;
+    /**
+     * @brief Denominator coefficients. (a3)
+     */
+    ctrl_gt a3;
+    /**
+     * @brief Numerator coefficients. (b0)
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator coefficients. (b1)
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Numerator coefficients. (b2)
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Numerator coefficients. (b3)
+     */
+    ctrl_gt b3;
+    /**
+     * @brief Stores past inputs: e(k-1), e(k-2), e(k-3). (d1)
+     */
+    ctrl_gt d1;
+    /**
+     * @brief Stores past inputs: e(k-1), e(k-2), e(k-3). (d2)
+     */
+    ctrl_gt d2;
+    /**
+     * @brief Stores past inputs: e(k-1), e(k-2), e(k-3). (d3)
+     */
+    ctrl_gt d3;
+    /**
+     * @brief Stores past outputs: u(k-1), u(k-2), u(k-3). (d5)
+     */
+    ctrl_gt d5;
+    /**
+     * @brief Stores past outputs: u(k-1), u(k-2), u(k-3). (d6)
+     */
+    ctrl_gt d6;
+    /**
+     * @brief Stores past outputs: u(k-1), u(k-2), u(k-3). (d7)
+     */
+    ctrl_gt d7;
+    /**
+     * @brief The current controller output, u(k).
+     */
+    ctrl_gt output;
+} ctl_df13_t;
+
+/**
+ * @brief Data structure for the DF23 controller.
+ * @details This structure implements a third-order IIR filter using the
+ * Direct Form II Transposed topology. This form is canonical and can offer
+ * better numerical stability in some fixed-point implementations.
+ *
+ * The transfer function is:
+ * @f[ H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2} + b_3 z^{-3}}{1 + a_1 z^{-1} + a_2 z^{-2} + a_3 z^{-3}} @f]
+ */
+typedef struct _tag_df23_controller_t
+{
+    /**
+     * @brief Denominator coefficients. (a1)
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Denominator coefficients. (a2)
+     */
+    ctrl_gt a2;
+    /**
+     * @brief Denominator coefficients. (a3)
+     */
+    ctrl_gt a3;
+    /**
+     * @brief Numerator coefficients. (b0)
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator coefficients. (b1)
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Numerator coefficients. (b2)
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Numerator coefficients. (b3)
+     */
+    ctrl_gt b3;
+    /**
+     * @brief Stores the state variables of the transposed structure. (d1)
+     */
+    ctrl_gt d1;
+    /**
+     * @brief Stores the state variables of the transposed structure. (d2)
+     */
+    ctrl_gt d2;
+    /**
+     * @brief Stores the state variables of the transposed structure. (d3)
+     */
+    ctrl_gt d3;
+    /**
+     * @brief The current controller output, u(k).
+     */
+    ctrl_gt output;
+} ctl_df23_t;
+
+/**
+ * @brief Clears the internal state variables of the DF11 controller.
+ * @param[out] df Pointer to the DF11 controller instance.
+ */
+static inline void ctl_clear_df11(ctl_df11_t* df)
+{
+    df->d1 = 0.0f;
+    df->d2 = 0.0f;
+    df->output = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the DF11 controller.
+ * @param[in,out] df Pointer to the DF11 controller instance.
+ * @param[in] input The current input error signal, e(k).
+ * @return ctrl_gt The calculated output, u(k).
+ */
+static inline ctrl_gt ctl_step_df11(ctl_df11_t* df, ctrl_gt input)
+{
+    ctrl_gt v2 = df->b0 * input;
+    ctrl_gt v3 = df->b1 * df->d1;
+    ctrl_gt v6 = (-df->a1) * df->d2;
+    ctrl_gt v4 = v2 + v6;
+    df->output = v4 + v3;
+    df->d1 = input;
+    df->d2 = df->output;
+    return df->output;
+}
+
+/**
+ * @brief Clears the internal state variables of the DF22 controller.
+ * @param[out] df Pointer to the DF22 controller instance.
+ */
+static inline void ctl_clear_df22(ctl_df22_t* df)
+{
+    df->x1d = 0;
+    df->x2d = 0;
+    df->output = 0;
+}
+
+/**
+ * @brief Executes one step of the DF22 controller.
+ * @param[in,out] df Pointer to the DF22 controller instance.
+ * @param[in] input The current input error signal, e(k).
+ * @return ctrl_gt The calculated output, u(k).
+ */
+static inline ctrl_gt ctl_step_df22(ctl_df22_t* df, ctrl_gt input)
+{
+    ctrl_gt v3 = (-df->a1) * df->x1d;
+    ctrl_gt v4 = (-df->a2) * df->x2d;
+    ctrl_gt x_k = input + v3 + v4;
+    ctrl_gt v0 = df->b0 * x_k;
+    ctrl_gt v1 = df->b1 * df->x1d;
+    ctrl_gt v2 = df->b2 * df->x2d;
+    df->output = v0 + v1 + v2;
+    df->x2d = df->x1d;
+    df->x1d = x_k;
+    return df->output;
+}
+
+/**
+ * @brief Clears the internal state variables of the DF13 controller.
+ * @param[out] df Pointer to the DF13 controller instance.
+ */
+static inline void ctl_clear_df13(ctl_df13_t* df)
+{
+    df->d1 = 0;
+    df->d2 = 0;
+    df->d3 = 0;
+    df->d5 = 0;
+    df->d6 = 0;
+    df->d7 = 0;
+    df->output = 0;
+}
+
+/**
+ * @brief Executes one step of the DF13 controller.
+ * @param[in,out] df Pointer to the DF13 controller instance.
+ * @param[in] input The current input error signal, e(k).
+ * @return ctrl_gt The calculated output, u(k).
+ */
+static inline ctrl_gt ctl_step_df13(ctl_df13_t* df, ctrl_gt input)
+{
+    ctrl_gt v5 = (-df->a1) * df->d5;
+    ctrl_gt v6 = (-df->a2) * df->d6;
+    ctrl_gt v7 = (-df->a3) * df->d7;
+    ctrl_gt v0 = df->b0 * input;
+    ctrl_gt v1 = df->b1 * df->d1;
+    ctrl_gt v2 = df->b2 * df->d2;
+    ctrl_gt v3 = df->b3 * df->d3;
+    df->output = v0 + v1 + v2 + v3 + v5 + v6 + v7;
+    df->d7 = df->d6;
+    df->d6 = df->d5;
+    df->d5 = df->output;
+    df->d3 = df->d2;
+    df->d2 = df->d1;
+    df->d1 = input;
+    return df->output;
+}
+
+/**
+ * @brief Clears the internal state variables of the DF23 controller.
+ * @param[out] df Pointer to the DF23 controller instance.
+ */
+static inline void ctl_clear_df23(ctl_df23_t* df)
+{
+    df->d1 = 0;
+    df->d2 = 0;
+    df->d3 = 0;
+    df->output = 0;
+}
+
+/**
+ * @brief Executes one step of the DF23 controller.
+ * @param[in,out] df Pointer to the DF23 controller instance.
+ * @param[in] input The current input error signal, e(k).
+ * @return ctrl_gt The calculated output, u(k).
+ */
+static inline ctrl_gt ctl_step_df23(ctl_df23_t* df, ctrl_gt input)
+{
+    df->output = (df->b0 * input) + df->d1;
+    ctrl_gt d1_new = (df->b1 * input) - (df->a1 * df->output) + df->d2;
+    ctrl_gt d2_new = (df->b2 * input) - (df->a2 * df->output) + df->d3;
+    ctrl_gt d3_new = (df->b3 * input) - (df->a3 * df->output);
+    df->d1 = d1_new;
+    df->d2 = d2_new;
+    df->d3 = d3_new;
+    return df->output;
+}
+
+/**
+ * @brief Initializes the DF11 controller.
+ * @param[out] df Pointer to the DF11 controller instance.
+ * @param[in] b0 Numerator coefficient b0.
+ * @param[in] b1 Numerator coefficient b1.
+ * @param[in] a1 Denominator coefficient a1 (from 1 + a1*z^-1).
+ */
+static inline void ctl_init_df11(ctl_df11_t* df, parameter_gt b0, parameter_gt b1, parameter_gt a1)
+{
+    df->b0 = b0;
+    df->b1 = b1;
+    df->a1 = a1;
+    ctl_clear_df11(df);
+}
+
+/**
+ * @brief Calculate DF11 gain at specified frequency f
+ * @param[in] df Pointer to the DF11 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
+ */
+static inline parameter_gt ctl_get_df11_gain(ctl_df11_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w);
+    parameter_gt sin_w = sinf(w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w;
+    parameter_gt num_imag = -df->b1 * sin_w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w;
+    parameter_gt den_imag = -df->a1 * sin_w;
+    parameter_gt mag_num = sqrtf(num_real * num_real + num_imag * num_imag);
+    parameter_gt mag_den = sqrtf(den_real * den_real + den_imag * den_imag);
+    return (mag_den < 1.0e-12f) ? (0.0f) : (mag_num / mag_den);
+}
+
+/**
+ * @brief Calculate DF11 phase lag at specified frequency f
+ * @param[in] df Pointer to the DF11 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
+ */
+static inline parameter_gt ctl_get_df11_phase_lag(ctl_df11_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w);
+    parameter_gt sin_w = sinf(w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w;
+    parameter_gt num_imag = -df->b1 * sin_w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w;
+    parameter_gt den_imag = -df->a1 * sin_w;
+    parameter_gt phase_num = atan2f(num_imag, num_real);
+    parameter_gt phase_den = atan2f(den_imag, den_real);
+    return -(phase_num - phase_den);
+}
+
+/**
+ * @brief Initializes the DF22 controller.
+ * @param[out] df Pointer to the DF22 controller instance.
+ * @param[in] b0 Numerator coefficient for the present sample.
+ * @param[in] a1 Denominator coefficient of order 1.
+ * @param[in] b1 Numerator coefficient of order 1.
+ * @param[in] b2 Numerator coefficient of order 2.
+ * @param[in] a2 Denominator coefficient of order 2.
+ */
+static inline void ctl_init_df22(ctl_df22_t* df,
+    parameter_gt b0,
+    parameter_gt b1,
+    parameter_gt b2,
+    parameter_gt a1,
+    parameter_gt a2)
+{
+    df->b0 = b0;
+    df->b1 = b1;
+    df->b2 = b2;
+    df->a1 = a1;
+    df->a2 = a2;
+    ctl_clear_df22(df);
+}
+
+/**
+ * @brief Calculate DF22 gain at specified frequency f
+ * @param[in] df Pointer to the DF22 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
+ */
+static inline parameter_gt ctl_get_df22_gain(ctl_df22_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w), sin_w = sinf(w);
+    parameter_gt cos_2w = cosf(2 * w), sin_2w = sinf(2 * w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w;
+    parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w;
+    parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w;
+    parameter_gt mag_num = sqrtf(num_real * num_real + num_imag * num_imag);
+    parameter_gt mag_den = sqrtf(den_real * den_real + den_imag * den_imag);
+    return (mag_den < 1.0e-12f) ? (0.0f) : (mag_num / mag_den);
+}
+
+/**
+ * @brief Calculate DF22 phase lag at specified frequency f
+ * @param[in] df Pointer to the DF22 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
+ */
+static inline parameter_gt ctl_get_df22_phase_lag(ctl_df22_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w), sin_w = sinf(w);
+    parameter_gt cos_2w = cosf(2 * w), sin_2w = sinf(2 * w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w;
+    parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w;
+    parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w;
+    parameter_gt phase_num = atan2f(num_imag, num_real);
+    parameter_gt phase_den = atan2f(den_imag, den_real);
+    return -(phase_num - phase_den);
+}
+
+/**
+ * @brief Initializes the DF13 controller.
+ * @param[out] df Pointer to the DF13 controller instance.
+ * @param[in] b0 Numerator coefficient for the present sample.
+ * @param[in] a1 Denominator coefficient of order 1.
+ * @param[in] b1 Numerator coefficient of order 1.
+ * @param[in] b2 Numerator coefficient of order 2.
+ * @param[in] b3 Numerator coefficient of order 3.
+ * @param[in] a2 Denominator coefficient of order 2.
+ * @param[in] a3 Denominator coefficient of order 3.
+ */
+static inline void ctl_init_df13(ctl_df13_t* df,
+    parameter_gt b0,
+    parameter_gt b1,
+    parameter_gt b2,
+    parameter_gt b3,
+    parameter_gt a1,
+    parameter_gt a2,
+    parameter_gt a3)
+{
+    df->b0 = b0;
+    df->b1 = b1;
+    df->b2 = b2;
+    df->b3 = b3;
+    df->a1 = a1;
+    df->a2 = a2;
+    df->a3 = a3;
+    ctl_clear_df13(df);
+}
+
+/**
+ * @brief Calculate DF13 gain at specified frequency f
+ * @param[in] df Pointer to the DF13 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
+ */
+static inline parameter_gt ctl_get_df13_gain(ctl_df13_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w), sin_w = sinf(w);
+    parameter_gt cos_2w = cosf(2 * w), sin_2w = sinf(2 * w);
+    parameter_gt cos_3w = cosf(3 * w), sin_3w = sinf(3 * w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
+    parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
+    parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
+    parameter_gt mag_num = sqrtf(num_real * num_real + num_imag * num_imag);
+    parameter_gt mag_den = sqrtf(den_real * den_real + den_imag * den_imag);
+    return (mag_den < 1.0e-12f) ? (0.0f) : (mag_num / mag_den);
+}
+
+/**
+ * @brief Calculate DF13 phase lag at specified frequency f
+ * @param[in] df Pointer to the DF13 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
+ */
+static inline parameter_gt ctl_get_df13_phase_lag(ctl_df13_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w), sin_w = sinf(w);
+    parameter_gt cos_2w = cosf(2 * w), sin_2w = sinf(2 * w);
+    parameter_gt cos_3w = cosf(3 * w), sin_3w = sinf(3 * w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
+    parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
+    parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
+    parameter_gt phase_num = atan2f(num_imag, num_real);
+    parameter_gt phase_den = atan2f(den_imag, den_real);
+    return -(phase_num - phase_den);
+}
+
+/**
+ * @brief Initializes the DF23 controller.
+ * @param[out] df Pointer to the DF23 controller instance.
+ * @param[in] b0 Numerator coefficient for the present sample.
+ * @param[in] a1 Denominator coefficient of order 1.
+ * @param[in] b1 Numerator coefficient of order 1.
+ * @param[in] b2 Numerator coefficient of order 2.
+ * @param[in] b3 Numerator coefficient of order 3.
+ * @param[in] a2 Denominator coefficient of order 2.
+ * @param[in] a3 Denominator coefficient of order 3.
+ */
+static inline void ctl_init_df23(ctl_df23_t* df,
+    parameter_gt b0,
+    parameter_gt b1,
+    parameter_gt b2,
+    parameter_gt b3,
+    parameter_gt a1,
+    parameter_gt a2,
+    parameter_gt a3)
+{
+    df->b0 = b0;
+    df->b1 = b1;
+    df->b2 = b2;
+    df->b3 = b3;
+    df->a1 = a1;
+    df->a2 = a2;
+    df->a3 = a3;
+    ctl_clear_df23(df);
+}
+
+/**
+ * @brief Calculate DF23 gain at specified frequency f
+ * @param[in] df Pointer to the DF23 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
+ */
+static inline parameter_gt ctl_get_df23_gain(ctl_df23_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w), sin_w = sinf(w);
+    parameter_gt cos_2w = cosf(2 * w), sin_2w = sinf(2 * w);
+    parameter_gt cos_3w = cosf(3 * w), sin_3w = sinf(3 * w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
+    parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
+    parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
+    parameter_gt mag_num = sqrtf(num_real * num_real + num_imag * num_imag);
+    parameter_gt mag_den = sqrtf(den_real * den_real + den_imag * den_imag);
+    return (mag_den < 1.0e-12f) ? (0.0f) : (mag_num / mag_den);
+}
+
+/**
+ * @brief Calculate DF23 phase lag at specified frequency f
+ * @param[in] df Pointer to the DF23 controller instance.
+ * @param[in] fs controller sample frequency, unit Hz.
+ * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
+ */
+static inline parameter_gt ctl_get_df23_phase_lag(ctl_df23_t* df, parameter_gt fs, parameter_gt f)
+{
+    parameter_gt w = 2.0f * 3.141592653589793238462643383279f * f / fs;
+    parameter_gt cos_w = cosf(w), sin_w = sinf(w);
+    parameter_gt cos_2w = cosf(2 * w), sin_2w = sinf(2 * w);
+    parameter_gt cos_3w = cosf(3 * w), sin_3w = sinf(3 * w);
+    parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
+    parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
+    parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
+    parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
+    parameter_gt phase_num = atan2f(num_imag, num_real);
+    parameter_gt phase_den = atan2f(den_imag, den_real);
+    return -(phase_num - phase_den);
+}

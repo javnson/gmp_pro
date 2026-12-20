@@ -2,11 +2,130 @@
 /**
  * @file mrac.h
  * @brief Implements a Model Reference Adaptive Controller (MRAC) for SISO systems.
- * @details Float C profile of ctl/component/intrinsic/advance/mrac.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_mrac(), ctl_clear_mrac(), ctl_step_mrac()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/mrac.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/mrac.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Initialization parameters for the MRAC module.
+ */
+typedef struct
+{
+    /**
+     * @brief The pole of the reference model (determines speed of response).
+     */
+    parameter_gt a_m;
+    /**
+     * @brief The gain of the reference model.
+     */
+    parameter_gt b_m;
+    /**
+     * @brief Adaptation rate for the reference gain (k_r).
+     */
+    parameter_gt gamma_r;
+    /**
+     * @brief Adaptation rate for the feedback gain (k_y).
+     */
+    parameter_gt gamma_y;
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt f_ctrl;
+} ctl_mrac_init_t;
+
+/**
+ * @brief Main structure for the MRAC controller.
+ */
+typedef struct
+{
+    /**
+     * @brief The calculated control output.
+     */
+    ctrl_gt u_out;
+    /**
+     * @brief The adaptive gain for the reference signal.
+     */
+    ctrl_gt k_r;
+    /**
+     * @brief The adaptive gain for the plant output feedback.
+     */
+    ctrl_gt k_y;
+    /**
+     * @brief The output of the reference model.
+     */
+    ctrl_gt y_m;
+    /**
+     * @brief Discrete-time pole for the reference model.
+     */
+    ctrl_gt a_m_d;
+    /**
+     * @brief Discrete-time gain for the reference model.
+     */
+    ctrl_gt b_m_d;
+    /**
+     * @brief Discrete-time adaptation rate for k_r.
+     */
+    ctrl_gt gamma_r_d;
+    /**
+     * @brief Discrete-time adaptation rate for k_y.
+     */
+    ctrl_gt gamma_y_d;
+} ctl_mrac_controller_t;
+
+/**
+ * @brief Resets the internal states of the MRAC controller.
+ * @details This is useful for re-starting the controller. It resets the adaptive
+ * gains and the reference model state.
+ * @param[out] mrac Pointer to the MRAC structure.
+ */
+static inline void ctl_clear_mrac(ctl_mrac_controller_t* mrac)
+{
+    mrac->u_out = 0.0f;
+    mrac->k_r = 0.0f;
+    mrac->k_y = 0.0f;
+    mrac->y_m = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the Model Reference Adaptive Control algorithm.
+ * @param[out] mrac Pointer to the MRAC structure.
+ * @param[in] r The reference command for the system.
+ * @param[in] y_p The measured output from the plant (e.g., actual motor speed).
+ * @return The calculated control signal `u` to be sent to the plant.
+ */
+static inline ctrl_gt ctl_step_mrac(ctl_mrac_controller_t* mrac, ctrl_gt r, ctrl_gt y_p)
+{
+    mrac->y_m = (mrac->a_m_d * mrac->y_m) + (mrac->b_m_d * r);
+    ctrl_gt e = y_p - mrac->y_m;
+    ctrl_gt e_times_r = e * r;
+    mrac->k_r = mrac->k_r - (mrac->gamma_r_d * e_times_r);
+    ctrl_gt e_times_yp = e * y_p;
+    mrac->k_y = mrac->k_y + (mrac->gamma_y_d * e_times_yp);
+    mrac->u_out = (mrac->k_r * r) - (mrac->k_y * y_p);
+    return mrac->u_out;
+}
+
+/**
+ * @brief Initializes the MRAC module.
+ * @details Pre-calculates the discrete-time equivalents of the model and
+ * adaptation laws from the continuous-time parameters.
+ * @param[out] mrac Pointer to the MRAC structure.
+ * @param[in] init Pointer to the initialization parameters.
+ */
+static inline void ctl_init_mrac(ctl_mrac_controller_t* mrac, const ctl_mrac_init_t* init)
+{
+    assert(init->f_ctrl > 0.0f);
+    assert(init->a_m > 1.0e-12f);
+    parameter_gt Ts = 1.0f / init->f_ctrl;
+    parameter_gt a_m_d_f = expf(-(init->a_m * Ts));
+    parameter_gt b_m_d_f = (init->b_m / init->a_m) * (1.0f - a_m_d_f);
+    parameter_gt gamma_r_d_f = init->gamma_r * Ts;
+    parameter_gt gamma_y_d_f = init->gamma_y * Ts;
+    mrac->a_m_d = a_m_d_f;
+    mrac->b_m_d = b_m_d_f;
+    mrac->gamma_r_d = gamma_r_d_f;
+    mrac->gamma_y_d = gamma_y_d_f;
+    ctl_clear_mrac(mrac);
+}

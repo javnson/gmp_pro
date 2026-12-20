@@ -2,13 +2,154 @@
 /**
  * @file spfc.h
  * @brief Implements a single-phase Power Factor Correction (PFC) controller.
- * @details Float C profile of ctl/component/digital_power/sinv/spfc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_spfc_ctrl(), ctl_attach_spfc_input(), ctl_clear_pfc_ctrl()
- * @see ctl_step_spfc_ctrl(), ctl_set_spfc_voltage(), ctl_enable_spfc_ctrl()
- * @see ctl_disable_spfc_ctrl()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/sinv/spfc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/sinv/spfc.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+
+/**
+ * @brief Data structure for the single-phase PFC controller.
+ */
+typedef struct _tag_spfc_type
+{
+    /**
+     * @brief ADC interface for the rectified grid voltage.
+     */
+    adc_ift* adc_rect_u;
+    /**
+     * @brief ADC interface for the inductor current (rectified grid current).
+     */
+    adc_ift* adc_rect_i;
+    /**
+     * @brief ADC interface for the DC bus output voltage.
+     */
+    adc_ift* adc_dc_u;
+    /**
+     * @brief Final calculated PWM duty cycle for the Boost stage.
+     */
+    ctrl_gt boost_modulation;
+    /**
+     * @brief Target reference for the DC bus voltage.
+     */
+    ctrl_gt voltage_set;
+    /**
+     * @brief Amplitude reference for the current loop (output of voltage loop).
+     */
+    ctrl_gt current_set;
+    /**
+     * @brief Instantaneous reference for the inner current loop.
+     */
+    ctrl_gt current_ref;
+    /**
+     * @brief PID controller for the inner current loop.
+     */
+    ctl_pid_t current_ctrl;
+    /**
+     * @brief PID controller for the outer voltage loop.
+     */
+    ctl_pid_t voltage_ctrl;
+    /**
+     * @brief Master enable flag for the PFC controller.
+     */
+    fast_gt flag_enable;
+} spfc_t;
+
+/**
+ * @brief Clears the internal states of the PFC PID controllers.
+ * @param[in,out] pfc Pointer to the PFC controller instance.
+ */
+static inline void ctl_clear_pfc_ctrl(spfc_t* pfc)
+{
+    ctl_clear_pid(&pfc->current_ctrl);
+    ctl_clear_pid(&pfc->voltage_ctrl);
+}
+
+/**
+ * @brief Executes one step of the single-phase PFC control logic.
+ * @param[in,out] pfc Handle of the PFC controller.
+ * @return Boost modulation request in p.u., zero when disabled.
+ */
+static inline ctrl_gt ctl_step_spfc_ctrl(spfc_t* pfc)
+{
+    if (!pfc->flag_enable)
+    {
+        pfc->boost_modulation = 0;
+        return pfc->boost_modulation;
+    }
+    ctrl_gt rectifier_voltage = pfc->adc_rect_u->value;
+    ctrl_gt rectifier_current = pfc->adc_rect_i->value;
+    ctrl_gt dc_voltage = pfc->adc_dc_u->value;
+    pfc->current_set = ctl_step_pid_ser(&pfc->voltage_ctrl, pfc->voltage_set - dc_voltage);
+    pfc->current_ref = pfc->current_set * rectifier_voltage;
+    pfc->boost_modulation = ctl_step_pid_ser(&pfc->current_ctrl, pfc->current_ref - rectifier_current);
+    return pfc->boost_modulation;
+}
+
+/**
+ * @brief Sets the target DC bus voltage.
+ * @param[in,out] pfc Pointer to the PFC controller instance.
+ * @param[in] voltage_set DC-link voltage target in p.u. on the ADC feedback base.
+ */
+static inline void ctl_set_spfc_voltage(spfc_t* pfc, ctrl_gt voltage_set)
+{
+    pfc->voltage_set = voltage_set;
+}
+
+/**
+ * @brief Enables the PFC controller.
+ * @param[in,out] pfc Pointer to the PFC controller instance.
+ */
+static inline void ctl_enable_spfc_ctrl(spfc_t* pfc)
+{
+    pfc->flag_enable = 1;
+}
+
+/**
+ * @brief Disables the PFC controller.
+ * @param[in,out] pfc Pointer to the PFC controller instance.
+ */
+static inline void ctl_disable_spfc_ctrl(spfc_t* pfc)
+{
+    pfc->flag_enable = 0;
+}
+
+/**
+ * @brief Initializes the single-phase PFC controller.
+ * @param[out] pfc Pointer to the PFC controller instance.
+ * @param[in] voltage_kp Proportional gain for the voltage PID controller.
+ * @param[in] voltage_Ti Integral time constant for the voltage PID controller.
+ * @param[in] voltage_Td Derivative time constant for the voltage PID controller.
+ * @param[in] current_kp Proportional gain for the current PID controller.
+ * @param[in] current_Ti Integral time constant for the current PID controller.
+ * @param[in] current_Td Derivative time constant for the current PID controller.
+ * @param[in] fs Controller execution frequency in Hz.
+ */
+static inline void ctl_init_spfc_ctrl(spfc_t* pfc,
+    parameter_gt voltage_kp,
+    parameter_gt voltage_Ti,
+    parameter_gt voltage_Td,
+    parameter_gt current_kp,
+    parameter_gt current_Ti,
+    parameter_gt current_Td,
+    parameter_gt fs)
+{
+    ctl_init_pid_Tmode(&pfc->voltage_ctrl, voltage_kp, voltage_Ti, voltage_Td, fs);
+    ctl_init_pid_Tmode(&pfc->current_ctrl, current_kp, current_Ti, current_Td, fs);
+}
+
+/**
+ * @brief Attaches the PFC controller to the physical ADC input interfaces.
+ * @param[in,out] pfc Pointer to the PFC controller instance.
+ * @param[in] rect_u Pointer to the ADC interface for the rectified grid voltage.
+ * @param[in] rect_i Pointer to the ADC interface for the inductor current.
+ * @param[in] dc_u Pointer to the ADC interface for the DC bus voltage.
+ */
+static inline void ctl_attach_spfc_input(spfc_t* pfc, adc_ift* rect_u, adc_ift* rect_i, adc_ift* dc_u)
+{
+    pfc->adc_rect_u = rect_u;
+    pfc->adc_rect_i = rect_i;
+    pfc->adc_dc_u = dc_u;
+}

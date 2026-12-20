@@ -2,12 +2,258 @@
 /**
  * @file dtc_svm_core.h
  * @brief Implements an advanced DTC-SVM (Direct Torque Control - Space Vector Modulation) core.
- * @details Float C profile of ctl/component/motor_control/current_loop/dtc_svm_core.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_dtc_svm(), ctl_enable_dtc_svm(), ctl_disable_dtc_svm()
- * @see ctl_set_dtc_svm_ref(), ctl_step_dtc_svm()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/current_loop/dtc_svm_core.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/current_loop/dtc_svm_core.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+
+/**
+ * @brief Initialization parameters for the DTC-SVM Controller.
+ */
+typedef struct _tag_dtc_svm_init
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Nominal DC Bus voltage (V).
+     */
+    parameter_gt v_bus;
+    /**
+     * @brief Phase voltage limitation (Vrms).
+     */
+    parameter_gt v_phase_limit;
+    /**
+     * @brief Base voltage (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base current (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Base speed (rpm).
+     */
+    parameter_gt spd_base;
+    /**
+     * @brief Number of pole pairs.
+     */
+    parameter_gt pole_pairs;
+    /**
+     * @brief Stator resistance (Ohm).
+     */
+    parameter_gt mtr_Rs;
+    /**
+     * @brief Nominal Flux Linkage (Wb) - Used to seed the observer.
+     */
+    parameter_gt mtr_Flux;
+    /**
+     * @brief Flux observer drift compensation cutoff freq (rad/s) (e.g., 2~10 rad/s).
+     */
+    parameter_gt flux_drift_wc;
+    /**
+     * @brief Flux loop bandwidth (Hz).
+     */
+    parameter_gt bw_flux;
+    /**
+     * @brief Torque loop bandwidth (Hz).
+     */
+    parameter_gt bw_torque;
+} dtc_svm_init_t;
+
+/**
+ * @brief Main structure for the DTC-SVM controller.
+ */
+typedef struct _tag_dtc_svm_ctrl
+{
+    /**
+     * @brief Measured alpha-beta stator currents (PU).
+     */
+    ctl_vector2_t* iab_meas;
+    /**
+     * @brief Target electromagnetic torque (PU).
+     */
+    ctrl_gt torque_ref_pu;
+    /**
+     * @brief Target stator flux magnitude (PU).
+     */
+    ctrl_gt flux_ref_pu;
+    /**
+     * @brief Estimated stator flux in alpha-beta frame (PU).
+     */
+    ctl_vector2_t flux_ab_pu;
+    /**
+     * @brief Estimated stator flux magnitude |Psi_s| (PU).
+     */
+    ctrl_gt flux_mag_pu;
+    /**
+     * @brief Estimated electromagnetic torque (PU).
+     */
+    ctrl_gt torque_est_pu;
+    /**
+     * @brief [cos(theta), sin(theta)] of the flux vector. Extracted without atan2!
+     */
+    ctl_vector2_t flux_phasor;
+    /**
+     * @brief Integration constant: Ts * Omega_base_elec
+     */
+    ctrl_gt coef_ts_wbase;
+    /**
+     * @brief Stator resistance PU: (Rs * I_base) / V_base
+     */
+    ctrl_gt coef_rs_pu;
+    /**
+     * @brief Drift compensation multiplier: (1.0 - wc * Ts)
+     */
+    ctrl_gt coef_drift_comp;
+    /**
+     * @brief PI Controller for flux magnitude (Outputs d-axis voltage).
+     */
+    ctl_pid_t flux_ctrl;
+    /**
+     * @brief PI Controller for torque (Outputs q-axis voltage).
+     */
+    ctl_pid_t torque_ctrl;
+    /**
+     * @brief Voltage saturation limit (PU).
+     */
+    ctrl_gt v_max_pu;
+    /**
+     * @brief Commanded voltage in flux synchronous frame (x-y).
+     */
+    ctl_vector2_t vxy_ctrl;
+    /**
+     * @brief Output voltage in stationary frame (alpha-beta) to feed SVPWM.
+     */
+    ctl_vector2_t vab_out;
+    /**
+     * @brief Nonzero enables torque and flux control.
+     */
+    fast_gt flag_enable;
+} dtc_svm_ctrl_t;
+
+/**
+ * @brief Enable the DTC SVM.
+ * @param[in,out] mc DTC SVM controller instance.
+ */
+static inline void ctl_enable_dtc_svm(dtc_svm_ctrl_t* mc)
+{
+    mc->flag_enable = 1;
+}
+
+/**
+ * @brief Disable the DTC SVM.
+ * @param[in,out] mc DTC SVM controller instance.
+ */
+static inline void ctl_disable_dtc_svm(dtc_svm_ctrl_t* mc)
+{
+    mc->flag_enable = 0;
+    ctl_vector2_clear(&mc->vab_out);
+    ctl_vector2_clear(&mc->vxy_ctrl);
+}
+
+/**
+ * @brief Sets the torque and flux references.
+ * @param[in,out] mc DTC SVM controller instance.
+ * @param[in] torque_ref Electromagnetic torque command in p.u.
+ * @param[in] flux_ref Stator flux magnitude command in p.u.
+ */
+static inline void ctl_set_dtc_svm_ref(dtc_svm_ctrl_t* mc, ctrl_gt torque_ref, ctrl_gt flux_ref)
+{
+    mc->torque_ref_pu = torque_ref;
+    mc->flux_ref_pu = flux_ref;
+}
+
+/**
+ * @brief Executes one step of the DTC-SVM Controller.
+ * @details Executed entirely in PU space. Uses the previous voltage command
+ * for the flux observer (Delay compensation).
+ * @param[in,out] mc DTC SVM controller instance.
+ */
+static inline void ctl_step_dtc_svm(dtc_svm_ctrl_t* mc)
+{
+    if (!mc->flag_enable)
+        return;
+    ctrl_gt i_alpha = mc->iab_meas->dat[0];
+    ctrl_gt i_beta = mc->iab_meas->dat[1];
+    ctrl_gt back_emf_alpha = mc->vab_out.dat[0] - (mc->coef_rs_pu * i_alpha);
+    ctrl_gt back_emf_beta = mc->vab_out.dat[1] - (mc->coef_rs_pu * i_beta);
+    mc->flux_ab_pu.dat[0] = (mc->coef_drift_comp * mc->flux_ab_pu.dat[0]) + (mc->coef_ts_wbase * back_emf_alpha);
+    mc->flux_ab_pu.dat[1] = (mc->coef_drift_comp * mc->flux_ab_pu.dat[1]) + (mc->coef_ts_wbase * back_emf_beta);
+    ctrl_gt flux_sq =
+        ((float)mc->flux_ab_pu.dat[0] * mc->flux_ab_pu.dat[0]) + ((float)mc->flux_ab_pu.dat[1] * mc->flux_ab_pu.dat[1]);
+    mc->flux_mag_pu = sqrtf(flux_sq);
+    mc->torque_est_pu = ((float)mc->flux_ab_pu.dat[0] * i_beta) - ((float)mc->flux_ab_pu.dat[1] * i_alpha);
+    if (mc->flux_mag_pu > 0.01f)
+    {
+        mc->flux_phasor.dat[0] = (float)mc->flux_ab_pu.dat[0] / mc->flux_mag_pu;
+        mc->flux_phasor.dat[1] = (float)mc->flux_ab_pu.dat[1] / mc->flux_mag_pu;
+    }
+    ctrl_gt flux_err = mc->flux_ref_pu - mc->flux_mag_pu;
+    ctrl_gt torque_err = mc->torque_ref_pu - mc->torque_est_pu;
+    mc->vxy_ctrl.dat[0] = ctl_step_pid_ser(&mc->flux_ctrl, flux_err);
+    mc->vxy_ctrl.dat[1] = ctl_step_pid_ser(&mc->torque_ctrl, torque_err);
+    ctrl_gt v_sq =
+        ((float)mc->vxy_ctrl.dat[0] * mc->vxy_ctrl.dat[0]) + ((float)mc->vxy_ctrl.dat[1] * mc->vxy_ctrl.dat[1]);
+    ctrl_gt v_max_sq = mc->v_max_pu * mc->v_max_pu;
+    if (v_sq > v_max_sq)
+    {
+        ctrl_gt v_mag = sqrtf(v_sq);
+        ctrl_gt scale = mc->v_max_pu / v_mag;
+        mc->vxy_ctrl.dat[0] = (float)mc->vxy_ctrl.dat[0] * scale;
+        mc->vxy_ctrl.dat[1] = (float)mc->vxy_ctrl.dat[1] * scale;
+        ctl_pid_clamping_correction_using_real_output(&mc->flux_ctrl, mc->vxy_ctrl.dat[0]);
+        ctl_pid_clamping_correction_using_real_output(&mc->torque_ctrl, mc->vxy_ctrl.dat[1]);
+    }
+    mc->vab_out.dat[0] =
+        ((float)mc->vxy_ctrl.dat[0] * mc->flux_phasor.dat[0]) - ((float)mc->vxy_ctrl.dat[1] * mc->flux_phasor.dat[1]);
+    mc->vab_out.dat[1] =
+        ((float)mc->vxy_ctrl.dat[0] * mc->flux_phasor.dat[1]) + ((float)mc->vxy_ctrl.dat[1] * mc->flux_phasor.dat[0]);
+}
+
+/**
+ * @brief Initialize the DTC SVM.
+ * @param[out] mc DTC SVM controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_dtc_svm(dtc_svm_ctrl_t* mc, const dtc_svm_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+    parameter_gt Ts = 1.0f / fs_safe;
+    parameter_gt omega_base_elec =
+        (init->spd_base * 1000.0f) * 3.141592653589793238462643383279f / 30.0f * init->pole_pairs;
+    parameter_gt flux_base = init->v_base / omega_base_elec;
+    parameter_gt coef_ts_wbase_phy = Ts * omega_base_elec;
+    parameter_gt coef_rs_pu_phy = init->mtr_Rs * (init->i_base / init->v_base);
+    parameter_gt coef_drift_phy = 1.0f - (init->flux_drift_wc * Ts);
+    mc->coef_ts_wbase = coef_ts_wbase_phy;
+    mc->coef_rs_pu = coef_rs_pu_phy;
+    mc->coef_drift_comp = coef_drift_phy;
+    parameter_gt kp_flux = 6.283185307179586476925286766559f * init->bw_flux;
+    parameter_gt ki_flux = kp_flux * 10.0f;
+    parameter_gt kp_torque = init->bw_torque * 0.1f;
+    parameter_gt ki_torque = kp_torque * 50.0f;
+    mc->v_max_pu = (init->v_phase_limit * 1.4142f) / init->v_base;
+    ctl_init_pid(&mc->flux_ctrl, kp_flux, ki_flux, 0.0f, fs_safe);
+    ctl_set_pid_limit(&mc->flux_ctrl, mc->v_max_pu, -mc->v_max_pu);
+    ctl_set_pid_int_limit(&mc->flux_ctrl, mc->v_max_pu, -mc->v_max_pu);
+    ctl_init_pid(&mc->torque_ctrl, kp_torque, ki_torque, 0.0f, fs_safe);
+    ctl_set_pid_limit(&mc->torque_ctrl, mc->v_max_pu, -mc->v_max_pu);
+    ctl_set_pid_int_limit(&mc->torque_ctrl, mc->v_max_pu, -mc->v_max_pu);
+    parameter_gt initial_flux_pu = init->mtr_Flux / flux_base;
+    if (initial_flux_pu < 0.01f)
+        initial_flux_pu = 0.01f;
+    mc->flux_ab_pu.dat[0] = initial_flux_pu;
+    mc->flux_ab_pu.dat[1] = 0.0f;
+    mc->flux_mag_pu = initial_flux_pu;
+    mc->torque_est_pu = 0.0f;
+    mc->flux_phasor.dat[0] = 1.0f;
+    mc->flux_phasor.dat[1] = 0.0f;
+    ctl_vector2_clear(&mc->vxy_ctrl);
+    ctl_vector2_clear(&mc->vab_out);
+    mc->iab_meas = NULL;
+    mc->flag_enable = 0;
+}

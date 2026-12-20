@@ -2,14 +2,291 @@
 /**
  * @file pu_consultant.h
  * @brief Implements the Per-Unit (PU) Base Model Consultant for PMSM and IM.
- * @details Float C profile of ctl/component/motor_control/consultant/pu_consultant.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_consultant_pu_pmsm_init(), ctl_consultant_pu_im_init(), ctl_pu_pmsm_get_Rs_pu()
- * @see ctl_pu_pmsm_get_Ld_pu(), ctl_pu_pmsm_get_Lq_pu(), ctl_pu_pmsm_get_Flux_pu()
- * @see ctl_pu_im_get_Rs_pu(), ctl_pu_im_get_Rr_pu(), ctl_pu_im_get_Ls_pu()
- * @see ctl_pu_im_get_Lr_pu(), ctl_pu_im_get_Lm_pu(), ctl_pu_im_get_sigma_Ls_pu()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/consultant/pu_consultant.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/consultant/pu_consultant.h>
+#include "../../detail/control_math.h"
+#include "acim_consultant.h"
+#include "pmsm_consultant.h"
+
+/**
+ * @brief Standardized structure for PMSM PU bases.
+ */
+typedef struct _tag_consultant_pu_pmsm
+{
+    /**
+     * @brief Base Phase Voltage Peak (V).
+     */
+    parameter_gt V_base;
+    /**
+     * @brief Base Phase Current Peak (A).
+     */
+    parameter_gt I_base;
+    /**
+     * @brief Base Electrical Angular Velocity (rad/s).
+     */
+    parameter_gt W_base;
+    /**
+     * @brief Base Impedance (Ohm): V_base / I_base
+     */
+    parameter_gt Z_base;
+    /**
+     * @brief Base Inductance (H): Z_base / W_base
+     */
+    parameter_gt L_base;
+    /**
+     * @brief Base Flux Linkage (Wb): V_base / W_base
+     */
+    parameter_gt Flux_base;
+    /**
+     * @brief Base Power (W): 1.5 * V_base * I_base
+     */
+    parameter_gt P_base;
+    /**
+     * @brief Base Torque (Nm): P_base / (W_base / pole_pairs)
+     */
+    parameter_gt T_base;
+} ctl_consultant_pu_pmsm_t;
+
+/**
+ * @brief Standardized structure for IM PU bases.
+ */
+typedef struct _tag_consultant_pu_im
+{
+    /**
+     * @brief Stator Base Phase Voltage Peak (V).
+     */
+    parameter_gt V_s_base;
+    /**
+     * @brief Stator Base Phase Current Peak (A).
+     */
+    parameter_gt I_s_base;
+    /**
+     * @brief Base Electrical Angular Velocity (rad/s).
+     */
+    parameter_gt W_base;
+    /**
+     * @brief Stator Base Impedance (Ohm).
+     */
+    parameter_gt Z_s_base;
+    /**
+     * @brief Stator Base Inductance (H).
+     */
+    parameter_gt L_s_base;
+    /**
+     * @brief Stator Base Flux Linkage (Wb).
+     */
+    parameter_gt Flux_s_base;
+    /**
+     * @brief Stator-to-Rotor turns ratio (Ns / Nr). Use 1.0 if parameters are already referred to stator.
+     */
+    parameter_gt turns_ratio;
+    /**
+     * @brief Rotor Base Voltage: V_s_base / turns_ratio
+     */
+    parameter_gt V_r_base;
+    /**
+     * @brief Rotor Base Current: I_s_base * turns_ratio
+     */
+    parameter_gt I_r_base;
+    /**
+     * @brief Rotor Base Impedance: Z_s_base / (turns_ratio^2)
+     */
+    parameter_gt Z_r_base;
+    /**
+     * @brief Rotor Base Inductance: L_s_base / (turns_ratio^2)
+     */
+    parameter_gt L_r_base;
+    /**
+     * @brief Rotor Base Flux: Flux_s_base / turns_ratio
+     */
+    parameter_gt Flux_r_base;
+    /**
+     * @brief Base Power (W): 1.5 * V_s_base * I_s_base
+     */
+    parameter_gt P_base;
+    /**
+     * @brief Base Torque (Nm).
+     */
+    parameter_gt T_base;
+} ctl_consultant_pu_im_t;
+
+/**
+ * @brief Convert Rs to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Rs in p.u.
+ */
+static inline ctrl_gt ctl_pu_pmsm_get_Rs_pu(const ctl_consultant_pu_pmsm_t* pu, const ctl_consultant_pmsm_t* motor)
+{
+    return motor->Rs / pu->Z_base;
+}
+
+/**
+ * @brief Convert Ld to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Ld in p.u.
+ */
+static inline ctrl_gt ctl_pu_pmsm_get_Ld_pu(const ctl_consultant_pu_pmsm_t* pu, const ctl_consultant_pmsm_t* motor)
+{
+    return motor->Ld / pu->L_base;
+}
+
+/**
+ * @brief Convert Lq to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Lq in p.u.
+ */
+static inline ctrl_gt ctl_pu_pmsm_get_Lq_pu(const ctl_consultant_pu_pmsm_t* pu, const ctl_consultant_pmsm_t* motor)
+{
+    return motor->Lq / pu->L_base;
+}
+
+/**
+ * @brief Convert Flux to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Flux in p.u.
+ */
+static inline ctrl_gt ctl_pu_pmsm_get_Flux_pu(const ctl_consultant_pu_pmsm_t* pu, const ctl_consultant_pmsm_t* motor)
+{
+    return motor->flux_linkage / pu->Flux_base;
+}
+
+/**
+ * @brief Convert Rs to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Rs in p.u.
+ */
+static inline ctrl_gt ctl_pu_im_get_Rs_pu(const ctl_consultant_pu_im_t* pu, const ctl_consultant_im_t* motor)
+{
+    return motor->Rs / pu->Z_s_base;
+}
+
+/**
+ * @brief Convert Rr to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Rr in p.u.
+ */
+static inline ctrl_gt ctl_pu_im_get_Rr_pu(const ctl_consultant_pu_im_t* pu, const ctl_consultant_im_t* motor)
+{
+    return motor->Rr / pu->Z_r_base;
+}
+
+/**
+ * @brief Convert Ls to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Ls in p.u.
+ */
+static inline ctrl_gt ctl_pu_im_get_Ls_pu(const ctl_consultant_pu_im_t* pu, const ctl_consultant_im_t* motor)
+{
+    return motor->Ls / pu->L_s_base;
+}
+
+/**
+ * @brief Convert Lr to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Lr in p.u.
+ */
+static inline ctrl_gt ctl_pu_im_get_Lr_pu(const ctl_consultant_pu_im_t* pu, const ctl_consultant_im_t* motor)
+{
+    return motor->Lr / pu->L_r_base;
+}
+
+/**
+ * @brief Convert Lm to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Lm in p.u.
+ */
+static inline ctrl_gt ctl_pu_im_get_Lm_pu(const ctl_consultant_pu_im_t* pu, const ctl_consultant_im_t* motor)
+{
+    return motor->Lm / pu->L_s_base;
+}
+
+/**
+ * @brief Convert sigma Ls to the selected motor per-unit base.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Sigma Ls in p.u.
+ */
+static inline ctrl_gt ctl_pu_im_get_sigma_Ls_pu(const ctl_consultant_pu_im_t* pu, const ctl_consultant_im_t* motor)
+{
+    return motor->sigma_Ls / pu->L_s_base;
+}
+
+/**
+ * @brief Initializes the PMSM PU model and derives all bases.
+ * @param[in,out] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] v_base Voltage base in V.
+ * @param[in] i_base Base current in A.
+ * @param[in] w_base Base angular frequency in rad/s.
+ * @param[in] pole_pairs Number of motor pole pairs.
+ */
+static inline void ctl_consultant_pu_pmsm_init(ctl_consultant_pu_pmsm_t* pu,
+    parameter_gt v_base,
+    parameter_gt i_base,
+    parameter_gt w_base,
+    uint32_t pole_pairs)
+{
+    assert(v_base > 0.0f);
+    assert(i_base > 0.0f);
+    assert(w_base > 0.0f);
+    assert(pole_pairs > 0);
+    pu->V_base = v_base;
+    pu->I_base = i_base;
+    pu->W_base = w_base;
+    pu->Z_base = v_base / i_base;
+    pu->L_base = pu->Z_base / w_base;
+    pu->Flux_base = v_base / w_base;
+    pu->P_base = 1.5f * v_base * i_base;
+    parameter_gt w_mech_base = w_base / (float)pole_pairs;
+    pu->T_base = pu->P_base / w_mech_base;
+}
+
+/**
+ * @brief Initializes the IM PU model, deriving both stator and rotor bases.
+ * @param[in] turns_ratio Effective turns ratio (Ns/Nr). If the motor datasheet gives
+ * parameters already referred to the stator, set this strictly to 1.0f.
+ * @param[in,out] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] v_base Voltage base in V.
+ * @param[in] i_base Base current in A.
+ * @param[in] w_base Base angular frequency in rad/s.
+ * @param[in] pole_pairs Number of motor pole pairs.
+ */
+static inline void ctl_consultant_pu_im_init(ctl_consultant_pu_im_t* pu,
+    parameter_gt v_base,
+    parameter_gt i_base,
+    parameter_gt w_base,
+    uint32_t pole_pairs,
+    parameter_gt turns_ratio)
+{
+    assert(v_base > 0.0f);
+    assert(i_base > 0.0f);
+    assert(w_base > 0.0f);
+    assert(pole_pairs > 0);
+    assert(turns_ratio > 0.0f);
+    pu->V_s_base = v_base;
+    pu->I_s_base = i_base;
+    pu->W_base = w_base;
+    pu->Z_s_base = v_base / i_base;
+    pu->L_s_base = pu->Z_s_base / w_base;
+    pu->Flux_s_base = v_base / w_base;
+    pu->turns_ratio = turns_ratio;
+    pu->V_r_base = pu->V_s_base / turns_ratio;
+    pu->I_r_base = pu->I_s_base * turns_ratio;
+    parameter_gt k_sq = turns_ratio * turns_ratio;
+    pu->Z_r_base = pu->Z_s_base / k_sq;
+    pu->L_r_base = pu->L_s_base / k_sq;
+    pu->Flux_r_base = pu->Flux_s_base / turns_ratio;
+    pu->P_base = 1.5f * v_base * i_base;
+    parameter_gt w_mech_base = w_base / (float)pole_pairs;
+    pu->T_base = pu->P_base / w_mech_base;
+}

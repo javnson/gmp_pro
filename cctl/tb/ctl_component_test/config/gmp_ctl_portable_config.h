@@ -2,7 +2,7 @@
  * @file gmp_ctl_portable_config.h
  * @brief Reference CTL profile for testing the original C implementation.
  */
-// Reference CTL only. component_f must find its own configuration instead.
+// This profile is private to the original CTL test executables.
 #pragma once
 /** @brief Disable board-dependent peripheral services. */
 #define SPECIFY_DISABLE_CSP

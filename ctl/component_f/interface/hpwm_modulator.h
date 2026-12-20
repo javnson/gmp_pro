@@ -2,12 +2,156 @@
 /**
  * @file hpwm_modulator.h
  * @brief Implements single-phase, unipolar SPWM for an H-bridge with dead-time compensation.
- * @details Float C profile of ctl/component/interface/hpwm_modulator.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_single_phase_H_modulation(), ctl_clear_single_phase_H_modulation(), ctl_step_single_phase_H_modulation()
- * @see ctl_get_single_phase_modulation_L_phase(), ctl_get_single_phase_modulation_N_phase()
+ * @details Standalone float C implementation derived from ctl/component/interface/hpwm_modulator.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/hpwm_modulator.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Data structure for the single-phase H-bridge modulation module.
+ */
+typedef struct _tag_single_phase_H_modulation
+{
+    /**
+     * @brief PWM timer compare command for the 'L' phase leg.
+     */
+    pwm_gt phase_L;
+    /**
+     * @brief PWM timer compare command for the 'N' phase leg.
+     */
+    pwm_gt phase_N;
+    /**
+     * @brief The maximum value of the PWM counter (e.g., timer period).
+     */
+    pwm_gt pwm_full_scale;
+    /**
+     * @brief The dead-time compensation value, in PWM timer ticks.
+     */
+    pwm_gt pwm_deadband;
+    /**
+     * @brief A small deadband for the current direction detection to prevent chattering.
+     */
+    ctrl_gt current_deadband;
+    /**
+     * @brief The detected direction of the output current (-1, 0, or 1).
+     */
+    fast_gt current_dir;
+    /**
+     * @brief Enable DB compesator
+     */
+    fast_gt flag_enable_dbcomp;
+} single_phase_H_modulation_t;
+
+/**
+ * @brief Clears the internal state of the modulation module.
+ * @param[in,out] bridge Current direction and leg compare registers.
+ */
+static inline void ctl_clear_single_phase_H_modulation(single_phase_H_modulation_t* bridge)
+{
+    bridge->phase_L = bridge->pwm_full_scale / 2;
+    bridge->phase_N = bridge->pwm_full_scale / 2;
+    bridge->current_dir = 0;
+}
+
+/**
+ * @brief Executes one step of the modulation calculation with dead-time compensation.
+ *
+ * @note **Current Direction & Dead-Time Convention:**
+ * - **Voltage Convention:** Positive bridge voltage is the L terminal voltage relative to N.
+ * - **Positive Current (inverter_current > 0):** Current leaves the inverter through the L
+ *   terminal, flows into the load/grid, and returns through the N terminal.
+ * - **Compare Convention:** `phase_L` and `phase_N` are timer compare commands, not abstract
+ *   high-side duty ratios. This implementation assumes the center-aligned action-qualifier
+ *   convention used by the supported SINV targets: decreasing CMP widens the corresponding
+ *   high-side pulse, while increasing CMP narrows it. A platform with the opposite timer
+ *   polarity must invert the compare mapping in its peripheral binding.
+ * - **Compensation Logic:** For positive current, Phase L is the sourcing leg and Phase N is
+ *   the returning leg. The algorithm decreases the L compare command and increases the N
+ *   compare command to restore positive L-to-N volt-seconds lost during dead time. The
+ *   adjustments are reversed for negative current.
+ *
+ * @param[in,out] bridge Current direction and leg compare registers.
+ * @param[in] u_target The target output voltage modulation index (-1.0 to 1.0).
+ * @param[in] inverter_current Bridge current in the same units as current_deadband.
+ */
+static inline void ctl_step_single_phase_H_modulation(single_phase_H_modulation_t* bridge,
+    ctrl_gt u_target,
+    ctrl_gt inverter_current)
+{
+    if (inverter_current > bridge->current_deadband)
+    {
+        bridge->current_dir = 1;
+    }
+    else if (inverter_current < -bridge->current_deadband)
+    {
+        bridge->current_dir = -1;
+    }
+    ctrl_gt modulate_target_L = saturation_static_inline((-u_target + 1.0f) / 2.0f, 1.0f, 0);
+    ctrl_gt modulate_target_N = saturation_static_inline((u_target + 1.0f) / 2.0f, 1.0f, 0);
+    int32_t calc_L = (int32_t)(pwm_gt)(modulate_target_L * (float)bridge->pwm_full_scale);
+    int32_t calc_N = (int32_t)(pwm_gt)(modulate_target_N * (float)bridge->pwm_full_scale);
+    int32_t deadband = (int32_t)bridge->pwm_deadband;
+    if (bridge->flag_enable_dbcomp)
+    {
+        if (bridge->current_dir == 1)
+        {
+            calc_L -= deadband;
+            calc_N += deadband;
+        }
+        else if (bridge->current_dir == -1)
+        {
+            calc_L += deadband;
+            calc_N -= deadband;
+        }
+    }
+    if (calc_L > (int32_t)bridge->pwm_full_scale)
+        calc_L = (int32_t)bridge->pwm_full_scale;
+    if (calc_L < 0)
+        calc_L = 0;
+    if (calc_N > (int32_t)bridge->pwm_full_scale)
+        calc_N = (int32_t)bridge->pwm_full_scale;
+    if (calc_N < 0)
+        calc_N = 0;
+    bridge->phase_L = (pwm_gt)calc_L;
+    bridge->phase_N = (pwm_gt)calc_N;
+}
+
+/**
+ * @brief Gets the calculated PWM compare value for the 'L' phase leg.
+ * @param[in] bridge Handle of the modulation object.
+ * @return The PWM compare value for the 'L' phase.
+ */
+static inline pwm_gt ctl_get_single_phase_modulation_L_phase(single_phase_H_modulation_t* bridge)
+{
+    return bridge->phase_L;
+}
+
+/**
+ * @brief Gets the calculated PWM compare value for the 'N' phase leg.
+ * @param[in] bridge Handle of the modulation object.
+ * @return The PWM compare value for the 'N' phase.
+ */
+static inline pwm_gt ctl_get_single_phase_modulation_N_phase(single_phase_H_modulation_t* bridge)
+{
+    return bridge->phase_N;
+}
+
+/**
+ * @brief Initializes the single-phase H-bridge modulation module.
+ * @param[out] bridge H-bridge state to initialize with compensation disabled.
+ * @param[in] pwm_full_scale The maximum value of the PWM counter (timer period).
+ * @param[in] pwm_deadband Total dead time in timer ticks. Each leg uses half, rounded down.
+ * @param[in] current_deadband Current direction threshold in the same units as inverter_current.
+ */
+static inline void ctl_init_single_phase_H_modulation(single_phase_H_modulation_t* bridge,
+    pwm_gt pwm_full_scale,
+    pwm_gt pwm_deadband,
+    ctrl_gt current_deadband)
+{
+    bridge->pwm_full_scale = pwm_full_scale;
+    bridge->pwm_deadband = pwm_deadband / 2;
+    bridge->current_deadband = current_deadband;
+    bridge->flag_enable_dbcomp = 0;
+    ctl_clear_single_phase_H_modulation(bridge);
+}

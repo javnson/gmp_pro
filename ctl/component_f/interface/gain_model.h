@@ -2,12 +2,82 @@
 /**
  * @file gain_model.h
  * @brief Provides helper functions to calculate ADC gain values for common sensor configurations.
- * @details Float C profile of ctl/component/interface/gain_model.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_gain_calc_generic(), ctl_gain_calc_volt_divider(), ctl_gain_calc_shunt_amp()
- * @see ctl_gain_calc_hall_sensor()
+ * @details Standalone float C implementation derived from ctl/component/interface/gain_model.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/gain_model.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief A generic function to calculate the required system gain.
+ * @details This function calculates the gain needed to convert a per-unit ADC value
+ * to a final value scaled by a physical base.
+ * The formula is:
+ * @f[
+ * \text{gain} = \frac{V_{\text{ref}}}{G_{\text{sensor}} \cdot \text{Base}_{\text{physical}}}
+ * @f]
+ * @param[in] Vref The ADC reference voltage (e.g., 3.3V).
+ * @param[in] G_sensor The hardware gain of the analog front-end (e.g., the ratio of a voltage divider or the V/A sensitivity of a current sensor).
+ * @param[in] Base_physical The maximum physical value that corresponds to 1.0 p.u. in the control system (e.g., 400V or 50A).
+ * @return The calculated gain for the ADC channel module.
+ */
+static inline parameter_gt ctl_gain_calc_generic(parameter_gt Vref, parameter_gt G_sensor, parameter_gt Base_physical)
+{
+    assert(G_sensor != 0);
+    assert(Base_physical != 0);
+    return Vref / G_sensor / Base_physical;
+}
+
+/**
+ * @brief Calculates gain for a voltage sensor using a resistive divider.
+ * @details The sensor hardware consists of two resistors, R1 and R2, forming a voltage divider.
+ * The hardware gain of this stage is @f$ G_{\text{sensor}} = \frac{R_2}{R_1 + R_2} @f$.
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Vbase Voltage in V corresponding to 1 p.u.
+ * @param[in] R1 The resistance of the resistor connected between the source voltage and the ADC input.
+ * @param[in] R2 The resistance of the resistor connected between the ADC input and ground.
+ * @return The calculated gain for the ADC channel module.
+ */
+static inline parameter_gt ctl_gain_calc_volt_divider(parameter_gt Vref,
+    parameter_gt Vbase,
+    parameter_gt R1,
+    parameter_gt R2)
+{
+    parameter_gt R_total = R1 + R2;
+    assert(R_total != 0);
+    parameter_gt G_sensor = R2 / R_total;
+    return ctl_gain_calc_generic(Vref, G_sensor, Vbase);
+}
+
+/**
+ * @brief Calculates gain for a current sensor using a shunt resistor and an operational amplifier.
+ * @details The sensor measures current via the voltage drop across a shunt resistor, which is then
+ * amplified by an op-amp. The hardware gain is @f$ G_{\text{sensor}} = R_{\text{shunt}} \cdot G_{\text{opamp}} @f$ (in V/A).
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Ibase Current in A corresponding to 1 p.u.
+ * @param[in] R_shunt The resistance of the shunt resistor in Ohms.
+ * @param[in] G_opamp The voltage gain of the operational amplifier.
+ * @return The calculated gain for the ADC channel module.
+ */
+static inline parameter_gt ctl_gain_calc_shunt_amp(parameter_gt Vref,
+    parameter_gt Ibase,
+    parameter_gt R_shunt,
+    parameter_gt G_opamp)
+{
+    parameter_gt G_sensor = R_shunt * G_opamp;
+    return ctl_gain_calc_generic(Vref, G_sensor, Ibase);
+}
+
+/**
+ * @brief Calculates gain for a Hall-effect current sensor.
+ * @details This model is for integrated current sensors (e.g., ACS712) that have a specified
+ * sensitivity. The hardware gain is the sensor's sensitivity.
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Ibase Current in A corresponding to 1 p.u.
+ * @param[in] sensitivity The sensor's sensitivity in Volts per Ampere (V/A).
+ * @return The calculated gain for the ADC channel module.
+ */
+static inline parameter_gt ctl_gain_calc_hall_sensor(parameter_gt Vref, parameter_gt Ibase, parameter_gt sensitivity)
+{
+    return ctl_gain_calc_generic(Vref, sensitivity, Ibase);
+}

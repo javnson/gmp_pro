@@ -3,7 +3,7 @@
 [中文说明](README_CN.md)
 
 This CMake project tests selected behavior from [CTL](../../../ctl/component), the
-[single-precision C profile](../../../ctl/component_f) and the
+[standalone single-precision C library](../../../ctl/component_f) and the
 [typed C++17 components](../../ctl_component). It runs on a host without a board.
 Build from this directory with CMake 3.20 or newer and a C11/C++17 toolchain.
 The commands below use PowerShell and Visual Studio 2022 x64.
@@ -29,17 +29,17 @@ No GMP installation, target BSP, Python environment or network connection is req
 
 ## Test matrix
 
-The 47 portable cases register four CTest checks each. The two hosted DataLink checks
-and two C++ arithmetic and object tests bring the total to 192. The C API shares symbol names across profiles. Each C profile
-has a separate executable and each executable links both C++ precisions in one translation unit.
+The 47 portable cases contribute 188 checks. One hosted DataLink test, two standalone C tests and two C++ tests bring the total to 193. Each of the three C builds runs in its own executable alongside both C++ precisions.
 
 | CTest label | Reference and comparison |
 | --- | --- |
-| `ctl_float` | Original CTL with `ctrl_gt` and `parameter_gt` set to float |
-| `ctl_double` | Original CTL with both types set to double |
-| `component_f` | Float profile headers with the shared C implementation built against its portable configuration |
-| `same_float` | Exact comparison of both native float traces, including ordered names and 17-digit values |
-| `hosted` | Full GMP DataLink Scope service for both C float entry points plus float and double C++ |
+| `ctl_float` / `ctl_double` | Original CTL in single or double precision |
+| `component_f` | Standalone C headers copied into the build tree, with no reference C sources linked into the C target |
+| `same_float` | Exact match of ordered names and 17-digit outputs from the two single-precision C implementations in 44 cases |
+| `preset_ulp` | Legacy `quad_sensor`, `lvfb` and `pmsm_preset` formulas include double literals. Require matching order and names and at most one ULP after conversion to binary32 |
+| `hosted` | Original C and both floating-point C++ versions with GMP DataLink Scope |
+| `standalone` | Standalone C [FIR storage](standalone_fir.c) and [trigger, rearm and callback behavior](standalone_scope.c) |
+| `cpp` | [Fixed-point and complex arithmetic](numeric.cpp) and [controller, filter and transform objects](objects.cpp) |
 
 Each portable case checks all three traces against its expected values and compares C to
 the matching C++ precision. The bound is `tol * max(1, abs(reference))` with
@@ -70,8 +70,6 @@ invalid dimensions and trigger channels, and capture two channels twice at a 20 
 rate. The second capture skips every other tick. The checks include F32/F64 sample type,
 byte length, channel layout, history, rearming and generation counters.
 
-Use `-L cpp` to select [arithmetic](numeric.cpp) and [controller objects](objects.cpp).
-
 These tests sample behavior across the module families. They do not exercise every exported
 function, evaluate switching stability, run a hardware transport, or validate a fixed-point
 target. `kinematics` has no component header in this checkout. Full header coverage and
@@ -79,7 +77,7 @@ source mapping belong to the [variant generator](../../../tools/facilities_gener
 
 ## Adding a case
 
-1. Include the public C and C++ headers in `native.c` and `templates.cpp`. Add any shared C source to `ctl_sources`.
+1. Include the public C and C++ headers in `native.c` and `templates.cpp`. Add any original CTL source to `ctl_sources`.
 2. Add `BENCH_CASE(name)` to the appropriate `.inc` file with independently computed expectations. `POINT` records one observation.
 3. Register `DISPATCH(name)` in `vectors.inc` and add the same name to `register_family` in `CMakeLists.txt`.
-4. Build and rerun the family plus all `same_float` cases. Keep build products outside the checkout.
+4. Build and rerun the family plus applicable `same_float` or `preset_ulp` cases. Keep build products outside the checkout.

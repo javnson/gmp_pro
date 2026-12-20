@@ -2,11 +2,150 @@
 /**
  * @file sinc_interpolator.h
  * @brief Provides a high-quality fractional delay filter using Windowed-Sinc interpolation.
- * @details Float C profile of ctl/component/intrinsic/advance/sinc_interpolator.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_sinc_interpolator(), ctl_clear_sinc_interpolator(), ctl_step_sinc_interpolator()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/sinc_interpolator.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/sinc_interpolator.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the Sinc interpolator.
+ */
+typedef struct _tag_sinc_interpolator_t
+{
+    /**
+     * @brief Pointer to externally allocated circular buffer (size: num_taps).
+     */
+    ctrl_gt* buffer;
+    /**
+     * @brief Pointer to externally allocated 1D flattened table (size: table_size * num_taps).
+     */
+    ctrl_gt* sinc_table;
+    /**
+     * @brief Length of the FIR filter (number of taps).
+     */
+    uint32_t num_taps;
+    /**
+     * @brief Number of fractional delay intervals in the table.
+     */
+    uint32_t table_size;
+    /**
+     * @brief Current index for the circular buffer.
+     */
+    uint32_t buffer_index;
+    /**
+     * @brief The latest interpolated output.
+     */
+    ctrl_gt output;
+} ctl_sinc_interpolator_t;
+
+/**
+ * @brief Clears the internal data buffer of the interpolator.
+ * @param[out] sinc Pointer to the Sinc interpolator instance.
+ */
+static inline void ctl_clear_sinc_interpolator(ctl_sinc_interpolator_t* sinc)
+{
+    sinc->buffer_index = 0;
+    sinc->output = 0.0f;
+    uint32_t i;
+    if (sinc->buffer != 0)
+    {
+        for (i = 0; i < sinc->num_taps; i++)
+        {
+            sinc->buffer[i] = 0.0f;
+        }
+    }
+}
+
+/**
+ * @brief Executes one step of the Sinc interpolation.
+ * @param[in,out] sinc Pointer to the Sinc interpolator instance.
+ * @param[in] input The new input sample, x(n).
+ * @param[in] fractional_delay The desired fractional delay (0.0 to 1.0) to interpolate at.
+ * @return ctrl_gt The interpolated output value.
+ */
+static inline ctrl_gt ctl_step_sinc_interpolator(ctl_sinc_interpolator_t* sinc, ctrl_gt input, ctrl_gt fractional_delay)
+{
+    uint32_t i;
+    sinc->buffer[sinc->buffer_index] = input;
+    ctrl_gt bounded_delay = saturation_static_inline(fractional_delay, 1.0f, 0.0f);
+    uint32_t table_index = (uint32_t)(bounded_delay * (uint32_t)sinc->table_size);
+    if (table_index >= sinc->table_size)
+    {
+        table_index = sinc->table_size - 1;
+    }
+    ctrl_gt* kernel = &sinc->sinc_table[table_index * sinc->num_taps];
+    sinc->output = 0.0f;
+    uint32_t j = sinc->buffer_index;
+    for (i = 0; i < sinc->num_taps; i++)
+    {
+        sinc->output += (float)kernel[i] * sinc->buffer[j];
+        if (j == 0)
+        {
+            j = sinc->num_taps - 1;
+        }
+        else
+        {
+            j--;
+        }
+    }
+    sinc->buffer_index++;
+    if (sinc->buffer_index >= sinc->num_taps)
+    {
+        sinc->buffer_index = 0;
+    }
+    return sinc->output;
+}
+
+/**
+ * @brief Initializes the Sinc interpolator.
+ * @details This function allocates memory and pre-calculates the entire windowed-sinc
+ * coefficient table. The user is responsible for calling ctl_destroy_sinc_interpolator
+ * to free this memory.
+ * @param[out] sinc Pointer to the Sinc interpolator instance.
+ * @param[in] num_taps The number of filter taps (e.g., 32, 64). Higher order gives better quality but requires more memory and CPU.
+ * @param[in] table_size The resolution of the fractional delay (e.g., 256). Higher resolution gives smoother interpolation.
+ * @param[in,out] external_buffer Caller-owned array that stores the sample history.
+ * @param[in] external_sinc_table Caller-owned table of interpolation weights.
+ * @return fast_gt Returns 1 on success, 0 on failure (memory allocation).
+ */
+static inline fast_gt ctl_init_sinc_interpolator(ctl_sinc_interpolator_t* sinc,
+    uint32_t num_taps,
+    uint32_t table_size,
+    ctrl_gt* external_buffer,
+    ctrl_gt* external_sinc_table)
+{
+    uint32_t i, j;
+    assert(external_buffer != 0);
+    assert(external_sinc_table != 0);
+    assert(num_taps > 0);
+    assert(table_size > 0);
+    sinc->num_taps = num_taps;
+    sinc->table_size = table_size;
+    sinc->buffer = external_buffer;
+    sinc->sinc_table = external_sinc_table;
+    for (i = 0; i < table_size; i++)
+    {
+        parameter_gt fractional_offset = (float)i / (float)table_size;
+        for (j = 0; j < num_taps; j++)
+        {
+            parameter_gt center = (float)(num_taps - 1) / 2.0f;
+            parameter_gt t = (float)j - center - fractional_offset;
+            parameter_gt sinc_val;
+            if (fabsf(t) < 1.0e-12f)
+            {
+                sinc_val = 1.0f;
+            }
+            else
+            {
+                sinc_val = sinf(3.141592653589793238462643383279f * t) / (3.141592653589793238462643383279f * t);
+            }
+            parameter_gt window_val = 0.42f -
+                                      0.5f * cosf(2.0f * 3.141592653589793238462643383279f * j / (num_taps - 1)) +
+                                      0.08f * cosf(4.0f * 3.141592653589793238462643383279f * j / (num_taps - 1));
+            sinc->sinc_table[i * num_taps + j] = sinc_val * window_val;
+        }
+    }
+    ctl_clear_sinc_interpolator(sinc);
+    return 1;
+}

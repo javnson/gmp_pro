@@ -2,12 +2,288 @@
 /**
  * @file bldc_zcd_obs.h
  * @brief Implements a Sensorless Back-EMF Zero-Crossing Detection (ZCD) Observer for BLDC.
- * @details Float C profile of ctl/component/motor_control/observer/bldc_zcd_obs.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_bldc_zcd_obs(), ctl_clear_bldc_zcd_obs(), ctl_enable_bldc_zcd_obs()
- * @see ctl_disable_bldc_zcd_obs(), ctl_step_bldc_zcd_obs()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/observer/bldc_zcd_obs.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/observer/bldc_zcd_obs.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Raw initialization structure for the BLDC ZCD Observer.
+ */
+typedef struct _tag_bldc_zcd_obs_init_t
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Base Electrical Angular Velocity (rad/s) for PU scaling.
+     */
+    parameter_gt w_base;
+    /**
+     * @brief Flyback diode demagnetization blanking time (ms) after commutation.
+     */
+    parameter_gt blanking_time_ms;
+    /**
+     * @brief Digital filter debounce time (ms) to reject PWM noise.
+     */
+    parameter_gt debounce_time_ms;
+    /**
+     * @brief Max time without ZCD before declaring stall/fault (ms).
+     */
+    parameter_gt timeout_ms;
+} ctl_bldc_zcd_obs_init_t;
+
+/**
+ * @brief Main state structure for the BLDC ZCD Observer.
+ */
+typedef struct _tag_bldc_zcd_obs_t
+{
+    /**
+     * @brief Estimated electrical speed (PU).
+     */
+    velocity_ift spd_out;
+    /**
+     * @brief The next 6-step commutation state (1-6) to be applied.
+     */
+    byte_gt next_comm_state;
+    /**
+     * @brief Goes HIGH (1) for exactly one tick when commutation should occur.
+     */
+    fast_gt flag_comm_trigger;
+    /**
+     * @brief Timer counting ISR ticks between consecutive ZCDs (60 degrees).
+     */
+    time_gt tick_since_last_zcd;
+    /**
+     * @brief Timer counting ticks since the last commutation (for blanking).
+     */
+    time_gt tick_since_comm;
+    /**
+     * @brief Noise filter counter for ZCD validation.
+     */
+    time_gt debounce_cnt;
+    /**
+     * @brief Estimated speed calculated at the last ZCD (PU).
+     */
+    ctrl_gt spd_est_pu;
+    /**
+     * @brief Integral of speed since ZCD, used to trigger the 30-deg delay.
+     */
+    ctrl_gt theta_delay_pu;
+    /**
+     * @brief Goes high once ZCD is found, waiting for 30-deg integration.
+     */
+    fast_gt flag_zcd_detected;
+    /**
+     * @brief Scale factor: converts 1/tick to PU speed. @f$ \frac{1/6}{T_s \cdot f_{base}} @f$.
+     */
+    ctrl_gt sf_speed_calc;
+    /**
+     * @brief Scale factor: integrates PU speed to PU angle. @f$ \frac{\Omega_{base} T_s}{2\pi} @f$.
+     */
+    ctrl_gt sf_w_to_angle;
+    /**
+     * @brief Target delay angle for commutation: @f$ 1/12 @f$ PU (30 degrees).
+     */
+    ctrl_gt delay_target_pu;
+    /**
+     * @brief Number of ticks to ignore BEMF after commutation.
+     */
+    time_gt blanking_ticks;
+    /**
+     * @brief Number of consecutive valid samples required for ZCD.
+     */
+    time_gt debounce_limit;
+    /**
+     * @brief Ticks allowed before stall is declared.
+     */
+    time_gt timeout_ticks;
+    /**
+     * @brief LPF to smooth the discontinuous speed estimation.
+     */
+    ctl_filter_IIR1_t filter_spd;
+    /**
+     * @brief Master enable flag.
+     */
+    fast_gt flag_enable;
+    /**
+     * @brief 1 if motor is spinning and ZCD is regularly detected.
+     */
+    fast_gt flag_observer_locked;
+} ctl_bldc_zcd_obs_t;
+
+/**
+ * @brief Safely clears internal state machines, timers, and flags.
+ * @param[in,out] obs BLDC zero crossing observer instance.
+ */
+static inline void ctl_clear_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
+{
+    obs->tick_since_last_zcd = 0;
+    obs->tick_since_comm = 0;
+    obs->debounce_cnt = 0;
+    obs->spd_est_pu = 0.0f;
+    obs->theta_delay_pu = 0.0f;
+    obs->flag_comm_trigger = 0;
+    obs->flag_zcd_detected = 0;
+    obs->flag_observer_locked = 0;
+    obs->spd_out.speed = 0.0f;
+    ctl_clear_filter_iir1(&obs->filter_spd);
+}
+
+/**
+ * @brief Enable the BLDC zero crossing observer.
+ * @param[in,out] obs BLDC zero crossing observer instance.
+ */
+static inline void ctl_enable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
+{
+    obs->flag_enable = 1;
+}
+
+/**
+ * @brief Disable the BLDC zero crossing observer.
+ * @param[in,out] obs BLDC zero crossing observer instance.
+ */
+static inline void ctl_disable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
+{
+    obs->flag_enable = 0;
+}
+
+/**
+ * @brief Initializes the BLDC ZCD Observer.
+ * @param[out] obs Pointer to the ZCD Observer instance.
+ * @param[in] init Pointer to the initialization structure.
+ */
+static inline void ctl_init_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs, const ctl_bldc_zcd_obs_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+    parameter_gt Ts = 1.0f / fs_safe;
+    parameter_gt f_base = init->w_base / 6.283185307179586476925286766559f;
+    obs->sf_speed_calc = (1.0f / 6.0f) / (Ts * f_base);
+    obs->sf_w_to_angle = f_base * Ts;
+    obs->delay_target_pu = 1.0f / 12.0f;
+    obs->blanking_ticks = (time_gt)(init->blanking_time_ms * fs_safe / 1000.0f);
+    obs->debounce_limit = (time_gt)(init->debounce_time_ms * fs_safe / 1000.0f);
+    if (obs->debounce_limit < 1)
+        obs->debounce_limit = 1;
+    obs->timeout_ticks = (time_gt)(init->timeout_ms * fs_safe / 1000.0f);
+    ctl_init_filter_iir1_lpf(&obs->filter_spd, fs_safe, 10.0f);
+    ctl_clear_bldc_zcd_obs(obs);
+    ctl_disable_bldc_zcd_obs(obs);
+}
+
+/**
+ * @brief Executes one high-frequency step of the BLDC BEMF Observer.
+ * @details Identifies the floating phase, applies flyback blanking, detects the ZCD
+ * with digital debouncing, integrates the angle for a 30-degree delay, and generates
+ * the commutation trigger.
+ * @param[in,out] obs Pointer to the Observer instance.
+ * @param[in] v_u_pu Measured Phase U voltage (PU).
+ * @param[in] v_v_pu Measured Phase V voltage (PU).
+ * @param[in] v_w_pu Measured Phase W voltage (PU).
+ * @param[in] v_bus_pu Measured DC Bus voltage (PU). Used for Virtual Neutral Point.
+ * @param[in] curr_state Current 6-step commutation state (1-6).
+ */
+static inline void ctl_step_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs,
+    ctrl_gt v_u_pu,
+    ctrl_gt v_v_pu,
+    ctrl_gt v_w_pu,
+    ctrl_gt v_bus_pu,
+    byte_gt curr_state)
+{
+    if (!obs->flag_enable)
+        return;
+    obs->flag_comm_trigger = 0;
+    obs->tick_since_last_zcd++;
+    obs->tick_since_comm++;
+    if (obs->tick_since_last_zcd > obs->timeout_ticks)
+    {
+        obs->flag_observer_locked = 0;
+        obs->spd_est_pu = 0.0f;
+        ctl_clear_filter_iir1(&obs->filter_spd);
+    }
+    if (obs->flag_zcd_detected)
+    {
+        obs->theta_delay_pu += obs->spd_est_pu * obs->sf_w_to_angle;
+        if (obs->theta_delay_pu >= obs->delay_target_pu)
+        {
+            obs->flag_comm_trigger = 1;
+            obs->flag_zcd_detected = 0;
+            obs->tick_since_comm = 0;
+            obs->debounce_cnt = 0;
+            obs->next_comm_state = curr_state + 1;
+            if (obs->next_comm_state > 6)
+                obs->next_comm_state = 1;
+        }
+        return;
+    }
+    if (obs->tick_since_comm < obs->blanking_ticks)
+        return;
+    ctrl_gt v_neutral = v_bus_pu * 0.5f;
+    ctrl_gt v_float = 0.0f;
+    fast_gt is_falling_edge = 0;
+    switch (curr_state)
+    {
+    case 1:
+        v_float = v_w_pu;
+        is_falling_edge = 1;
+        break;
+    case 2:
+        v_float = v_v_pu;
+        is_falling_edge = 0;
+        break;
+    case 3:
+        v_float = v_u_pu;
+        is_falling_edge = 1;
+        break;
+    case 4:
+        v_float = v_w_pu;
+        is_falling_edge = 0;
+        break;
+    case 5:
+        v_float = v_v_pu;
+        is_falling_edge = 1;
+        break;
+    case 6:
+        v_float = v_u_pu;
+        is_falling_edge = 0;
+        break;
+    default:
+        return;
+    }
+    fast_gt zcd_condition_met = 0;
+    if (is_falling_edge)
+    {
+        zcd_condition_met = v_float < v_neutral;
+    }
+    else
+    {
+        zcd_condition_met = v_float > v_neutral;
+    }
+    if (zcd_condition_met)
+    {
+        obs->debounce_cnt++;
+        if (obs->debounce_cnt >= obs->debounce_limit)
+        {
+            obs->flag_zcd_detected = 1;
+            obs->flag_observer_locked = 1;
+            obs->theta_delay_pu = 0.0f;
+            ctrl_gt ticks = (float)obs->tick_since_last_zcd;
+            if (ticks < 1.0f)
+                ticks = 1.0f;
+            ctrl_gt raw_spd_pu = obs->sf_speed_calc / ticks;
+            obs->spd_est_pu = ctl_step_filter_iir1(&obs->filter_spd, raw_spd_pu);
+            obs->spd_out.speed = obs->spd_est_pu;
+            obs->tick_since_last_zcd = 0;
+            obs->debounce_cnt = 0;
+        }
+    }
+    else
+    {
+        if (obs->debounce_cnt > 0)
+            obs->debounce_cnt--;
+    }
+}

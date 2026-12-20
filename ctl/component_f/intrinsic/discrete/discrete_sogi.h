@@ -2,14 +2,258 @@
 /**
  * @file discrete_sogi.h
  * @brief Provides a discrete Second-Order Generalized Integrator (SOGI).
- * @details Float C profile of ctl/component/intrinsic/discrete/discrete_sogi.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_discrete_sogi(), ctl_clear_discrete_sogi(), ctl_step_discrete_sogi()
- * @see ctl_get_discrete_sogi_ds(), ctl_get_discrete_sogi_qs(), ctl_init_discrete_sogi_dc()
- * @see ctl_clear_discrete_sogi_dc(), ctl_step_discrete_sogi_dc(), ctl_get_discrete_sogi_dc_alpha()
- * @see ctl_get_discrete_sogi_dc_beta(), ctl_get_discrete_sogi_dc_offset()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/discrete/discrete_sogi.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/discrete/discrete_sogi.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief SOGI Continuous-Time Transfer Functions.
+ * @details A SOGI provides two outputs from a single input R(s). The direct
+ * output D(s) is in-phase with the input's fundamental component and acts as a
+ * band-pass filter. The quadrature output Q(s) lags the direct output by 90
+ * degrees and acts as a low-pass filter.
+ *
+ * Band-Pass Filter Transfer Function (Direct Output D(s)):
+ * @f[ \frac{D(s)}{R(s)} = \frac{k \omega_0 s}{s^2 + k \omega_0 s + \omega_0^2} @f]
+ *
+ * Low-Pass Filter Transfer Function (Quadrature Output Q(s)):
+ * @f[ \frac{Q(s)}{R(s)} = \frac{k \omega_0^2}{s^2 + k \omega_0 s + \omega_0^2} @f]
+ * where @f$ \omega_0 @f$ is the center frequency and @f$ k @f$ is the damping coefficient.
+ */
+typedef struct _tag_discrete_sogi
+{
+    /**
+     * @brief U.
+     */
+    ctrl_gt u[3];
+    /**
+     * @brief Osg u.
+     */
+    ctrl_gt osg_u[3];
+    /**
+     * @brief Osg qu.
+     */
+    ctrl_gt osg_qu[3];
+    /**
+     * @brief Coefficient for the direct output difference equation.
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Coefficient for the direct output difference equation.
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Coefficient for both difference equations (shared denominator).
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Coefficient for both difference equations (shared denominator).
+     */
+    ctrl_gt a2;
+    /**
+     * @brief Coefficient for the quadrature output difference equation.
+     */
+    ctrl_gt qb0;
+    /**
+     * @brief Coefficient for the quadrature output difference equation.
+     */
+    ctrl_gt qb1;
+    /**
+     * @brief Coefficient for the quadrature output difference equation.
+     */
+    ctrl_gt qb2;
+} discrete_sogi_t;
+
+/**
+ * @brief Discrete SOGI DC data and operating state.
+ */
+typedef struct _tag_discrete_sogi_dc
+{
+    /**
+     * @brief The standard SOGI core handling the AC dynamics.
+     */
+    discrete_sogi_t core;
+    /**
+     * @brief Estimated DC offset voltage.
+     */
+    ctrl_gt v_dc_est;
+    /**
+     * @brief Previous input value (for loop calculation).
+     */
+    ctrl_gt input_prev;
+    /**
+     * @brief Pre-calculated gain for DC integrator: Ts * omega0 * k_dc.
+     */
+    ctrl_gt dc_integ_gain;
+} discrete_sogi_dc_t;
+
+/**
+ * @brief Clears the internal states of the SOGI module.
+ * @details Resets all historical input and output buffers to zero.
+ * @param[out] sogi Pointer to the discrete_sogi_t instance.
+ */
+static inline void ctl_clear_discrete_sogi(discrete_sogi_t* sogi)
+{
+    sogi->u[0] = 0.0f;
+    sogi->u[1] = 0.0f;
+    sogi->u[2] = 0.0f;
+    sogi->osg_u[0] = 0.0f;
+    sogi->osg_u[1] = 0.0f;
+    sogi->osg_u[2] = 0.0f;
+    sogi->osg_qu[0] = 0.0f;
+    sogi->osg_qu[1] = 0.0f;
+    sogi->osg_qu[2] = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the SOGI calculation.
+ * @param[in,out] sogi Pointer to the discrete_sogi_t instance.
+ * @param[in] u The current input sample.
+ */
+static inline void ctl_step_discrete_sogi(discrete_sogi_t* sogi, ctrl_gt u)
+{
+    sogi->u[0] = u;
+    sogi->osg_u[0] = (sogi->b0 * (sogi->u[0] - sogi->u[2])) + (sogi->a1 * sogi->osg_u[1]) + (sogi->a2 * sogi->osg_u[2]);
+    sogi->osg_qu[0] = (sogi->qb0 * sogi->u[0]) + (sogi->qb1 * sogi->u[1]) + (sogi->qb2 * sogi->u[2]) +
+                      (sogi->a1 * sogi->osg_qu[1]) + (sogi->a2 * sogi->osg_qu[2]);
+    sogi->u[2] = sogi->u[1];
+    sogi->u[1] = sogi->u[0];
+    sogi->osg_u[2] = sogi->osg_u[1];
+    sogi->osg_u[1] = sogi->osg_u[0];
+    sogi->osg_qu[2] = sogi->osg_qu[1];
+    sogi->osg_qu[1] = sogi->osg_qu[0];
+}
+
+/**
+ * @brief Gets the latest direct (in-phase) output.
+ * @param[in] sogi Pointer to the discrete_sogi_t instance.
+ * @return ctrl_gt The direct signal component, D(s).
+ */
+static inline ctrl_gt ctl_get_discrete_sogi_ds(discrete_sogi_t* sogi)
+{
+    return sogi->osg_u[0];
+}
+
+/**
+ * @brief Gets the latest quadrature (90-degree shifted) output.
+ * @param[in] sogi Pointer to the discrete_sogi_t instance.
+ * @return ctrl_gt The quadrature signal component, Q(s).
+ */
+static inline ctrl_gt ctl_get_discrete_sogi_qs(discrete_sogi_t* sogi)
+{
+    return sogi->osg_qu[0];
+}
+
+/**
+ * @brief Clears the internal states of the SOGI-DC module.
+ * @param[in,out] sogi_dc Discrete SOGI DC instance.
+ */
+static inline void ctl_clear_discrete_sogi_dc(discrete_sogi_dc_t* sogi_dc)
+{
+    ctl_clear_discrete_sogi(&sogi_dc->core);
+    sogi_dc->v_dc_est = 0.0f;
+    sogi_dc->input_prev = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the SOGI-DC calculation.
+ * @details
+ * 1. Update DC estimate based on previous error.
+ * 2. Subtract DC from current Input.
+ * 3. Step standard SOGI.
+ * @param[in,out] sogi_dc Pointer to the instance.
+ * @param[in] u The current raw input sample (containing AC + DC).
+ */
+static inline void ctl_step_discrete_sogi_dc(discrete_sogi_dc_t* sogi_dc, ctrl_gt u)
+{
+    ctrl_gt alpha_prev = ctl_get_discrete_sogi_ds(&sogi_dc->core);
+    ctrl_gt dc_loop_err = (sogi_dc->input_prev - sogi_dc->v_dc_est) - alpha_prev;
+    sogi_dc->v_dc_est += dc_loop_err * sogi_dc->dc_integ_gain;
+    ctrl_gt u_clean = u - sogi_dc->v_dc_est;
+    ctl_step_discrete_sogi(&sogi_dc->core, u_clean);
+    sogi_dc->input_prev = u;
+}
+
+/**
+ * @brief Gets the latest direct (alpha) output (DC-free).
+ * @param[in] sogi_dc Discrete SOGI DC instance.
+ * @return In-phase component after offset removal.
+ */
+static inline ctrl_gt ctl_get_discrete_sogi_dc_alpha(discrete_sogi_dc_t* sogi_dc)
+{
+    return ctl_get_discrete_sogi_ds(&sogi_dc->core);
+}
+
+/**
+ * @brief Gets the latest quadrature (beta) output (DC-free).
+ * @param[in] sogi_dc Discrete SOGI DC instance.
+ * @return Quadrature component after offset removal.
+ */
+static inline ctrl_gt ctl_get_discrete_sogi_dc_beta(discrete_sogi_dc_t* sogi_dc)
+{
+    return ctl_get_discrete_sogi_qs(&sogi_dc->core);
+}
+
+/**
+ * @brief Gets the estimated DC offset.
+ * @param[in] sogi_dc Discrete SOGI DC instance.
+ * @return Estimated DC component in input units.
+ */
+static inline ctrl_gt ctl_get_discrete_sogi_dc_offset(discrete_sogi_dc_t* sogi_dc)
+{
+    return sogi_dc->v_dc_est;
+}
+
+/**
+ * @brief Initializes the discrete SOGI module.
+ * @details Calculates the difference equation coefficients based on the system
+ * parameters and clears the internal states.
+ * @param[out] sogi Pointer to the discrete_sogi_t instance.
+ * @param[in] k_damp Damping coefficient (k), typically sqrt(2) or 1.
+ * @param[in] fn Center frequency in Hz.
+ * @param[in] fs Sampling frequency in Hz.
+ */
+static inline void ctl_init_discrete_sogi(discrete_sogi_t* sogi, parameter_gt k_damp, parameter_gt fn, parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    assert(fn > 0.0f);
+    ctl_clear_discrete_sogi(sogi);
+    parameter_gt osgx, osgy, temp, wn, delta_t;
+    delta_t = 1.0f / fs;
+    wn = fn * 6.283185307179586476925286766559f;
+    osgx = 2.0f * k_damp * wn * delta_t;
+    osgy = wn * delta_t * wn * delta_t;
+    temp = 1.0f / (osgx + osgy + 4.0f);
+    sogi->b0 = osgx * temp;
+    sogi->b2 = -osgx * temp;
+    sogi->a1 = (2.0f * (4.0f - osgy)) * temp;
+    sogi->a2 = (osgx - osgy - 4.0f) * temp;
+    parameter_gt qb0_f = (k_damp * osgy) * temp;
+    sogi->qb0 = qb0_f;
+    sogi->qb1 = qb0_f * 2.0f;
+    sogi->qb2 = sogi->qb0;
+}
+
+/**
+ * @brief Initializes the SOGI-DC module.
+ * @param[out] sogi_dc Pointer to the SOGI-DC instance.
+ * @param[in] k_damp SOGI damping coefficient (typically 1.414).
+ * @param[in] k_dc DC rejection gain (typically 0.5 to 1.0). Lower is slower but more stable.
+ * @param[in] fn Center frequency in Hz.
+ * @param[in] fs Sampling frequency in Hz.
+ */
+static inline void ctl_init_discrete_sogi_dc(discrete_sogi_dc_t* sogi_dc,
+    parameter_gt k_damp,
+    parameter_gt k_dc,
+    parameter_gt fn,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    ctl_init_discrete_sogi(&sogi_dc->core, k_damp, fn, fs);
+    ctl_clear_discrete_sogi_dc(sogi_dc);
+    parameter_gt omega0 = 6.283185307179586476925286766559f * fn;
+    parameter_gt ts = 1.0f / fs;
+    sogi_dc->dc_integ_gain = ts * omega0 * k_dc;
+}

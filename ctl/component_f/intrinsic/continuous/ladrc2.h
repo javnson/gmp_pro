@@ -2,13 +2,228 @@
 /**
  * @file ladrc2.h
  * @brief Implements a highly optimized, Fixed-Point friendly 2nd-Order LADRC.
- * @details Float C profile of ctl/component/intrinsic/continuous/ladrc2.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_upgrade_ladrc2(), ctl_init_ladrc2(), ctl_clear_ladrc2()
- * @see ctl_set_ladrc2_limit(), ctl_set_ladrc2_states(), ctl_step_ladrc2()
- * @see ctl_get_ladrc2_velocity(), ctl_get_ladrc2_disturbance_pu()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/continuous/ladrc2.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/continuous/ladrc2.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the 2nd-Order LADRC execution.
+ */
+typedef struct _tag_ladrc2_t
+{
+    /**
+     * @brief Sample time (h).
+     */
+    ctrl_gt h;
+    /**
+     * @brief h * b0
+     */
+    ctrl_gt h_b0;
+    /**
+     * @brief h * 3 * wo
+     */
+    ctrl_gt h_beta1;
+    /**
+     * @brief h * 3 * wo^2
+     */
+    ctrl_gt h_beta2;
+    /**
+     * @brief h * (wo^3) / b0
+     */
+    ctrl_gt h_beta3_b0;
+    /**
+     * @brief wc^2 / b0
+     */
+    ctrl_gt kpp_b0;
+    /**
+     * @brief 2 * wc / b0
+     */
+    ctrl_gt kvp_b0;
+    /**
+     * @brief 1 / b0 (Used for acceleration feedforward)
+     */
+    ctrl_gt b0_inv;
+    /**
+     * @brief Maximum output limit.
+     */
+    ctrl_gt out_max;
+    /**
+     * @brief Minimum output limit.
+     */
+    ctrl_gt out_min;
+    /**
+     * @brief Estimated system position (filtered feedback).
+     */
+    ctrl_gt z1;
+    /**
+     * @brief Estimated system velocity.
+     */
+    ctrl_gt z2;
+    /**
+     * @brief Estimated total disturbance EQUIVALENT input (z3 / b0).
+     */
+    ctrl_gt z3_u;
+    /**
+     * @brief Controller output from the previous step u(k-1).
+     */
+    ctrl_gt u_prev;
+    /**
+     * @brief Current controller output.
+     */
+    ctrl_gt out;
+} ctl_ladrc2_t;
+
+/**
+ * @brief Clears the internal observer states of the LADRC controller.
+ * @param[in,out] ladrc Ladrc2 instance.
+ */
+static inline void ctl_clear_ladrc2(ctl_ladrc2_t* ladrc)
+{
+    ladrc->z1 = 0.0f;
+    ladrc->z2 = 0.0f;
+    ladrc->z3_u = 0.0f;
+    ladrc->u_prev = 0.0f;
+    ladrc->out = 0.0f;
+}
+
+/**
+ * @brief Sets the output saturation limits.
+ * @param[in,out] ladrc Ladrc2 instance.
+ * @param[in] out_max Upper clamp in output units.
+ * @param[in] out_min Lower clamp in output units.
+ */
+static inline void ctl_set_ladrc2_limit(ctl_ladrc2_t* ladrc, ctrl_gt out_max, ctrl_gt out_min)
+{
+    ladrc->out_max = out_max;
+    ladrc->out_min = out_min;
+}
+
+/**
+ * @brief Pre-loads the observer states for bumpless transfer mode switching.
+ * @param[in,out] ladrc Ladrc2 instance.
+ * @param[in] current_pos Measured position.
+ * @param[in] current_vel Measured speed.
+ * @param[in] current_u Applied plant input used by the observer for this sample.
+ */
+static inline void ctl_set_ladrc2_states(ctl_ladrc2_t* ladrc,
+    ctrl_gt current_pos,
+    ctrl_gt current_vel,
+    ctrl_gt current_u)
+{
+    ladrc->z1 = current_pos;
+    ladrc->z2 = current_vel;
+    ladrc->u_prev = current_u;
+}
+
+/**
+ * @brief Executes one step of the 2nd-Order LADRC.
+ * @param[in,out] ladrc Pointer to the LADRC instance.
+ * @param[in] ref_pos The target position reference.
+ * @param[in] ref_vel The target velocity reference.
+ * @param[in] ref_acc The target acceleration feedforward.
+ * @param[in] fbk_pos The current actual POSITION feedback.
+ * @return ctrl_gt The calculated controller output.
+ */
+static inline ctrl_gt ctl_step_ladrc2(ctl_ladrc2_t* ladrc,
+    ctrl_gt ref_pos,
+    ctrl_gt ref_vel,
+    ctrl_gt ref_acc,
+    ctrl_gt fbk_pos)
+{
+    ctrl_gt e = ladrc->z1 - fbk_pos;
+    ctrl_gt z1_next = ladrc->z1 + (ladrc->h * ladrc->z2) - (ladrc->h_beta1 * e);
+    ctrl_gt z2_next = ladrc->z2 + (ladrc->h_b0 * (ladrc->z3_u + ladrc->u_prev)) - (ladrc->h_beta2 * e);
+    ctrl_gt z3_u_next = ladrc->z3_u - (ladrc->h_beta3_b0 * e);
+    ladrc->z1 = z1_next;
+    ladrc->z2 = z2_next;
+    ladrc->z3_u = z3_u_next;
+    ctrl_gt p_term = ladrc->kpp_b0 * (ref_pos - ladrc->z1);
+    ctrl_gt v_term = ladrc->kvp_b0 * (ref_vel - ladrc->z2);
+    ctrl_gt ff_term = ladrc->b0_inv * ref_acc;
+    ctrl_gt u = p_term + v_term + ff_term - ladrc->z3_u;
+    ladrc->out = saturation_static_inline(u, ladrc->out_max, ladrc->out_min);
+    ladrc->u_prev = ladrc->out;
+    return ladrc->out;
+}
+
+/**
+ * @brief Gets the estimated velocity (z2) from the observer.
+ * @param[in] ladrc Ladrc2 instance.
+ * @return Observer estimate of the first derivative.
+ */
+static inline ctrl_gt ctl_get_ladrc2_velocity(const ctl_ladrc2_t* ladrc)
+{
+    return ladrc->z2;
+}
+
+/**
+ * @brief Gets the estimated total disturbance in terms of input equivalent (PU).
+ * @param[in] ladrc Ladrc2 instance.
+ * @return Estimated disturbance referred to the input, in p.u.
+ */
+static inline ctrl_gt ctl_get_ladrc2_disturbance_pu(const ctl_ladrc2_t* ladrc)
+{
+    return ladrc->z3_u;
+}
+
+/**
+ * @brief Dynamically upgrades/updates the 2nd-order LADRC parameters seamlessly.
+ * @param[out] ladrc Pointer to the LADRC instance.
+ * @param[in] b0 Estimated system gain.
+ * @param[in] fc Controller bandwidth (Hz).
+ * @param[in] fo Observer bandwidth (Hz).
+ * @param[in] fs Controller execution frequency (Hz).
+ */
+static inline void ctl_upgrade_ladrc2(ctl_ladrc2_t* ladrc,
+    parameter_gt b0,
+    parameter_gt fc,
+    parameter_gt fo,
+    parameter_gt fs)
+{
+    parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+    parameter_gt b0_safe = b0;
+    if (b0 >= 0.0f && b0 < 1e-9f)
+        b0_safe = 1e-9f;
+    else if (b0 < 0.0f && b0 > -1e-9f)
+        b0_safe = -1e-9f;
+    parameter_gt h = 1.0f / fs_safe;
+    parameter_gt wc = 6.283185307179586476925286766559f * fc;
+    parameter_gt wo = 6.283185307179586476925286766559f * fo;
+    parameter_gt h_b0_phy = h * b0_safe;
+    parameter_gt h_beta1_phy = h * 3.0f * wo;
+    parameter_gt h_beta2_phy = h * 3.0f * (wo * wo);
+    parameter_gt h_beta3_b0_phy = h * (wo * wo * wo) / b0_safe;
+    parameter_gt kpp_b0_phy = (wc * wc) / b0_safe;
+    parameter_gt kvp_b0_phy = (2.0f * wc) / b0_safe;
+    parameter_gt b0_inv_phy = 1.0f / b0_safe;
+    ladrc->h = h;
+    ladrc->h_b0 = h_b0_phy;
+    ladrc->h_beta1 = h_beta1_phy;
+    ladrc->h_beta2 = h_beta2_phy;
+    ladrc->h_beta3_b0 = h_beta3_b0_phy;
+    ladrc->kpp_b0 = kpp_b0_phy;
+    ladrc->kvp_b0 = kvp_b0_phy;
+    ladrc->b0_inv = b0_inv_phy;
+}
+
+/**
+ * @brief Initializes the 2nd-order LADRC controller to safe defaults.
+ * @param[out] ladrc Ladrc2 instance.
+ * @param[in] b0 Estimated plant input gain.
+ * @param[in] fc Cutoff frequency in Hz.
+ * @param[in] fo Observer bandwidth in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
+static inline void ctl_init_ladrc2(ctl_ladrc2_t* ladrc,
+    parameter_gt b0,
+    parameter_gt fc,
+    parameter_gt fo,
+    parameter_gt fs)
+{
+    ladrc->out_max = 1.0f;
+    ladrc->out_min = -1.0f;
+    ctl_upgrade_ladrc2(ladrc, b0, fc, fo, fs);
+    ctl_clear_ladrc2(ladrc);
+}

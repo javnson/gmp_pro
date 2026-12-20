@@ -2,10 +2,54 @@
 /**
  * @file std_sil_dp_interface.h
  * @brief Defines the standard data interface for Software-in-the-Loop (SIL) simulation.
- * @details Float C profile of ctl/component/digital_power/basic/std_sil_dp_interface.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
+ * @details Standalone float C implementation derived from ctl/component/digital_power/basic/std_sil_dp_interface.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/basic/std_sil_dp_interface.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Packed command and diagnostic payload from controller to simulation host.
+ */
+typedef struct _tag_dp_sil_tx_buf
+{
+    /**
+     * @brief Master enable signal sent to the simulation.
+     */
+    float enable;
+    /**
+     * @brief Array of PWM compare register values.
+     */
+    uint32_t pwm_cmp[8];
+    /**
+     * @brief Array of Digital-to-Analog Converter output values.
+     */
+    uint32_t dac[8];
+    /**
+     * @brief Array of general-purpose monitoring variables.
+     */
+    float monitor[16];
+} dp_sil_tx_buf_t;
+
+/**
+ * @brief Packed measurement payload from simulation host to controller.
+ */
+typedef struct _tag_dp_sil_rx_buf
+{
+    /**
+     * @brief Simulation time provided by the host.
+     */
+    float time;
+    /**
+     * @brief Array of simulated Analog-to-Digital Converter results.
+     */
+    uint32_t adc_result[24];
+    /**
+     * @brief Array of simulated user panel inputs (e.g., knobs, switches).
+     */
+    float panel[16];
+    /**
+     * @brief Array of simulated digital inputs.
+     */
+    int32_t digital[8];
+} dp_sil_rx_buf_t;

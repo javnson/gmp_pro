@@ -2,10 +2,56 @@
 /**
  * @file gmp_standard_interface.h
  * @brief Defines a universal standard interface for GMP-based controllers.
- * @details Float C profile of ctl/component/interface/gmp_standard_interface.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
+ * @details Standalone float C implementation derived from ctl/component/interface/gmp_standard_interface.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/gmp_standard_interface.h>
+#include "../detail/control_math.h"
+
+/**
+ * @brief Data structure for the controller's transmission (Tx) port.
+ * @details This structure holds all data that the controller sends to the outside world.
+ */
+typedef struct _tag_std_ctrl_tx_port
+{
+    /**
+     * @brief Controller enable status output.
+     */
+    float enable;
+    /**
+     * @brief Array for PWM channel outputs (e.g., raw timer values).
+     */
+    uint32_t pwm_channel[24];
+    /**
+     * @brief Array for general-purpose digital or analog data outputs.
+     */
+    float dout[24];
+    /**
+     * @brief Array for monitoring internal controller variables.
+     */
+    float monitor_port[24];
+} ctl_std_tx_port_t;
+
+/**
+ * @brief Data structure for the controller's reception (Rx) port.
+ * @details This structure holds all data that the controller receives from the outside world.
+ */
+typedef struct _tag_std_ctrl_rx_port
+{
+    /**
+     * @brief Current system time or simulation time, typically in seconds.
+     */
+    float time;
+    /**
+     * @brief Array for raw ADC channel inputs.
+     */
+    uint32_t adc_channel[24];
+    /**
+     * @brief Array for general-purpose digital or analog data inputs.
+     */
+    float din[24];
+    /**
+     * @brief Array for other processed sensor data or external commands.
+     */
+    float sensor_port[24];
+} ctl_std_rx_port_t;

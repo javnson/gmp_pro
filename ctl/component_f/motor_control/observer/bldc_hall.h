@@ -2,12 +2,307 @@
 /**
  * @file bldc_hall.h
  * @brief Implements a Hall Sensor-based Rotor Position Estimator & Interpolator.
- * @details Float C profile of ctl/component/motor_control/observer/bldc_hall.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_hall_obs(), ctl_clear_pmsm_hall_obs(), ctl_enable_pmsm_hall_obs()
- * @see ctl_disable_pmsm_hall_obs(), ctl_get_hall_state(), ctl_step_pmsm_hall_obs()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/observer/bldc_hall.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/observer/bldc_hall.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Initialization structure for the Hall Observer.
+ */
+typedef struct _tag_pmsm_hall_obs_init_t
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Base Electrical Angular Velocity (rad/s).
+     */
+    parameter_gt w_base;
+    /**
+     * @brief Installation offset of the Hall sensors (Electrical Degrees).
+     */
+    parameter_gt hall_offset_deg;
+    /**
+     * @brief Cutoff frequency for the speed estimation low-pass filter (Hz).
+     */
+    parameter_gt filter_bw_hz;
+    /**
+     * @brief Time without Hall edges before speed is forced to 0 (ms).
+     */
+    parameter_gt timeout_ms;
+} ctl_pmsm_hall_obs_init_t;
+
+/**
+ * @brief Main state structure for the Hall Observer.
+ */
+typedef struct _tag_pmsm_hall_obs_t
+{
+    /**
+     * @brief Interpolated and clamped electrical position (PU).
+     */
+    rotation_ift pos_out;
+    /**
+     * @brief Filtered estimated speed (PU).
+     */
+    velocity_ift spd_out;
+    /**
+     * @brief Low-pass filter for the calculated edge-to-edge speed.
+     */
+    ctl_filter_IIR1_t filter_spd;
+    /**
+     * @brief Previous 3-bit Hall state (1-6).
+     */
+    byte_gt prev_hall_state;
+    /**
+     * @brief Number of ISR ticks elapsed since the last Hall edge.
+     */
+    time_gt edge_tick_cnt;
+    /**
+     * @brief Filtered estimated speed (PU).
+     */
+    ctrl_gt spd_est_pu;
+    /**
+     * @brief Purely integrated angle before clamping (PU).
+     */
+    ctrl_gt theta_interp_pu;
+    /**
+     * @brief Scale factor: converts 1/tick to PU speed. @f$ \frac{1/6}{T_s \cdot f_{base}} @f$.
+     */
+    ctrl_gt sf_speed_calc;
+    /**
+     * @brief Scale factor: integrates PU speed to PU angle. @f$ f_{base} \cdot T_s @f$.
+     */
+    ctrl_gt sf_w_to_angle;
+    /**
+     * @brief Installation offset mapped to PU.
+     */
+    ctrl_gt hall_offset_pu;
+    /**
+     * @brief Max ticks allowed before speed is assumed zero.
+     */
+    time_gt timeout_ticks;
+    /**
+     * @brief Master enable flag.
+     */
+    fast_gt flag_enable;
+} ctl_pmsm_hall_obs_t;
+
+/**
+ * @brief Internal data for HALL CENTER ANGLE PU.
+ */
+static const ctrl_gt HALL_CENTER_ANGLE_PU[8] = {0.0f,
+    ((float)((float)(11.0f / 12.0f))),
+    ((float)((float)(7.0f / 12.0f))),
+    ((float)((float)(9.0f / 12.0f))),
+    ((float)((float)(3.0f / 12.0f))),
+    ((float)((float)(1.0f / 12.0f))),
+    ((float)((float)(5.0f / 12.0f))),
+    0.0f};
+
+/**
+ * @brief Internal data for HALL DIR MAP.
+ */
+static const fast_gt HALL_DIR_MAP[64] = {0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    -1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    -1,
+    0,
+    0,
+    1,
+    -1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    -1,
+    1,
+    0,
+    0,
+    -1,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    -1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0};
+
+/**
+ * @brief Safely clears internal states and timers.
+ * @param[in,out] obs PMSM hall observer instance.
+ */
+static inline void ctl_clear_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs)
+{
+    obs->prev_hall_state = 0;
+    obs->edge_tick_cnt = 0;
+    obs->spd_est_pu = 0.0f;
+    obs->theta_interp_pu = 0.0f;
+    ctl_clear_filter_iir1(&obs->filter_spd);
+    obs->pos_out.elec_position = 0.0f;
+    obs->spd_out.speed = 0.0f;
+}
+
+/**
+ * @brief Enable the PMSM hall observer.
+ * @param[in,out] obs PMSM hall observer instance.
+ */
+static inline void ctl_enable_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs)
+{
+    obs->flag_enable = 1;
+}
+
+/**
+ * @brief Disable the PMSM hall observer.
+ * @param[in,out] obs PMSM hall observer instance.
+ */
+static inline void ctl_disable_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs)
+{
+    obs->flag_enable = 0;
+}
+
+/**
+ * @brief Helper: Reconstructs the 1-6 integer state from raw A, B, C signals.
+ * @details Signal C is MSB, A is LSB.
+ * Example: A=1, B=0, C=1 -> State 5 (101).
+ * @param[in] a Raw Hall A signal (0 or 1).
+ * @param[in] b Raw Hall B signal (0 or 1).
+ * @param[in] c Raw Hall C signal (0 or 1).
+ * @return byte_gt State from 1 to 6. Returns 0 or 7 on hardware fault.
+ */
+static inline byte_gt ctl_get_hall_state(byte_gt a, byte_gt b, byte_gt c)
+{
+    return (byte_gt)((c << 2) | (b << 1) | a);
+}
+
+/**
+ * @brief Initializes the Hall Observer and calculates scale factors.
+ * @param[out] obs PMSM hall observer instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs, const ctl_pmsm_hall_obs_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs > 1.0e-12f) ? init->fs : (10000.0f);
+    parameter_gt f_base = init->w_base / 6.283185307179586476925286766559f;
+    parameter_gt Ts = 1.0f / fs_safe;
+    parameter_gt sf_spd = (1.0f / 6.0f) / (Ts * f_base);
+    parameter_gt sf_w_to_angle = f_base * Ts;
+    parameter_gt hall_offset_pu = init->hall_offset_deg / 360.0f;
+    obs->sf_speed_calc = sf_spd;
+    obs->sf_w_to_angle = sf_w_to_angle;
+    obs->hall_offset_pu = hall_offset_pu;
+    obs->timeout_ticks = (time_gt)(init->timeout_ms * fs_safe / 1000.0f);
+    ctl_init_filter_iir1_lpf(&obs->filter_spd, fs_safe, init->filter_bw_hz);
+    ctl_clear_pmsm_hall_obs(obs);
+    ctl_disable_pmsm_hall_obs(obs);
+}
+
+/**
+ * @brief Executes one high-frequency step of the Hall Observer.
+ * @details Detects Hall edges to calculate speed, interpolates the angle,
+ * and rigorously clamps the output to the current physical 60-degree sector.
+ * @param[in,out] obs Pointer to the Hall Observer instance.
+ * @param[in] hall_state Current 3-bit Hall state (1-6) generated by `ctl_get_hall_state`.
+ */
+static inline void ctl_step_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs, byte_gt hall_state)
+{
+    if (!obs->flag_enable)
+        return;
+    if (hall_state == 0 || hall_state == 7)
+        return;
+    if (hall_state != obs->prev_hall_state)
+    {
+        byte_gt trans_idx = (byte_gt)((obs->prev_hall_state << 3) | hall_state);
+        fast_gt dir = HALL_DIR_MAP[trans_idx];
+        if (dir != 0 && obs->edge_tick_cnt > 0)
+        {
+            ctrl_gt raw_spd_pu = obs->sf_speed_calc / ((float)obs->edge_tick_cnt);
+            if (dir < 0)
+                raw_spd_pu = -raw_spd_pu;
+            obs->spd_est_pu = ctl_step_filter_iir1(&obs->filter_spd, raw_spd_pu);
+            ctrl_gt center_curr = HALL_CENTER_ANGLE_PU[hall_state];
+            ctrl_gt margin = 1.0f / 12.0f;
+            if (dir > 0)
+            {
+                obs->theta_interp_pu = center_curr - margin;
+            }
+            else
+            {
+                obs->theta_interp_pu = center_curr + margin;
+            }
+            obs->theta_interp_pu = obs->theta_interp_pu - ((int32_t)obs->theta_interp_pu);
+        }
+        else if (obs->prev_hall_state == 0)
+        {
+            obs->theta_interp_pu = HALL_CENTER_ANGLE_PU[hall_state];
+        }
+        obs->prev_hall_state = hall_state;
+        obs->edge_tick_cnt = 0;
+    }
+    else
+    {
+        obs->edge_tick_cnt++;
+        obs->theta_interp_pu += obs->spd_est_pu * obs->sf_w_to_angle;
+        obs->theta_interp_pu = obs->theta_interp_pu - ((int32_t)obs->theta_interp_pu);
+        if (obs->edge_tick_cnt > obs->timeout_ticks)
+        {
+            obs->spd_est_pu = 0.0f;
+            ctl_clear_filter_iir1(&obs->filter_spd);
+        }
+    }
+    ctrl_gt center_pu = HALL_CENTER_ANGLE_PU[hall_state];
+    ctrl_gt err_from_center = obs->theta_interp_pu - center_pu;
+    if (err_from_center > 0.5f)
+        err_from_center -= 1.0f;
+    if (err_from_center < -0.5f)
+        err_from_center += 1.0f;
+    ctrl_gt margin = 1.0f / 12.0f;
+    err_from_center = saturation_static_inline(err_from_center, margin, -margin);
+    obs->pos_out.elec_position = (center_pu + err_from_center + obs->hall_offset_pu) -
+                                 ((int32_t)(center_pu + err_from_center + obs->hall_offset_pu));
+    obs->spd_out.speed = obs->spd_est_pu;
+}

@@ -2,12 +2,97 @@
 /**
  * @file slope_limiter.h
  * @brief Provides a discrete slope limiter (rate limiter).
- * @details Float C profile of ctl/component/intrinsic/basic/slope_limiter.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_slope_limiter(), ctl_step_slope_limiter(), ctl_set_slope_limiter_slopes()
- * @see ctl_set_slope_limiter_current(), ctl_clear_slope_limiter()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/basic/slope_limiter.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/basic/slope_limiter.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for the slope limiter.
+ */
+typedef struct _tag_slope_limiter_t
+{
+    /**
+     * @brief The current, rate-limited output value.
+     */
+    ctrl_gt out;
+    /**
+     * @brief The maximum allowed increase per step.
+     */
+    ctrl_gt slope_max;
+    /**
+     * @brief The maximum allowed decrease per step (a negative value).
+     */
+    ctrl_gt slope_min;
+} ctl_slope_limiter_t;
+
+/**
+ * @brief Executes one step of the slope limiter.
+ * @details Calculates the difference between the input and the current output,
+ * limits this change by the configured slopes, and applies the limited change
+ * to the output.
+ * @param[in,out] obj Pointer to the slope limiter instance.
+ * @param[in] input The target value for the output.
+ * @return ctrl_gt The new, rate-limited output value.
+ */
+static inline ctrl_gt ctl_step_slope_limiter(ctl_slope_limiter_t* obj, ctrl_gt input)
+{
+    ctrl_gt delta = input - obj->out;
+    delta = saturation_static_inline(delta, obj->slope_max, obj->slope_min);
+    obj->out = obj->out + delta;
+    return obj->out;
+}
+
+/**
+ * @brief Sets new slope limits for the module.
+ * @param[out] obj Pointer to the slope limiter instance.
+ * @param[in] slope_max The new maximum positive rate of change per step.
+ * @param[in] slope_min The new maximum negative rate of change per step.
+ */
+static inline void ctl_set_slope_limiter_slopes(ctl_slope_limiter_t* obj, ctrl_gt slope_max, ctrl_gt slope_min)
+{
+    obj->slope_max = slope_max;
+    obj->slope_min = slope_min;
+}
+
+/**
+ * @brief Sets the current output value of the limiter directly.
+ * @details This function bypasses the slope limit and forces the output to a
+ * specific value. Useful for initialization or re-synchronization.
+ * @param[out] obj Pointer to the slope limiter instance.
+ * @param[in] current The value to which the output should be set.
+ */
+static inline void ctl_set_slope_limiter_current(ctl_slope_limiter_t* obj, ctrl_gt current)
+{
+    obj->out = current;
+}
+
+/**
+ * @brief Clears the output of the slope limiter.
+ * @details Resets the output value to 0.
+ * @param[out] obj Pointer to the slope limiter instance.
+ */
+static inline void ctl_clear_slope_limiter(ctl_slope_limiter_t* obj)
+{
+    obj->out = 0;
+}
+
+/**
+ * @brief Initializes the slope limiter module.
+ * @param[out] obj Pointer to the slope limiter instance.
+ * @param[in] slope_max The maximum positive rate of change (e.g., units/sec).
+ * @param[in] slope_min The maximum negative rate of change (e.g., -units/sec).
+ * @param[in] fs The sampling frequency (Hz) at which this module will be called.
+ */
+static inline void ctl_init_slope_limiter(ctl_slope_limiter_t* obj,
+    parameter_gt slope_max,
+    parameter_gt slope_min,
+    parameter_gt fs)
+{
+    assert(slope_min < slope_max);
+    assert(fs > 0.0f);
+    obj->slope_min = slope_min / fs;
+    obj->slope_max = slope_max / fs;
+    obj->out = 0.0f;
+}

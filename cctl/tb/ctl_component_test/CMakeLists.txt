@@ -46,28 +46,45 @@ function(register_family family)
         add_test(NAME ${backend}_${name} COMMAND bench_${backend} ${name})
         set_tests_properties(${backend}_${name} PROPERTIES LABELS "${family};${backend}")
         if(backend STREQUAL component_f)
-            add_test(NAME same_float_${name}
+            set(comparison same_float)
+            if(name MATCHES "^(quad_sensor|lvfb|pmsm_preset)$")
+                set(comparison preset_ulp)
+            endif()
+            add_test(NAME ${comparison}_${name}
                 COMMAND "${CMAKE_COMMAND}"
                     "-DREFERENCE=$<TARGET_FILE:bench_ctl_float>"
                     "-DCANDIDATE=$<TARGET_FILE:bench_component_f>"
-                    "-DCASE=${name}"
+                    "-DCASE=${name}" "-DMODE=${comparison}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/compare_float.cmake")
-            set_tests_properties(same_float_${name} PROPERTIES LABELS "${family};same_float")
+            set_tests_properties(${comparison}_${name} PROPERTIES LABELS "${family};${comparison}")
         endif()
     endforeach()
 endfunction()
 
+# Only the published headers are visible to standalone C tests. A changed
+# file list selects a fresh mirror, so a removed dependency cannot survive
+# from a previous build. configure_file tracks edits to individual headers.
+file(GLOB_RECURSE standalone_headers CONFIGURE_DEPENDS RELATIVE "${GMP_ROOT}"
+    "${GMP_ROOT}/ctl/component_f/*.h" "${GMP_ROOT}/ctl/component_f/*.H")
+string(SHA256 inventory "${standalone_headers}")
+string(SUBSTRING "${inventory}" 0 12 inventory)
+set(standalone_root "${CMAKE_CURRENT_BINARY_DIR}/standalone/${inventory}")
+foreach(header IN LISTS standalone_headers)
+    configure_file("${GMP_ROOT}/${header}" "${standalone_root}/${header}" COPYONLY)
+endforeach()
+
 # The three C variants have identical symbol names, so each needs its own executable.
 foreach(backend IN ITEMS ctl_float ctl_double component_f)
-    add_executable(bench_${backend} main.cpp native.c native_pmsm.c ${ctl_sources})
+    add_executable(bench_${backend} main.cpp native.c native_pmsm.c)
     target_link_libraries(bench_${backend} PRIVATE ctl_component_templates)
     target_compile_features(bench_${backend} PRIVATE c_std_11 cxx_std_17)
-    target_compile_definitions(bench_${backend} PRIVATE GMP_CTL_PORTABLE)
-    target_include_directories(bench_${backend} PRIVATE "${GMP_ROOT}")
     if(backend STREQUAL component_f)
         target_compile_definitions(bench_${backend} PRIVATE BENCH_COMPONENT_F)
-        target_include_directories(bench_${backend} BEFORE PRIVATE "${GMP_ROOT}/ctl/component_f")
+        target_include_directories(bench_${backend} PRIVATE "${standalone_root}")
     else()
+        target_sources(bench_${backend} PRIVATE ${ctl_sources})
+        target_compile_definitions(bench_${backend} PRIVATE GMP_CTL_PORTABLE)
+        target_include_directories(bench_${backend} PRIVATE "${GMP_ROOT}")
         target_include_directories(bench_${backend} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/config")
         if(backend STREQUAL ctl_double)
             target_compile_definitions(bench_${backend} PRIVATE BENCH_DOUBLE)
@@ -103,21 +120,35 @@ set(hosted_sources
     ctl/component/intrinsic/basic/src/ctl_divider.c
 )
 list(TRANSFORM hosted_sources PREPEND "${GMP_ROOT}/")
-foreach(backend IN ITEMS ctl_float component_f)
-    set(target scope_${backend})
-    add_executable(${target} hosted/scope.cpp hosted/native_scope.c ${hosted_sources})
-    target_compile_features(${target} PRIVATE c_std_11 cxx_std_17)
-    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/hosted" "${GMP_ROOT}")
-    if(backend STREQUAL component_f)
-        target_compile_definitions(${target} PRIVATE BENCH_COMPONENT_F)
-    endif()
+add_executable(scope_ctl_float hosted/scope.cpp hosted/native_scope.c ${hosted_sources})
+target_compile_features(scope_ctl_float PRIVATE c_std_11 cxx_std_17)
+target_include_directories(scope_ctl_float PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/hosted" "${GMP_ROOT}")
+if(MSVC)
+    target_compile_options(scope_ctl_float PRIVATE /utf-8)
+else()
+    target_link_libraries(scope_ctl_float PRIVATE m)
+endif()
+add_test(NAME scope_ctl_float_dsa_dl_scope COMMAND scope_ctl_float)
+set_tests_properties(scope_ctl_float_dsa_dl_scope PROPERTIES LABELS "dsa;hosted;ctl_float")
+
+add_executable(fir_component_f standalone_fir.c)
+target_compile_features(fir_component_f PRIVATE c_std_99)
+target_include_directories(fir_component_f PRIVATE "${standalone_root}/ctl/component_f")
+add_test(NAME standalone_fir COMMAND fir_component_f)
+set_tests_properties(standalone_fir PROPERTIES LABELS "intrinsic;standalone;component_f")
+
+add_executable(scope_component_f standalone_scope.c)
+target_compile_features(scope_component_f PRIVATE c_std_99)
+target_include_directories(scope_component_f PRIVATE "${standalone_root}/ctl/component_f")
+add_test(NAME scope_component_f_dsa_dl_scope COMMAND scope_component_f)
+set_tests_properties(scope_component_f_dsa_dl_scope PROPERTIES LABELS "dsa;standalone;component_f")
+
+foreach(consumer IN ITEMS fir_component_f scope_component_f)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /utf-8)
+        target_compile_options(${consumer} PRIVATE /utf-8)
     else()
-        target_link_libraries(${target} PRIVATE m)
+        target_link_libraries(${consumer} PRIVATE m)
     endif()
-    add_test(NAME ${target}_dsa_dl_scope COMMAND ${target})
-    set_tests_properties(${target}_dsa_dl_scope PROPERTIES LABELS "dsa;hosted;${backend}")
 endforeach()
 
 foreach(name IN ITEMS numeric objects)

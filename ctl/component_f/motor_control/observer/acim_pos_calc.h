@@ -2,12 +2,195 @@
 /**
  * @file acim_pos_calc.h
  * @brief Implements the rotor-flux position and slip calculator for sensored ACIM IFOC.
- * @details Float C profile of ctl/component/motor_control/observer/acim_pos_calc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_im_pos_calc(), ctl_init_im_pos_calc_consultant(), ctl_clear_im_pos_calc()
- * @see ctl_enable_im_pos_calc(), ctl_disable_im_pos_calc(), ctl_step_im_pos_calc()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/observer/acim_pos_calc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/observer/acim_pos_calc.h>
+#include "../../detail/control_math.h"
+#include "../consultant/acim_consultant.h"
+#include "../consultant/pu_consultant.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Raw initialization structure for the IM Position Calculator.
+ */
+typedef struct _tag_im_pos_calc_init_t
+{
+    /**
+     * @brief Exact LPF constant: @f$ 1-e^{-T_s/\tau_r} @f$.
+     */
+    parameter_gt sf_lpf_kr;
+    /**
+     * @brief Slip calculation constant: @f$ 1 / (\tau_r \cdot \Omega_{base}) @f$.
+     */
+    parameter_gt sf_slip_const;
+    /**
+     * @brief Ratio converting PU mechanical speed to PU electrical speed.
+     */
+    parameter_gt sf_mech_to_elec;
+    /**
+     * @brief Integration constant: @f$ \Omega_{base} T_s / 2\pi @f$.
+     */
+    parameter_gt sf_w_to_angle;
+    /**
+     * @brief Minimum magnetizing current threshold to prevent div-by-zero.
+     */
+    parameter_gt i_md_min_limit_pu;
+} ctl_im_pos_calc_init_t;
+
+/**
+ * @brief Main state structure for the IM IFOC Position Calculator.
+ */
+typedef struct _tag_im_pos_calc_t
+{
+    /**
+     * @brief Synchronous rotor-flux position; never the mechanical rotor position.
+     */
+    rotation_ift enc_out;
+    /**
+     * @brief Synchronous electrical speed in PU, paired with `enc_out`.
+     */
+    velocity_ift sync_spd_out;
+    /**
+     * @brief Calculated motor slip speed (PU).
+     */
+    ctrl_gt w_slip_pu;
+    /**
+     * @brief Calculated stator electrical (synchronous) frequency (PU).
+     */
+    ctrl_gt w_sync_pu;
+    /**
+     * @brief Estimated d-axis magnetizing current (PU).
+     */
+    ctrl_gt i_md_pu;
+    /**
+     * @brief Sf LPF kr.
+     */
+    ctrl_gt sf_lpf_kr;
+    /**
+     * @brief Sf slip const.
+     */
+    ctrl_gt sf_slip_const;
+    /**
+     * @brief Sf mechanical to elec.
+     */
+    ctrl_gt sf_mech_to_elec;
+    /**
+     * @brief Sf w to angle.
+     */
+    ctrl_gt sf_w_to_angle;
+    /**
+     * @brief I md minimum limit.
+     */
+    ctrl_gt i_md_min_limit;
+    /**
+     * @brief Nonzero when enable is active.
+     */
+    fast_gt flag_enable;
+} ctl_im_pos_calc_t;
+
+/**
+ * @brief Safely clears all internal integrators and angle states.
+ * @param[in,out] calc IM position calculation instance.
+ */
+static inline void ctl_clear_im_pos_calc(ctl_im_pos_calc_t* calc)
+{
+    calc->i_md_pu = 0.0f;
+    calc->w_slip_pu = 0.0f;
+    calc->w_sync_pu = 0.0f;
+    calc->sync_spd_out.speed = 0.0f;
+    calc->enc_out.elec_position = 0.0f;
+}
+
+/**
+ * @brief Enable the IM position calculation.
+ * @param[in,out] calc IM position calculation instance.
+ */
+static inline void ctl_enable_im_pos_calc(ctl_im_pos_calc_t* calc)
+{
+    calc->flag_enable = 1;
+}
+
+/**
+ * @brief Disable the IM position calculation.
+ * @param[in,out] calc IM position calculation instance.
+ */
+static inline void ctl_disable_im_pos_calc(ctl_im_pos_calc_t* calc)
+{
+    calc->flag_enable = 0;
+}
+
+/**
+ * @brief Executes one high-frequency step of the IFOC Slip and Angle calculation.
+ * @param[in,out] calc Pointer to the calculator instance.
+ * @param[in] i_sd Measured d-axis stator current (PU).
+ * @param[in] i_sq q-axis stator current (PU). A limited reference
+ *                              may be used by IFOC to reduce slip-angle noise;
+ *                              measured current is preferred for diagnostics.
+ * @param[in] omega_mech_pu Measured mechanical rotor speed from encoder (PU).
+ * @return The newly calculated electrical synchronous angle (PU).
+ */
+static inline ctrl_gt ctl_step_im_pos_calc(ctl_im_pos_calc_t* calc, ctrl_gt i_sd, ctrl_gt i_sq, ctrl_gt omega_mech_pu)
+{
+    if (!calc->flag_enable)
+        return calc->enc_out.elec_position;
+    calc->i_md_pu += calc->sf_lpf_kr * (i_sd - calc->i_md_pu);
+    ctrl_gt abs_imd = (calc->i_md_pu > 0.0f) ? calc->i_md_pu : -calc->i_md_pu;
+    if (abs_imd < calc->i_md_min_limit)
+    {
+        calc->w_slip_pu = 0.0f;
+    }
+    else
+    {
+        calc->w_slip_pu = calc->sf_slip_const * (i_sq / calc->i_md_pu);
+    }
+    ctrl_gt w_r_elec = omega_mech_pu * calc->sf_mech_to_elec;
+    calc->w_sync_pu = w_r_elec + calc->w_slip_pu;
+    calc->sync_spd_out.speed = calc->w_sync_pu;
+    calc->enc_out.elec_position += calc->w_sync_pu * calc->sf_w_to_angle;
+    calc->enc_out.elec_position = calc->enc_out.elec_position - ((int32_t)calc->enc_out.elec_position);
+    return calc->enc_out.elec_position;
+}
+
+/**
+ * @brief Core initialization function using explicit scale factors.
+ * @param[out] calc Pointer to the calculator instance.
+ * @param[in] init Pointer to the raw initialization structure.
+ */
+static inline void ctl_init_im_pos_calc(ctl_im_pos_calc_t* calc, const ctl_im_pos_calc_init_t* init)
+{
+    calc->sf_lpf_kr = init->sf_lpf_kr;
+    calc->sf_slip_const = init->sf_slip_const;
+    calc->sf_mech_to_elec = init->sf_mech_to_elec;
+    calc->sf_w_to_angle = init->sf_w_to_angle;
+    parameter_gt lim = (init->i_md_min_limit_pu > 1e-4f) ? init->i_md_min_limit_pu : 0.01f;
+    calc->i_md_min_limit = lim;
+    ctl_clear_im_pos_calc(calc);
+    ctl_disable_im_pos_calc(calc);
+}
+
+/**
+ * @brief Advanced initialization function utilizing the IM Consultant models.
+ * @details Automatically calculates slip constants and integrators based on the
+ * rotor time constant (@f$ \tau_r @f$) and PU base values.
+ * @param[out] calc Pointer to the calculator instance.
+ * @param[in] motor Pointer to the IM physical model consultant.
+ * @param[in] pu Pointer to the Per-Unit base model consultant.
+ * @param[in] fs Controller execution frequency (Hz).
+ */
+static inline void ctl_init_im_pos_calc_consultant(ctl_im_pos_calc_t* calc,
+    const ctl_consultant_im_t* motor,
+    const ctl_consultant_pu_im_t* pu,
+    parameter_gt fs)
+{
+    ctl_im_pos_calc_init_t bare_init;
+    parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+    parameter_gt Ts = 1.0f / fs_safe;
+    parameter_gt tau_r = motor->tau_r;
+    bare_init.sf_lpf_kr = 1.0f - expf(-Ts / tau_r);
+    bare_init.sf_slip_const = 1.0f / (tau_r * pu->W_base);
+    bare_init.sf_mech_to_elec = 1.0f;
+    bare_init.sf_w_to_angle = (pu->W_base * Ts) / 6.283185307179586476925286766559f;
+    bare_init.i_md_min_limit_pu = 0.05f;
+    ctl_init_im_pos_calc(calc, &bare_init);
+}

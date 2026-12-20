@@ -2,12 +2,182 @@
 /**
  * @file ipm_fw_distributor.h
  * @brief Fixed-angle IPM current distribution with voltage feedback.
- * @details Float C profile of ctl/component/motor_control/distributor/ipm_fw_distributor.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_const_distributor(), ctl_clear_const_distributor(), ctl_step_const_distributor()
- * @see ctl_get_const_distributor_id_ref(), ctl_get_const_distributor_iq_ref()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/distributor/ipm_fw_distributor.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/distributor/ipm_fw_distributor.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+
+/**
+ * @brief Initialization parameters for the Constant Angle Current Distributor.
+ * @details Use the controller parameter type for offline gains, limits and base values.
+ */
+typedef struct _tag_const_distributor_init
+{
+    /**
+     * @brief Control loop execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Absolute voltage limit for FW intervention (V).
+     */
+    parameter_gt v_lim;
+    /**
+     * @brief Base voltage for per-unit conversion (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Series proportional gain in radians per pu voltage error.
+     */
+    parameter_gt kp_fw;
+    /**
+     * @brief Series integral rate in inverse seconds.
+     */
+    parameter_gt ki_fw;
+    /**
+     * @brief Upper bound on the total electrical angle in radians.
+     */
+    parameter_gt alpha_lim_fw;
+    /**
+     * @brief Electrical angle for nonnegative signed current (rad).
+     */
+    parameter_gt alpha_const;
+    /**
+     * @brief Electrical angle for negative signed current (rad).
+     */
+    parameter_gt alpha_neg_torque;
+} ipm_fw_distributor_init_t;
+
+/**
+ * @brief Main structure for the Constant Angle Distributor real-time execution.
+ * @details Retains only internal states, configuration, and outputs.
+ */
+typedef struct _tag_const_distributor
+{
+    /**
+     * @brief Direct-axis reference (pu).
+     */
+    ctrl_gt id;
+    /**
+     * @brief Quadrature-axis reference (pu).
+     */
+    ctrl_gt iq;
+    /**
+     * @brief Applied d-to-q electrical angle in radians.
+     */
+    ctrl_gt alpha_out;
+    /**
+     * @brief Per-unit voltage limit for FW triggering.
+     */
+    ctrl_gt vs_limit;
+    /**
+     * @brief Upper bound on the total electrical angle in radians.
+     */
+    ctrl_gt alpha_lim_fw;
+    /**
+     * @brief Electrical angle for nonnegative signed current (rad).
+     */
+    ctrl_gt alpha_const;
+    /**
+     * @brief Electrical angle for negative signed current (rad).
+     */
+    ctrl_gt alpha_neg_torque;
+    /**
+     * @brief Flag to enable (1) or disable (0) Field Weakening.
+     */
+    fast_gt flag_enable_fw;
+    /**
+     * @brief PID controller for Field Weakening.
+     */
+    ctl_pid_t fw_pid;
+} ipm_fw_distributor_t;
+
+/**
+ * @brief Zero the current outputs, angle telemetry and PI memory.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The enable flag, gains and configured limits are preserved.
+ */
+static inline void ctl_clear_const_distributor(ipm_fw_distributor_t* dist)
+{
+    dist->id = 0.0f;
+    dist->iq = 0.0f;
+    dist->alpha_out = 0.0f;
+    ctl_clear_pid(&dist->fw_pid);
+}
+
+/**
+ * @brief Resolve a signed current request into the rotor d-q frame.
+ * @details Call once per sample at fs Hz. The selected d-to-q angle is in electrical radians. The signed
+ * current multiplies both trigonometric components. An angle of pi/2 therefore gives zero d current for
+ * either sign of the request.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
+ * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
+ * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
+ * @post Read the updated d and q references from dist.
+ */
+static inline void ctl_step_const_distributor(ipm_fw_distributor_t* dist, ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
+{
+    ctrl_gt alpha_base;
+    if (im < 0.0f)
+    {
+        alpha_base = dist->alpha_neg_torque;
+    }
+    else
+    {
+        alpha_base = dist->alpha_const;
+    }
+    ctrl_gt delta_alpha = 0.0f;
+    if (dist->flag_enable_fw)
+    {
+        ctrl_gt u_sq = (ud * ud) + (uq * uq);
+        ctrl_gt u_amp = sqrtf(u_sq);
+        ctrl_gt fw_err = u_amp - dist->vs_limit;
+        delta_alpha = ctl_step_pid_ser(&dist->fw_pid, fw_err);
+    }
+    dist->alpha_out = saturation_static_inline(alpha_base + delta_alpha, dist->alpha_lim_fw, 0.0f);
+    dist->id = im * cosf(6.283185307179586476925286766559f * (dist->alpha_out * 0.159154943091895335768883763373f));
+    dist->iq = im * sinf(6.283185307179586476925286766559f * (dist->alpha_out * 0.159154943091895335768883763373f));
+}
+
+/**
+ * @brief Read the most recent d-axis reference without advancing the PI.
+ * @param[in] dist Initialized current distributor.
+ * @return Signed rotor d-axis current reference in pu.
+ */
+static inline ctrl_gt ctl_get_const_distributor_id_ref(const ipm_fw_distributor_t* dist)
+{
+    return dist->id;
+}
+
+/**
+ * @brief Read the most recent q-axis reference without advancing the PI.
+ * @param[in] dist Initialized current distributor.
+ * @return Signed rotor q-axis current reference in pu.
+ */
+static inline ctrl_gt ctl_get_const_distributor_iq_ref(const ipm_fw_distributor_t* dist)
+{
+    return dist->iq;
+}
+
+/**
+ * @brief Initialize the current distributor and reset its PI state.
+ * @details Field weakening starts enabled. Both the PI correction and total angle are bounded by alpha_lim_fw
+ * in radians.
+ * @param[out] dist Distributor storage for one motor.
+ * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
+ * @post The initialized distributor is ready for periodic calls.
+ */
+static inline void ctl_init_const_distributor(ipm_fw_distributor_t* dist, const ipm_fw_distributor_init_t* init)
+{
+    dist->vs_limit = init->v_base > 1e-6f ? (init->v_lim / init->v_base) : 0.0f;
+    dist->alpha_lim_fw = init->alpha_lim_fw;
+    dist->alpha_const = init->alpha_const;
+    dist->alpha_neg_torque = init->alpha_neg_torque;
+    dist->flag_enable_fw = 1;
+    ctl_init_pid(&dist->fw_pid, init->kp_fw, init->ki_fw, 0.0f, init->fs);
+    ctl_set_pid_limit(&dist->fw_pid, dist->alpha_lim_fw, 0.0f);
+    ctl_set_pid_int_limit(&dist->fw_pid, dist->alpha_lim_fw, 0.0f);
+    ctl_clear_const_distributor(dist);
+}

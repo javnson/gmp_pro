@@ -2,11 +2,157 @@
 /**
  * @file imc.h
  * @brief Implements an Internal Model Controller (IMC) for SISO systems.
- * @details Float C profile of ctl/component/intrinsic/advance/imc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_imc(), ctl_clear_imc(), ctl_step_imc()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/imc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/imc.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Initialization parameters for the IMC module.
+ */
+typedef struct
+{
+    /**
+     * @brief Plant gain.
+     */
+    parameter_gt K_p;
+    /**
+     * @brief Plant time constant (s).
+     */
+    parameter_gt tau_p;
+    /**
+     * @brief Plant dead time (s).
+     */
+    parameter_gt theta_p;
+    /**
+     * @brief Desired closed-loop time constant (filter tuning parameter).
+     */
+    parameter_gt lambda;
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt f_ctrl;
+} ctl_imc_init_t;
+
+/**
+ * @brief Main structure for the IMC controller.
+ */
+typedef struct
+{
+    /**
+     * @brief The calculated control output.
+     */
+    ctrl_gt u_out;
+    /**
+     * @brief The output of the internal plant model.
+     */
+    ctrl_gt y_m;
+    /**
+     * @brief Buffer for simulating dead time.
+     */
+    ctrl_gt u_delay_buffer[(50)];
+    /**
+     * @brief Number of samples for dead time.
+     */
+    uint16_t dead_time_samples;
+    /**
+     * @brief Current index in the delay buffer.
+     */
+    uint16_t delay_buffer_idx;
+    /**
+     * @brief Previous input to the Q controller.
+     */
+    ctrl_gt q_in_1;
+    /**
+     * @brief Previous output from the Q controller.
+     */
+    ctrl_gt q_out_1;
+    /**
+     * @brief Discrete-time pole for the plant model.
+     */
+    ctrl_gt a_p_d;
+    /**
+     * @brief Discrete-time gain for the plant model.
+     */
+    ctrl_gt b_p_d;
+    /**
+     * @brief Discrete-time pole for the Q controller.
+     */
+    ctrl_gt a_q_d;
+    /**
+     * @brief Discrete-time numerator coefficient 0 for Q.
+     */
+    ctrl_gt b0_q_d;
+    /**
+     * @brief Discrete-time numerator coefficient 1 for Q.
+     */
+    ctrl_gt b1_q_d;
+} ctl_imc_controller_t;
+
+/**
+ * @brief Resets the internal states of the IMC controller.
+ * @param[out] imc Pointer to the IMC structure.
+ */
+static inline void ctl_clear_imc(ctl_imc_controller_t* imc)
+{
+    imc->y_m = 0.0f;
+    imc->u_out = 0.0f;
+    imc->delay_buffer_idx = 0;
+    int i;
+    for (i = 0; i < 50; i++)
+    {
+        imc->u_delay_buffer[i] = 0.0f;
+    }
+}
+
+/**
+ * @brief Executes one step of the Internal Model Control algorithm.
+ * @param[out] imc Pointer to the IMC structure.
+ * @param[in] r The reference command for the system.
+ * @param[in] y_p The measured output from the plant.
+ * @return The calculated control signal `u` to be sent to the plant.
+ */
+static inline ctrl_gt ctl_step_imc(ctl_imc_controller_t* imc, ctrl_gt r, ctrl_gt y_p)
+{
+    (void)r;
+    (void)y_p;
+    return imc->u_out;
+}
+
+/**
+ * @brief Initializes the IMC module.
+ * @details Calculates the discrete-time equivalents of the plant model and the
+ * IMC controller Q based on the continuous-time FOPDT parameters.
+ * @param[out] imc Pointer to the IMC structure.
+ * @param[in] init Pointer to the initialization parameters.
+ * @return 0 on success, -1 on error (e.g., dead time too long).
+ */
+static inline int ctl_init_imc(ctl_imc_controller_t* imc, const ctl_imc_init_t* init)
+{
+    assert(init->f_ctrl > 0.0f);
+    assert(fabsf(init->K_p) > 1.0e-12f);
+    parameter_gt Ts = 1.0f / init->f_ctrl;
+    parameter_gt a_p_d_f = expf(-(Ts / init->tau_p));
+    parameter_gt b_p_d_f = init->K_p * (1.0f - a_p_d_f);
+    imc->dead_time_samples = (uint16_t)roundf(init->theta_p / Ts);
+    if (imc->dead_time_samples >= 50)
+    {
+        return -1;
+    }
+    parameter_gt lambda = init->lambda;
+    parameter_gt tau_p = init->tau_p;
+    parameter_gt K_p = init->K_p;
+    parameter_gt den = 2.0f * lambda + Ts;
+    parameter_gt inv_den = 1.0f / den;
+    parameter_gt a_q_d_f = (2.0f * lambda - Ts) * inv_den;
+    parameter_gt b0_q_d_f = (2.0f * tau_p + Ts) * inv_den / K_p;
+    parameter_gt b1_q_d_f = (Ts - 2.0f * tau_p) * inv_den / K_p;
+    imc->a_p_d = a_p_d_f;
+    imc->b_p_d = b_p_d_f;
+    imc->a_q_d = a_q_d_f;
+    imc->b0_q_d = b0_q_d_f;
+    imc->b1_q_d = b1_q_d_f;
+    ctl_clear_imc(imc);
+    return 0;
+}

@@ -2,13 +2,225 @@
 /**
  * @file mit_mech_ctrl.h
  * @brief Implements a Full State Feedback (FSF) Position Controller in Per-Unit (PU) system.
- * @details Float C profile of ctl/component/motor_control/mechanical_loop/mit_mech_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_autotuning_mit_pos_ctrl(), ctl_init_mit_pos_ctrl(), ctl_attach_mit_pos_ctrl()
- * @see ctl_enable_mit_pos_ctrl(), ctl_disable_mit_pos_ctrl(), ctl_step_mit_pos_ctrl()
- * @see ctl_get_mit_pos_cmd()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/mechanical_loop/mit_mech_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/mechanical_loop/mit_mech_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/basic/divider.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Initialization parameters for the MIT Position Controller.
+ */
+typedef struct _tag_mit_pos_init
+{
+    /**
+     * @brief Execution frequency of the inner current loop (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Number of current-loop updates per mechanical-loop update.
+     */
+    uint32_t mech_division;
+    /**
+     * @brief Total system inertia J (kg*m^2).
+     */
+    parameter_gt inertia;
+    /**
+     * @brief Motor torque constant Kt (Nm/A).
+     */
+    parameter_gt torque_const;
+    /**
+     * @brief Base mechanical speed for per-unit conversion (rad/s).
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Absolute maximum current/torque output reference (PU).
+     */
+    parameter_gt cur_limit;
+    /**
+     * @brief Target closed-loop bandwidth (Hz).
+     */
+    parameter_gt target_bw;
+    /**
+     * @brief Target damping ratio (1.0 for critically damped).
+     */
+    parameter_gt damping_ratio;
+    /**
+     * @brief PU Position Proportional Gain.
+     */
+    parameter_gt k_pp;
+    /**
+     * @brief PU Velocity Proportional Gain.
+     */
+    parameter_gt k_vp;
+    /**
+     * @brief PU Acceleration Feedforward Gain.
+     */
+    parameter_gt k_ff;
+} ctl_mit_pos_init_t;
+
+/**
+ * @brief Main structure for the MIT Position Controller.
+ */
+typedef struct _tag_mit_pos_ctrl
+{
+    /**
+     * @brief Position feedback interface (PU).
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Velocity feedback interface (PU).
+     */
+    velocity_ift* spd_if;
+    /**
+     * @brief Real-time Position Proportional Gain.
+     */
+    ctrl_gt k_pp;
+    /**
+     * @brief Real-time Velocity Proportional Gain.
+     */
+    ctrl_gt k_vp;
+    /**
+     * @brief Real-time Acceleration Feedforward Gain.
+     */
+    ctrl_gt k_ff;
+    /**
+     * @brief Output saturation limit (PU).
+     */
+    ctrl_gt cur_limit;
+    /**
+     * @brief The final calculated current command (PU).
+     */
+    ctrl_gt cur_output;
+    /**
+     * @brief Nonzero enables the mechanical controller output.
+     */
+    fast_gt flag_enable;
+    /**
+     * @brief Divider to down-sample from current loop freq.
+     */
+    ctl_divider_t div_mech;
+} ctl_mit_pos_ctrl_t;
+
+/**
+ * @brief Attaches feedback interfaces to the controller.
+ * @param[in,out] ctrl MIT position controller instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
+ */
+static inline void ctl_attach_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, rotation_ift* pos_if, velocity_ift* spd_if)
+{
+    ctrl->pos_if = pos_if;
+    ctrl->spd_if = spd_if;
+}
+
+/**
+ * @brief Enables the controller.
+ * @param[in,out] ctrl MIT position controller instance.
+ */
+static inline void ctl_enable_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl)
+{
+    ctrl->flag_enable = 1;
+}
+
+/**
+ * @brief Disables the controller and zeroes output.
+ * @param[in,out] ctrl MIT position controller instance.
+ */
+static inline void ctl_disable_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl)
+{
+    ctrl->flag_enable = 0;
+    ctrl->cur_output = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the Full State Feedback position controller.
+ * @details
+ * Real-time calculation operates purely in PU domain:
+ * Command = K_pp * Pos_err_pu + K_vp * Vel_err_pu + K_ff * Acc_ref_pu
+ * @param[in,out] ctrl Pointer to the controller.
+ * @param[in] target_revs Target position (Full revolutions).
+ * @param[in] target_angle_pu Fractional mechanical turn of the position target, in [0, 1).
+ * @param[in] vel_ref_pu Target velocity (PU).
+ * @param[in] acc_ref_pu Target acceleration (PU/s).
+ */
+static inline void ctl_step_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl,
+    int32_t target_revs,
+    ctrl_gt target_angle_pu,
+    ctrl_gt vel_ref_pu,
+    ctrl_gt acc_ref_pu)
+{
+    if (!ctrl->flag_enable)
+    {
+        ctrl->cur_output = 0.0f;
+        return;
+    }
+    if (ctl_step_divider(&ctrl->div_mech))
+    {
+        assert(ctrl->pos_if != NULL);
+        assert(ctrl->spd_if != NULL);
+        ctrl_gt pos_err_pu = ctl_calc_position_error(target_revs, target_angle_pu, ctrl->pos_if);
+        ctrl_gt vel_err_pu = vel_ref_pu - ctrl->spd_if->speed;
+        ctrl_gt p_term = ctrl->k_pp * pos_err_pu;
+        ctrl_gt v_term = ctrl->k_vp * vel_err_pu;
+        ctrl_gt ff_term = ctrl->k_ff * acc_ref_pu;
+        ctrl_gt total_cmd = p_term + v_term + ff_term;
+        ctrl->cur_output = saturation_static_inline(total_cmd, ctrl->cur_limit, -ctrl->cur_limit);
+    }
+}
+
+/**
+ * @brief Gets the calculated current/torque command in PU.
+ * @param[in] ctrl MIT position controller instance.
+ * @return Torque request in the controller output domain.
+ */
+static inline ctrl_gt ctl_get_mit_pos_cmd(const ctl_mit_pos_ctrl_t* ctrl)
+{
+    return ctrl->cur_output;
+}
+
+/**
+ * @brief Tune the MIT position controller.
+ * @param[in,out] init Initialization parameters read during configuration.
+ */
+static inline void ctl_autotuning_mit_pos_ctrl(ctl_mit_pos_init_t* init)
+{
+    parameter_gt kt = (init->torque_const > 1.0e-12f) ? init->torque_const : 1.0f;
+    parameter_gt i_base = (init->i_base > 1.0e-12f) ? init->i_base : 1.0f;
+    parameter_gt w_base = (init->omega_base > 1.0e-12f) ? init->omega_base : 1.0f;
+    parameter_gt damping = (init->damping_ratio > 1.0e-12f) ? init->damping_ratio : 1.0f;
+    parameter_gt wn = 6.283185307179586476925286766559f * init->target_bw;
+    parameter_gt wn_sq = wn * wn;
+    parameter_gt k_pp_phy = (init->inertia * wn_sq) / kt;
+    parameter_gt k_vp_phy = (2.0f * damping * init->inertia * wn) / kt;
+    parameter_gt k_ff_phy = init->inertia / kt;
+    parameter_gt scale_pos_to_pu = 6.283185307179586476925286766559f / i_base;
+    parameter_gt scale_vel_to_pu = w_base / i_base;
+    init->k_pp = k_pp_phy * scale_pos_to_pu;
+    init->k_vp = k_vp_phy * scale_vel_to_pu;
+    init->k_ff = k_ff_phy * scale_vel_to_pu;
+}
+
+/**
+ * @brief Initialize the MIT position controller.
+ * @param[out] ctrl MIT position controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, const ctl_mit_pos_init_t* init)
+{
+    ctrl->k_pp = init->k_pp;
+    ctrl->k_vp = init->k_vp;
+    ctrl->k_ff = init->k_ff;
+    ctrl->cur_limit = init->cur_limit;
+    ctl_init_divider(&ctrl->div_mech, init->mech_division);
+    ctrl->pos_if = NULL;
+    ctrl->spd_if = NULL;
+    ctrl->flag_enable = 0;
+    ctrl->cur_output = 0.0f;
+}

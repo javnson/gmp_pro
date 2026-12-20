@@ -10,7 +10,7 @@ templates, and tests.
 | --- | --- | --- |
 | `math_block` | `ctrl_gt` / `parameter_gt`, conversions, constants, transforms, and fixed-size algebra | [English](math_block/readme.md) / [中文](math_block/readme_cn.md) |
 | `component` | Reusable control, interface, protection, instrumentation, motor, and power modules | [English](component/readme.md) / [中文](component/readme_cn.md) |
-| `component_f` | Single-precision C control components | [English](component_f/README.md) / [中文](component_f/README_CN.md) |
+| `component_f` | Standalone C99 headers for single-precision FPU targets | [English](component_f/README.md) / [中文](component_f/README_CN.md) |
 | `framework` | Standard and Nano control dispatch plus application state frameworks | [English](framework/doc/readme.md) / [中文](framework/doc/readme_cn.md) |
 | `suite` | Runnable controller applications with shared logic and per-target adapters | [English](suite/readme.md) / [中文](suite/readme_cn.md) |
 | `portable` | CTL-only integration without CSP or the GMP runtime entry framework | [English](portable/README.md) / [中文](portable/README_CN.md) |

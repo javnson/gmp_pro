@@ -2,11 +2,183 @@
 /**
  * @file encoder_calibrate.h
  * @brief Calibrate a single-turn absolute position encoder at a fixed electrical angle.
- * @details Float C profile of ctl/component/motor_control/basic/encoder_calibrate.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_position_encoder_calibrator(), ctl_init_position_encoder_calibrator(), ctl_task_position_encoder_offset_calibrate()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/basic/encoder_calibrate.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/basic/encoder_calibrate.h>
+#include "../../detail/control_math.h"
+#include "../current_loop/foc_core.h"
+#include "../interface/encoder.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Calibration status local to the controller, independent of platform error codes.
+ */
+typedef enum
+{
+    /**
+     * @brief Keep applying alignment current.
+     */
+    CTL_ENCODER_CALIBRATION_RUNNING = 0,
+    /**
+     * @brief Offset committed and current request cleared.
+     */
+    CTL_ENCODER_CALIBRATION_COMPLETE = 1,
+    /**
+     * @brief Invalid sample, configuration or q-current trip. The offset is unchanged.
+     */
+    CTL_ENCODER_CALIBRATION_ERROR = -1
+} ctl_encoder_calibration_status_t;
+
+/**
+ * @brief Calibration configuration and state. Both attached objects are borrowed.
+ */
+typedef struct _tag_position_enc_calibrate
+{
+    /**
+     * @brief Last committed mechanical offset in turns.
+     */
+    ctrl_gt offset;
+    /**
+     * @brief Current controller.
+     */
+    mc_foc_core_t* mc;
+    /**
+     * @brief Single-turn absolute encoder.
+     */
+    pos_encoder_t* pos_enc;
+    /**
+     * @brief Alignment d current (pu).
+     */
+    ctrl_gt current_target;
+    /**
+     * @brief Absolute q-current trip threshold (pu).
+     */
+    ctrl_gt current_limit;
+    /**
+     * @brief Maximum stable displacement per sample in turns.
+     */
+    ctrl_gt position_delta_target;
+    /**
+     * @brief Extra dwell ticks after convergence.
+     */
+    uint32_t wait_time;
+    /**
+     * @brief Previous mechanical position in turns.
+     */
+    ctrl_gt old_position;
+    /**
+     * @brief Last four comparisons, one bit per unstable sample.
+     */
+    fast_gt flag_position_convergence;
+    /**
+     * @brief Zero during alignment, one while waiting.
+     */
+    fast_gt flag_stage1;
+    /**
+     * @brief First tick of the dwell interval.
+     */
+    uint32_t switch_time;
+} position_enc_calibrate_t;
+
+/**
+ * @brief Reset alignment and clear current references and voltage feedforward.
+ * @details The committed encoder offset and the caller's drive enable are preserved.
+ * @param[in,out] obj Initialized calibrator.
+ * @post The next run requires four fresh stable displacements.
+ */
+static inline void ctl_clear_position_encoder_calibrator(position_enc_calibrate_t* obj)
+{
+    obj->flag_stage1 = 0;
+    obj->flag_position_convergence = 0x0F;
+    obj->switch_time = 0;
+    obj->old_position = obj->pos_enc ? obj->pos_enc->encif.position : 0.0f;
+    if (obj->mc)
+    {
+        ctl_set_foc_core_idq_ref(obj->mc, 0.0f, 0.0f);
+        ctl_vector2_clear(&obj->mc->vdq_ff);
+    }
+}
+
+/**
+ * @brief Bind the controller and single-turn encoder after their initialization.
+ * @param[out] obj Calibrator state.
+ * @param[in,out] mc FOC core with a fixed electrical zero angle during alignment.
+ * @param[in,out] pos_enc Encoder with a valid initial sample.
+ * @param[in] align_current Positive d-axis current reference (pu).
+ * @param[in] current_limit Positive q-current trip threshold (pu).
+ * @param[in] pos_delta Stable displacement threshold in mechanical turns, in (0, 0.5].
+ * @param[in] wait_time_ticks Dwell in ticks, strictly less than UINT32_MAX.
+ * @post The borrowed controller is left with zero current references and zero voltage feedforward.
+ */
+static inline void ctl_init_position_encoder_calibrator(position_enc_calibrate_t* obj,
+    mc_foc_core_t* mc,
+    pos_encoder_t* pos_enc,
+    ctrl_gt align_current,
+    ctrl_gt current_limit,
+    ctrl_gt pos_delta,
+    uint32_t wait_time_ticks)
+{
+    obj->mc = mc;
+    obj->pos_enc = pos_enc;
+    obj->offset = pos_enc ? pos_enc->offset : 0.0f;
+    obj->current_target = align_current;
+    obj->current_limit = current_limit;
+    obj->position_delta_target = pos_delta;
+    obj->wait_time = wait_time_ticks;
+    ctl_clear_position_encoder_calibrator(obj);
+}
+
+/**
+ * @brief Apply d-axis current, check four consecutive displacements, then wait and capture zero.
+ * @param[in,out] obj Calibrator state.
+ * @param[in] now Unsigned tick supplied by the caller. The dwell must end within one counter cycle.
+ * @details Compare the shorter mechanical arc for four consecutive samples. Commit after elapsed ticks
+ * exceed the dwell, including across counter rollover. The absolute sample already contains the mechanical
+ * zero position. Repeating this task at the same position does not accumulate the previous offset.
+ * @return Running, complete or error. A q-current trip in either stage leaves the encoder unchanged.
+ */
+static inline ctl_encoder_calibration_status_t ctl_task_position_encoder_offset_calibrate(position_enc_calibrate_t* obj,
+    uint32_t now)
+{
+    if (!obj)
+        return CTL_ENCODER_CALIBRATION_ERROR;
+    if (!obj->mc || !obj->pos_enc || !(obj->current_target > 0.0f) || !(obj->current_limit > 0.0f) ||
+        !(obj->position_delta_target > 0.0f) || !(obj->position_delta_target <= 0.5f) || obj->wait_time == UINT32_MAX)
+    {
+        ctl_clear_position_encoder_calibrator(obj);
+        return CTL_ENCODER_CALIBRATION_ERROR;
+    }
+    const ctrl_gt iq = obj->mc->idq0.dat[phase_q];
+    const ctrl_gt position = ctl_get_encoder_position(&obj->pos_enc->encif);
+    if (!(iq >= -obj->current_limit && iq <= obj->current_limit) || !(position >= 0.0f && position <= 1.0f))
+    {
+        ctl_clear_position_encoder_calibrator(obj);
+        return CTL_ENCODER_CALIBRATION_ERROR;
+    }
+    if (!obj->flag_stage1)
+    {
+        ctl_set_foc_core_idq_ref(obj->mc, obj->current_target, 0.0f);
+        ctl_vector2_clear(&obj->mc->vdq_ff);
+        ctrl_gt delta = position - obj->old_position;
+        if (delta < 0.0f)
+            delta = -delta;
+        if (delta > 0.5f)
+            delta = 1.0f - delta;
+        obj->flag_position_convergence =
+            ((obj->flag_position_convergence << 1) | (delta >= obj->position_delta_target)) & 0x0F;
+        obj->old_position = position;
+        if (obj->flag_position_convergence == 0)
+        {
+            obj->switch_time = now;
+            obj->flag_stage1 = 1;
+        }
+        return CTL_ENCODER_CALIBRATION_RUNNING;
+    }
+    if ((uint32_t)(now - obj->switch_time) <= obj->wait_time)
+        return CTL_ENCODER_CALIBRATION_RUNNING;
+    obj->offset = position == 1.0f ? 0.0f : position;
+    ctl_set_pos_encoder_offset(obj->pos_enc, obj->offset);
+    ctl_clear_position_encoder_calibrator(obj);
+    return CTL_ENCODER_CALIBRATION_COMPLETE;
+}

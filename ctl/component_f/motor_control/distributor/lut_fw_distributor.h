@@ -2,13 +2,244 @@
 /**
  * @file lut_fw_distributor.h
  * @brief Calibrated MTPA current distribution with voltage feedback.
- * @details Float C profile of ctl/component/motor_control/distributor/lut_fw_distributor.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_autotuning_lut_fw_distributor(), ctl_init_lut_fw_distributor(), ctl_clear_lut_fw_distributor()
- * @see ctl_enable_lut_fw_distributor(), ctl_disable_lut_fw_distributor(), ctl_step_lut_fw_distributor()
- * @see ctl_get_lut_fw_distributor_idq_ref()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/distributor/lut_fw_distributor.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/distributor/lut_fw_distributor.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/advance/paired_lut1d.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+
+/**
+ * @brief Initialization parameters for the LUT FW Distributor.
+ */
+typedef struct _tag_lut_fw_distributor_init
+{
+    /**
+     * @brief Control loop execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Base voltage for per-unit conversion (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Nominal/Max output phase voltage limit of the inverter (V).
+     */
+    parameter_gt v_nom;
+    /**
+     * @brief Pointer to the {Im, alpha(PU)} calibration table.
+     */
+    const ctl_lut1d_pair_t* lut_table;
+    /**
+     * @brief Number of calibration pairs, at least two.
+     */
+    uint32_t lut_size;
+    /**
+     * @brief Voltage margin coefficient for FW triggering.
+     */
+    parameter_gt v_fw_margin;
+    /**
+     * @brief Series proportional gain in turns per pu voltage error.
+     */
+    parameter_gt kp_fw;
+    /**
+     * @brief Series integral rate in inverse seconds.
+     */
+    parameter_gt ki_fw;
+    /**
+     * @brief Maximum weakening correction in electrical turns.
+     */
+    parameter_gt alpha_max_fw_pu;
+} ctl_lut_fw_distributor_init_t;
+
+/**
+ * @brief Main structure for the LUT FW Distributor real-time execution.
+ */
+typedef struct _tag_lut_fw_distributor
+{
+    /**
+     * @brief Direct and quadrature current references [d, q] in pu.
+     */
+    ctl_vector2_t idq_ref;
+    /**
+     * @brief Field-weakening correction in electrical turns.
+     */
+    ctrl_gt delta_alpha_pu;
+    /**
+     * @brief Final electrical angle from +d toward +q in turns.
+     */
+    ctrl_gt alpha_out_pu;
+    /**
+     * @brief FW trigger voltage threshold in PU.
+     */
+    ctrl_gt vs_limit_pu;
+    /**
+     * @brief Maximum weakening correction in electrical turns.
+     */
+    ctrl_gt alpha_max_fw_pu;
+    /**
+     * @brief Flag to enable (1) or disable (0) Field Weakening.
+     */
+    fast_gt flag_enable_fw;
+    /**
+     * @brief PID controller for Field Weakening.
+     */
+    ctl_pid_t fw_pid;
+    /**
+     * @brief Paired 1D Look-Up Table object for Im -> alpha_pu mapping.
+     */
+    ctl_paired_lut1d_t im_lut;
+} ctl_lut_fw_distributor_t;
+
+/**
+ * @brief Zero the current outputs, angle telemetry and PI memory.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The enable flag, gains and configured limits are preserved.
+ */
+static inline void ctl_clear_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
+{
+    ctl_vector2_clear(&dist->idq_ref);
+    dist->delta_alpha_pu = 0.0f;
+    dist->alpha_out_pu = 0.0f;
+    ctl_clear_pid(&dist->fw_pid);
+}
+
+/**
+ * @brief Enable voltage feedback and clear the previous PI correction.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The first new correction appears on the next step.
+ */
+static inline void ctl_enable_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
+{
+    ctl_clear_pid(&dist->fw_pid);
+    dist->delta_alpha_pu = 0.0f;
+    dist->flag_enable_fw = 1;
+}
+
+/**
+ * @brief Disable voltage feedback and set the weakening correction to zero.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The next step still generates the base current reference.
+ */
+static inline void ctl_disable_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
+{
+    dist->flag_enable_fw = 0;
+    dist->delta_alpha_pu = 0.0f;
+}
+
+/**
+ * @brief Resolve a signed current request into the rotor d-q frame.
+ * @details Call once per sample at fs Hz. Table entries map nonnegative current magnitude in pu to the angle
+ * from +d towards +q in electrical turns (1.0 == 2*pi rad). Reverse torque mirrors the angle across the d
+ * axis. Keep the ordered table alive throughout operation.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
+ * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
+ * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
+ * @post Read the updated d and q references from dist.
+ */
+static inline void ctl_step_lut_fw_distributor(ctl_lut_fw_distributor_t* dist, ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
+{
+    ctrl_gt alpha_pos_base_pu;
+    ctrl_gt alpha_base_pu;
+    ctrl_gt im_mag = (im < 0.0f) ? -im : im;
+    if (!dist->im_lut.table || dist->im_lut.size < 2)
+    {
+        ctl_clear_lut_fw_distributor(dist);
+        return;
+    }
+    alpha_pos_base_pu = ctl_step_interpolate_paired_lut1d(&dist->im_lut, im_mag);
+    if (im < 0.0f)
+    {
+        alpha_base_pu = 1.0f - alpha_pos_base_pu;
+    }
+    else
+    {
+        alpha_base_pu = alpha_pos_base_pu;
+    }
+    if (dist->flag_enable_fw)
+    {
+        ctrl_gt u_sq = (ud * ud) + (uq * uq);
+        ctrl_gt u_amp = sqrtf(u_sq);
+        ctrl_gt fw_err = u_amp - dist->vs_limit_pu;
+        dist->delta_alpha_pu = ctl_step_pid_ser(&dist->fw_pid, fw_err);
+    }
+    else
+    {
+        dist->delta_alpha_pu = 0.0f;
+    }
+    if (im < 0.0f)
+    {
+        dist->alpha_out_pu = alpha_base_pu - dist->delta_alpha_pu;
+    }
+    else
+    {
+        dist->alpha_out_pu = alpha_base_pu + dist->delta_alpha_pu;
+    }
+    dist->idq_ref.dat[phase_d] = im_mag * cosf(6.283185307179586476925286766559f * dist->alpha_out_pu);
+    dist->idq_ref.dat[phase_q] = im_mag * sinf(6.283185307179586476925286766559f * dist->alpha_out_pu);
+}
+
+/**
+ * @brief Access the most recent pair of current references.
+ * @param[in] dist Initialized current distributor.
+ * @return Borrowed [d, q] current vector in pu. Copy it before the next update to retain a sample.
+ */
+static inline ctl_vector2_t* ctl_get_lut_fw_distributor_idq_ref(ctl_lut_fw_distributor_t* dist)
+{
+    return &dist->idq_ref;
+}
+
+/**
+ * @brief Set the default voltage margin, angle allowance and series PI gains.
+ * @details Call before initialization. These fixed defaults require verification against the motor and
+ * available voltage.
+ * @param[in,out] init Offline settings with frequency in Hz and voltage bases in V.
+ * @post The selected defaults are stored in init.
+ */
+static inline void ctl_autotuning_lut_fw_distributor(ctl_lut_fw_distributor_init_t* init)
+{
+    init->v_fw_margin = 0.95f;
+    init->alpha_max_fw_pu = 0.20f;
+    parameter_gt target_bandwidth_rad = 60.0f;
+    parameter_gt plant_gain_estimate = 1.0f;
+    init->kp_fw = target_bandwidth_rad / plant_gain_estimate;
+    init->ki_fw = 20.0f;
+}
+
+/**
+ * @brief Initialize the current distributor and reset its PI state.
+ * @details Field weakening starts disabled. An invalid table produces zero current. The table is referenced
+ * directly.
+ * @param[out] dist Distributor storage for one motor.
+ * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
+ * @post The initialized distributor is ready for periodic calls.
+ */
+static inline void ctl_init_lut_fw_distributor(ctl_lut_fw_distributor_t* dist,
+    const ctl_lut_fw_distributor_init_t* init)
+{
+    if (init->v_base > 1e-6f)
+    {
+        dist->vs_limit_pu = (init->v_nom * init->v_fw_margin) / init->v_base;
+    }
+    else
+    {
+        dist->vs_limit_pu = 0.0f;
+    }
+    dist->alpha_max_fw_pu = init->alpha_max_fw_pu;
+    dist->flag_enable_fw = 0;
+    ctl_init_pid(&dist->fw_pid, init->kp_fw, init->ki_fw, 0.0f, init->fs);
+    ctl_set_pid_limit(&dist->fw_pid, init->alpha_max_fw_pu, 0.0f);
+    ctl_set_pid_int_limit(&dist->fw_pid, init->alpha_max_fw_pu, 0.0f);
+    if (init->lut_table != NULL && init->lut_size > 1)
+    {
+        ctl_init_paired_lut1d(&dist->im_lut, init->lut_table, init->lut_size);
+    }
+    else
+    {
+        dist->im_lut.table = NULL;
+        dist->im_lut.size = 0;
+    }
+    ctl_clear_lut_fw_distributor(dist);
+}

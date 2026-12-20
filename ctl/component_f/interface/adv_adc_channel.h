@@ -2,11 +2,79 @@
 /**
  * @file adv_adc_channel.h
  * @brief Adv ADC channel control interface.
- * @details Float C profile of ctl/component/interface/adv_adc_channel.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_adv_adc_channel(), ctl_step_adv_adc_channel(), ctl_get_adv_adc_data()
+ * @details Standalone float C implementation derived from ctl/component/interface/adv_adc_channel.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/interface/adv_adc_channel.h>
+#include "../detail/control_math.h"
+#include "../intrinsic/advance/paired_lut1d.h"
+#include "interface_base.h"
+
+/**
+ * @brief Data structure for an advanced ADC channel supporting LUT calibration.
+ */
+typedef struct _tag_ctl_adv_adc_channel
+{
+    /**
+     * @brief OUTPUT: Universal ADC data interface.
+     */
+    adc_ift control_port;
+    /**
+     * @brief Embedded calibration table mapping [0.0, 1.0] normalized input to corrected physical/pu [Y].
+     */
+    ctl_paired_lut1d_t lut;
+    /**
+     * @brief ADC hardware resolution in bits (e.g., 12 for 12-bit).
+     */
+    fast_gt resolution;
+    /**
+     * @brief Fixed-point representation format (e.g., 24 for _IQ24).
+     */
+    fast_gt iqn;
+} ctl_adv_adc_channel_t;
+
+/**
+ * @brief Runs advanced correction step on the raw ADC hardware input.
+ * @details Directly normalizes the raw ADC integer to the [0.0, 1.0] range,
+ * then maps it to the target output using high-efficiency 1D linear interpolation.
+ * Offset and gain scaling are natively processed inside the calibration LUT.
+ * @param[in,out] adv_adc Pointer to the advanced ADC channel instance.
+ * @param[in] raw The raw digital register value from the ADC peripheral.
+ * @return ctrl_gt Calibrated and linearized output value.
+ */
+static inline ctrl_gt ctl_step_adv_adc_channel(ctl_adv_adc_channel_t* adv_adc, adc_gt raw)
+{
+    ctrl_gt raw_normalized = (float)raw / (1 << adv_adc->resolution);
+    adv_adc->control_port.value = ctl_step_interpolate_paired_lut1d(&adv_adc->lut, raw_normalized);
+    return adv_adc->control_port.value;
+}
+
+/**
+ * @brief Retrieves the last calculated calibrated ADC value.
+ * @param[in] adv_adc Pointer to the advanced ADC channel instance.
+ * @return Most recent calibrated sample retained by the control port.
+ */
+static inline ctrl_gt ctl_get_adv_adc_data(ctl_adv_adc_channel_t* adv_adc)
+{
+    return adv_adc->control_port.value;
+}
+
+/**
+ * @brief Initializes the advanced ADC channel.
+ * @param[out] adv_adc Pointer to the advanced ADC channel instance.
+ * @param[in] resolution ADC hardware bit-resolution (e.g., 12).
+ * @param[in] iqn IQ format selection for fixed-point math (e.g., 24).
+ * @param[in] table Borrowed monotonic table pairing normalized ADC inputs with calibrated outputs.
+ * @param[in] size Number of elements in the lookup table.
+ */
+static inline void ctl_init_adv_adc_channel(ctl_adv_adc_channel_t* adv_adc,
+    fast_gt resolution,
+    fast_gt iqn,
+    const ctl_lut1d_pair_t* table,
+    uint32_t size)
+{
+    adv_adc->resolution = resolution;
+    adv_adc->iqn = iqn;
+    adv_adc->control_port.value = 0.0f;
+    ctl_init_paired_lut1d(&adv_adc->lut, table, size);
+}

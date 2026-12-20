@@ -2,13 +2,227 @@
 /**
  * @file lead_lag.h
  * @brief Provides discrete Lead and Lag compensators for control systems.
- * @details Float C profile of ctl/component/intrinsic/discrete/lead_lag.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_lead(), ctl_init_lead_form2(), ctl_init_lead_form3()
- * @see ctl_clear_lead(), ctl_step_lead(), ctl_init_lag()
- * @see ctl_clear_lag(), ctl_step_lag()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/discrete/lead_lag.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/discrete/lead_lag.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Data structure for a Lead compensator.
+ * @details Implements a lead network, which adds phase margin to a system,
+ * improving its transient response. The continuous-time transfer function is:
+ * @f[ H(s) = \frac{(\tau_D + K_D)s + 1}{\tau_D s + 1} @f]
+ * After discretization, it becomes a 1-Pole-1-Zero (1P1Z) filter.
+ * Another continuous-time transfer function (init using form2) is:
+ * @f[ H(s) = \frac{1 + \alpha Ts}{1 + Ts} @f]
+ * where @f[ \alpha = \frac{1 + sin(\theta_d)}{1 - sin(\theta_d)} @f]
+ * user may use form3 to init the lead compensator by target freq and lead angle.
+ * After discretization, it becomes a 1P1Z filter.
+ */
+typedef struct _tag_ctrl_lead_t
+{
+    /**
+     * @brief Numerator (zero) coefficients. (b0)
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator (zero) coefficients. (b1)
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Denominator (pole) coefficient.
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Previous input, e(n-1).
+     */
+    ctrl_gt input_1;
+    /**
+     * @brief Previous output, u(n-1).
+     */
+    ctrl_gt output_1;
+} ctrl_lead_t, ctl_lead_t;
+
+/**
+ * @brief Data structure for a Lag compensator.
+ * @details Implements a lag network, which improves steady-state error by
+ * increasing low-frequency gain. The continuous-time transfer function is:
+ * @f[
+ * H(s) = \frac{\tau_L s + 1}{\tau_P s + 1}, \quad \text{where } \tau_P > \tau_L
+ * @f]
+ * After discretization, it becomes a 1-Pole-1-Zero (1P1Z) filter.
+ */
+typedef struct _tag_ctrl_lag_t
+{
+    /**
+     * @brief Numerator (zero) coefficients. (b0)
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Numerator (zero) coefficients. (b1)
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Denominator (pole) coefficient.
+     */
+    ctrl_gt a1;
+    /**
+     * @brief Previous input, e(n-1).
+     */
+    ctrl_gt input_1;
+    /**
+     * @brief Previous output, u(n-1).
+     */
+    ctrl_gt output_1;
+} ctrl_lag_t;
+
+/**
+ * @brief Clears the internal states of the lead compensator.
+ * @param[out] obj Pointer to the lead compensator instance.
+ */
+static inline void ctl_clear_lead(ctrl_lead_t* obj)
+{
+    obj->input_1 = 0;
+    obj->output_1 = 0;
+}
+
+/**
+ * @brief Executes one step of the lead compensator.
+ * @details Implements the difference equation: u(n) = a1*u(n-1) + b0*e(n) + b1*e(n-1).
+ * @param[in,out] obj Pointer to the lead compensator instance.
+ * @param[in] input The current input to the compensator, e(n).
+ * @return ctrl_gt The calculated output, u(n).
+ */
+static inline ctrl_gt ctl_step_lead(ctrl_lead_t* obj, ctrl_gt input)
+{
+    ctrl_gt output = (obj->a1 * obj->output_1) + (obj->b0 * input) + (obj->b1 * obj->input_1);
+    obj->input_1 = input;
+    obj->output_1 = output;
+    return output;
+}
+
+/**
+ * @brief Clears the internal states of the lag compensator.
+ * @param[out] obj Pointer to the lag compensator instance.
+ */
+static inline void ctl_clear_lag(ctrl_lag_t* obj)
+{
+    obj->input_1 = 0;
+    obj->output_1 = 0;
+}
+
+/**
+ * @brief Executes one step of the lag compensator.
+ * @details Implements the difference equation: u(n) = a1*u(n-1) + b0*e(n) + b1*e(n-1).
+ * @param[in,out] obj Pointer to the lag compensator instance.
+ * @param[in] input The current input to the compensator, e(n).
+ * @return ctrl_gt The calculated output, u(n).
+ */
+static inline ctrl_gt ctl_step_lag(ctrl_lag_t* obj, ctrl_gt input)
+{
+    ctrl_gt output = (obj->a1 * obj->output_1) + (obj->b0 * input) + (obj->b1 * obj->input_1);
+    obj->input_1 = input;
+    obj->output_1 = output;
+    return output;
+}
+
+/**
+ * @brief Initializes a lead compensator from its continuous-time parameters.
+ * @param[out] obj Pointer to the lead compensator instance.
+ * @param[in] K_D Proportional gain of the derivative term.
+ * @param[in] tau_D Time constant of the derivative term's pole.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_lead(ctrl_lead_t* obj, parameter_gt K_D, parameter_gt tau_D, parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    parameter_gt Ts = 1.0f / fs;
+    parameter_gt den = 2.0f * tau_D + Ts;
+    parameter_gt inv_den;
+    if (fabsf(den) < 1e-9f)
+    {
+        inv_den = 0.0f;
+    }
+    else
+    {
+        inv_den = 1.0f / den;
+    }
+    obj->a1 = (2.0f * tau_D - Ts) * inv_den;
+    obj->b0 = (2.0f * tau_D + 2.0f * K_D + Ts) * inv_den;
+    obj->b1 = (Ts - 2.0f * tau_D - 2.0f * K_D) * inv_den;
+    ctl_clear_lead(obj);
+}
+
+/**
+ * @brief Initializes a lead compensator from its continuous-time parameters.
+ * @param[out] obj Pointer to the lead compensator instance.
+ * @param[in] alpha compensator coefficient.
+ * @param[in] T Time constant of the derivative term's pole.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_lead_form2(ctrl_lead_t* obj, parameter_gt alpha, parameter_gt T, parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    parameter_gt Ts = 1.0f / fs;
+    parameter_gt den = 2.0f * T + Ts;
+    parameter_gt inv_den;
+    if (fabsf(den) < 1e-9f)
+    {
+        inv_den = 0.0f;
+    }
+    else
+    {
+        inv_den = 1.0f / den;
+    }
+    obj->a1 = (2.0f * T - Ts) * inv_den;
+    obj->b0 = (2.0f * alpha * T + Ts) * inv_den;
+    obj->b1 = (Ts - 2.0f * alpha * T) * inv_den;
+    ctl_clear_lead(obj);
+}
+
+/**
+ * @brief Initializes a lead compensator from its continuous-time parameters.
+ * @param[out] obj Pointer to the lead compensator instance.
+ * @param[in] theta_rad compensator angle at the frequency, rad.
+ * @param[in] fc compensator frequency Hz.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_lead_form3(ctrl_lead_t* obj, parameter_gt theta_rad, parameter_gt fc, parameter_gt fs)
+{
+    parameter_gt alpha;
+    parameter_gt sin_val = sinf(theta_rad);
+    if (sin_val > 0.999999f)
+        sin_val = 0.999999f;
+    alpha = (1.0f + sin_val) / (1.0f - sin_val);
+    parameter_gt omega_c = 2.0f * 3.141592653589793238462643383279f * fc;
+    parameter_gt T = 1.0f / (omega_c * sqrtf(alpha));
+    ctl_init_lead_form2(obj, alpha, T, fs);
+}
+
+/**
+ * @brief Initializes a lag compensator from its continuous-time parameters.
+ * @param[out] obj Pointer to the lag compensator instance.
+ * @param[in] tau_L Time constant of the lag network's zero.
+ * @param[in] tau_P Time constant of the lag network's pole.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_lag(ctrl_lag_t* obj, parameter_gt tau_L, parameter_gt tau_P, parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    parameter_gt Ts = 1.0f / fs;
+    parameter_gt den = 2.0f * tau_P + Ts;
+    parameter_gt inv_den;
+    if (fabsf(den) < 1e-9f)
+    {
+        inv_den = 0.0f;
+    }
+    else
+    {
+        inv_den = 1.0f / den;
+    }
+    obj->a1 = (2.0f * tau_P - Ts) * inv_den;
+    obj->b0 = (2.0f * tau_L + Ts) * inv_den;
+    obj->b1 = (Ts - 2.0f * tau_L) * inv_den;
+    ctl_clear_lag(obj);
+}

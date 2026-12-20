@@ -2,12 +2,262 @@
 /**
  * @file pmsm_dbptc.h
  * @brief Implements an O(1) Deadbeat Predictive Torque Controller (DB-PTC) for PMSM.
- * @details Float C profile of ctl/component/motor_control/current_loop/pmsm_dbptc.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_pmsm_dbptc(), ctl_enable_pmsm_dbptc(), ctl_disable_pmsm_dbptc()
- * @see ctl_set_pmsm_dbptc_ref(), ctl_step_pmsm_dbptc()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/current_loop/pmsm_dbptc.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/current_loop/pmsm_dbptc.h>
+#include "../../detail/control_math.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Initialization parameters for the PMSM DB-PTC.
+ */
+typedef struct _tag_pmsm_dbptc_init
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Nominal DC Bus voltage (V).
+     */
+    parameter_gt v_bus;
+    /**
+     * @brief Phase voltage limitation (Vrms).
+     */
+    parameter_gt v_phase_limit;
+    /**
+     * @brief Base voltage for PU conversion (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base current for PU conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Nominal motor speed base (rpm).
+     */
+    parameter_gt spd_base;
+    /**
+     * @brief Number of pole pairs.
+     */
+    parameter_gt pole_pairs;
+    /**
+     * @brief Stator resistance (Ohm).
+     */
+    parameter_gt mtr_Rs;
+    /**
+     * @brief D-axis inductance (H).
+     */
+    parameter_gt mtr_Ld;
+    /**
+     * @brief Q-axis inductance (H).
+     */
+    parameter_gt mtr_Lq;
+    /**
+     * @brief Permanent magnet flux linkage (Wb).
+     */
+    parameter_gt mtr_Flux;
+    /**
+     * @brief Absolute maximum allowed current vector magnitude (PU).
+     */
+    parameter_gt i_max_pu;
+} pmsm_dbptc_init_t;
+
+/**
+ * @brief Main structure for the PMSM DB-PTC controller.
+ */
+typedef struct _tag_pmsm_dbptc_ctrl
+{
+    /**
+     * @brief Measured d-q axis current (PU).
+     */
+    ctl_vector2_t* idq_meas;
+    /**
+     * @brief Rotor position interface.
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Rotor velocity interface.
+     */
+    velocity_ift* spd_if;
+    /**
+     * @brief d-q current reference target (PU).
+     */
+    ctl_vector2_t idq_ref;
+    /**
+     * @brief 1 - (Rs * Ts) / Ld
+     */
+    ctrl_gt A11;
+    /**
+     * @brief 1 - (Rs * Ts) / Lq
+     */
+    ctrl_gt A22;
+    /**
+     * @brief Cross-coupling D: (Ts * W_base * Lq) / Ld
+     */
+    ctrl_gt Kw_d;
+    /**
+     * @brief Cross-coupling Q: (Ts * W_base * Ld) / Lq
+     */
+    ctrl_gt Kw_q;
+    /**
+     * @brief Gain D: (Ts * V_base) / (Ld * I_base)
+     */
+    ctrl_gt B11;
+    /**
+     * @brief Gain Q: (Ts * V_base) / (Lq * I_base)
+     */
+    ctrl_gt B22;
+    /**
+     * @brief Inverse Gain D (Avoids division in ISR)
+     */
+    ctrl_gt inv_B11;
+    /**
+     * @brief Inverse Gain Q (Avoids division in ISR)
+     */
+    ctrl_gt inv_B22;
+    /**
+     * @brief Back-EMF constant: (Ts * W_base * Flux) / (Lq * I_base)
+     */
+    ctrl_gt K_emf;
+    /**
+     * @brief Voltage saturation radius (PU).
+     */
+    ctrl_gt v_max_pu;
+    /**
+     * @brief Current saturation radius squared (PU^2).
+     */
+    ctrl_gt i_max_pu_sq;
+    /**
+     * @brief Saturated D-axis voltage applied in the CURRENT cycle u(k)
+     */
+    ctrl_gt ud_prev;
+    /**
+     * @brief Saturated Q-axis voltage applied in the CURRENT cycle u(k)
+     */
+    ctrl_gt uq_prev;
+    /**
+     * @brief Final voltage command for PWM.
+     */
+    ctl_vector2_t vdq_out;
+    /**
+     * @brief Controller enable flag.
+     */
+    fast_gt flag_enable;
+} pmsm_dbptc_ctrl_t;
+
+/**
+ * @brief Enable the PMSM DBPTC.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ */
+static inline void ctl_enable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
+{
+    mc->flag_enable = 1;
+}
+
+/**
+ * @brief Disable the PMSM DBPTC.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ */
+static inline void ctl_disable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
+{
+    mc->flag_enable = 0;
+    mc->ud_prev = 0.0f;
+    mc->uq_prev = 0.0f;
+    ctl_vector2_clear(&mc->vdq_out);
+}
+
+/**
+ * @brief Safely sets the current reference with strictly enforced circular limits.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ * @param[in] id_ref Direct-axis current reference in p.u.
+ * @param[in] iq_ref Quadrature-axis current reference in p.u.
+ */
+static inline void ctl_set_pmsm_dbptc_ref(pmsm_dbptc_ctrl_t* mc, ctrl_gt id_ref, ctrl_gt iq_ref)
+{
+    ctrl_gt i_sq = (id_ref * id_ref) + (iq_ref * iq_ref);
+    if (i_sq > mc->i_max_pu_sq)
+    {
+        ctrl_gt i_mag = sqrtf(i_sq);
+        ctrl_gt scale = sqrtf(mc->i_max_pu_sq) / i_mag;
+        mc->idq_ref.dat[0] = id_ref * scale;
+        mc->idq_ref.dat[1] = iq_ref * scale;
+    }
+    else
+    {
+        mc->idq_ref.dat[0] = id_ref;
+        mc->idq_ref.dat[1] = iq_ref;
+    }
+}
+
+/**
+ * @brief Executes one step of the Deadbeat Predictive Torque Controller.
+ * @details Solves the inverse system equations in pure PU space. Includes 2-step
+ * delay compensation and strict voltage vector saturation for robust anti-windup.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ */
+static inline void ctl_step_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
+{
+    if (!mc->flag_enable)
+        return;
+    ctrl_gt id_meas = mc->idq_meas->dat[0];
+    ctrl_gt iq_meas = mc->idq_meas->dat[1];
+    ctrl_gt we_pu = mc->spd_if->speed;
+    ctrl_gt id_hat = (mc->A11 * id_meas) + (mc->Kw_d * (we_pu * iq_meas)) + (mc->B11 * mc->ud_prev);
+    ctrl_gt iq_hat =
+        (mc->A22 * iq_meas) - (mc->Kw_q * (we_pu * id_meas)) + (mc->B22 * mc->uq_prev) - (mc->K_emf * we_pu);
+    ctrl_gt id_ref = mc->idq_ref.dat[0];
+    ctrl_gt iq_ref = mc->idq_ref.dat[1];
+    ctrl_gt ud_req = mc->inv_B11 * (id_ref - (mc->A11 * id_hat) - (mc->Kw_d * (we_pu * iq_hat)));
+    ctrl_gt uq_req = mc->inv_B22 * (iq_ref - (mc->A22 * iq_hat) + (mc->Kw_q * (we_pu * id_hat)) + (mc->K_emf * we_pu));
+    ctrl_gt v_sq = (ud_req * ud_req) + (uq_req * uq_req);
+    ctrl_gt v_max_sq = mc->v_max_pu * mc->v_max_pu;
+    if (v_sq > v_max_sq)
+    {
+        ctrl_gt v_mag = sqrtf(v_sq);
+        ctrl_gt scale = mc->v_max_pu / v_mag;
+        ud_req = ud_req * scale;
+        uq_req = uq_req * scale;
+    }
+    mc->ud_prev = ud_req;
+    mc->uq_prev = uq_req;
+    mc->vdq_out.dat[0] = ud_req;
+    mc->vdq_out.dat[1] = uq_req;
+}
+
+/**
+ * @brief Initialize the PMSM DBPTC.
+ * @param[out] mc PMSM DBPTC controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc, const pmsm_dbptc_init_t* init)
+{
+    parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+    parameter_gt Ts = 1.0f / fs_safe;
+    parameter_gt omega_base_elec =
+        (init->spd_base * 1000.0f) * 3.141592653589793238462643383279f / 30.0f * init->pole_pairs;
+    parameter_gt a11 = 1.0f - (init->mtr_Rs * Ts) / init->mtr_Ld;
+    parameter_gt a22 = 1.0f - (init->mtr_Rs * Ts) / init->mtr_Lq;
+    parameter_gt kw_d = (Ts * omega_base_elec * init->mtr_Lq) / init->mtr_Ld;
+    parameter_gt kw_q = (Ts * omega_base_elec * init->mtr_Ld) / init->mtr_Lq;
+    parameter_gt b11 = (Ts * init->v_base) / (init->mtr_Ld * init->i_base);
+    parameter_gt b22 = (Ts * init->v_base) / (init->mtr_Lq * init->i_base);
+    parameter_gt k_emf = (Ts * omega_base_elec * init->mtr_Flux) / (init->mtr_Lq * init->i_base);
+    mc->A11 = a11;
+    mc->A22 = a22;
+    mc->Kw_d = kw_d;
+    mc->Kw_q = kw_q;
+    mc->B11 = b11;
+    mc->B22 = b22;
+    mc->inv_B11 = 1.0f / b11;
+    mc->inv_B22 = 1.0f / b22;
+    mc->K_emf = k_emf;
+    mc->v_max_pu = (init->v_phase_limit * 1.4142f) / init->v_base;
+    mc->i_max_pu_sq = init->i_max_pu * init->i_max_pu;
+    mc->ud_prev = 0.0f;
+    mc->uq_prev = 0.0f;
+    ctl_vector2_clear(&mc->vdq_out);
+    ctl_vector2_clear(&mc->idq_ref);
+    mc->flag_enable = 0;
+}

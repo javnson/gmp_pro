@@ -2,17 +2,712 @@
 /**
  * @file foc_core.h
  * @brief Implements a generic FOC (Field-Oriented Control) current controller.
- * @details Float C profile of ctl/component/motor_control/current_loop/foc_core.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_clear_foc_core(), ctl_auto_tuning_foc_core(), ctl_auto_tuning_foc_core_pi()
- * @see ctl_auto_tuning_foc_core_ladrc1(), ctl_init_foc_core(), ctl_init_foc_core_pi()
- * @see ctl_init_foc_core_ladrc1(), ctl_init_foc_core_basic(), ctl_set_foc_core_saturation()
- * @see ctl_step_foc_core(), ctl_set_foc_core_idq_ref(), ctl_set_foc_core_vdq_ref()
- * @see ctl_enable_foc_core_current_ctrl(), ctl_disable_foc_core_current_ctrl(), ctl_attach_foc_core_port()
- * @see ctl_attach_foc_core_pos_enc(), ctl_attach_foc_core_phasor(), ctl_disable_foc_core_decouple()
- * @see ctl_enable_foc_core_decouple(), ctl_disable_foc_core_vdq_ff(), ctl_enable_foc_core_vdq_ff()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/current_loop/foc_core.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/current_loop/foc_core.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+#include "../../intrinsic/complex/dq_pi.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+#include "../../intrinsic/discrete/lead_lag.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Main structure for the FOC current controller.
+ */
+typedef struct _tag_current_controller
+{
+    /**
+     * @brief Number of current-loop interrupts since reset.
+     */
+    uint32_t isr_tick;
+    /**
+     * @brief Retained ADC interface for phase currents in p.u. before filtering.
+     */
+    tri_adc_ift* adc_iuvw;
+    /**
+     * @brief Retained ADC interface for DC bus voltage in p.u.
+     */
+    adc_ift* adc_udc;
+    /**
+     * @brief Standard rotation input interface.
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Standard velocity input interface.
+     */
+    velocity_ift* spd_if;
+    /**
+     * @brief input rotor phasor
+     */
+    ctl_vector2_t* phasor_input;
+    /**
+     * @brief The d-q axis voltage feed forward vector [vd_ff, vq_ff]^T.
+     */
+    ctl_vector2_t vdq_ff;
+    /**
+     * @brief The final alpha-beta voltages to be sent to the modulator.
+     */
+    ctl_vector3_t vab0;
+    /**
+     * @brief The d-q axis current reference vector [id_ref, iq_ref]^T.
+     */
+    ctl_vector2_t idq_ref;
+    /**
+     * @brief Voltage command [vd_ref, vq_ref] in p.u. supplied by the user or current controller.
+     */
+    ctl_vector2_t vdq_ref;
+    /**
+     * @brief Filtered DC bus voltage in p.u.
+     */
+    ctrl_gt udc;
+    /**
+     * @brief Filtered phase currents in p.u.
+     */
+    ctl_vector3_t iuvw;
+    /**
+     * @brief phasor to park/ipark transform
+     */
+    ctl_vector2_t phasor;
+    /**
+     * @brief The 3-phase currents in the alpha-beta stationary frame.
+     */
+    ctl_vector3_t iab0;
+    /**
+     * @brief The 3-phase currents in the d-q rotating frame.
+     */
+    ctl_vector3_t idq0;
+    /**
+     * @brief DQ controller result before feedforward and limiting.
+     */
+    ctl_vector2_t vdq_ctrl_out;
+    /**
+     * @brief Cross-coupling compensation voltages in p.u.
+     */
+    ctl_vector2_t vdq_decouple;
+    /**
+     * @brief vdq output = vdq_ref + vdq_ff
+     */
+    ctl_vector3_t vdq_out;
+    /**
+     * @brief vdq after Udc compensator
+     */
+    ctl_vector2_t vdq_out_bus_compensator;
+    /**
+     * @brief vdq output after saturation
+     */
+    ctl_vector2_t vdq_out_sat;
+    /**
+     * @brief Reserved q-axis voltage magnitude limit in p.u.
+     */
+    ctrl_gt max_vq_mag;
+    /**
+     * @brief The calculated d-q axis output voltages.
+     */
+    ctl_vector3_t vdq0;
+    /**
+     * @brief CTRL: current input filter
+     */
+    ctl_filter_IIR1_t filter_iuvw[3];
+    /**
+     * @brief CTRL: DC bus voltage input filter
+     */
+    ctl_filter_IIR1_t filter_udc;
+    /**
+     * @brief DQ-LADRC1 current controller.
+     */
+    ctl_dq_pi_t idq_ctrl;
+    /**
+     * @brief output lead compensator
+     */
+    ctrl_lead_t lead_compensator[2];
+    /**
+     * @brief CTRL: current feed-foreword
+     */
+    ctrl_gt coef_ff_decouple[2];
+    /**
+     * @brief Circular output voltage limit.
+     */
+    ctrl_gt max_vs_mag;
+    /**
+     * @brief Cached squared circular limit.
+     */
+    ctrl_gt max_vs_mag_sq;
+    /**
+     * @brief Per-axis rectangular output voltage limit.
+     */
+    ctrl_gt max_vs_rect;
+    /**
+     * @brief output voltage under 1 pu Vbus, default is 1.732 when Vbus = Vbase.
+     */
+    ctrl_gt max_dcbus_voltage;
+    /**
+     * @brief Enables or disables closed-loop current control.
+     */
+    fast_gt flag_enable_current_ctrl;
+    /**
+     * @brief Flag to enable theta -> phasor calculation. If this flag is disabled using phasor directly.
+     */
+    fast_gt flag_enable_theta_calc;
+    /**
+     * @brief Enables the output lead compensator.
+     */
+    fast_gt flag_enable_lead_compensator;
+    /**
+     * @brief Nonzero enables d-q voltage decoupling.
+     */
+    fast_gt flag_enable_decouple;
+    /**
+     * @brief Enable V bus compensation
+     */
+    fast_gt flag_enable_bus_compensation;
+    /**
+     * @brief Enable vdq feed forward
+     */
+    fast_gt flag_enable_vdq_feedforward;
+} mc_foc_core_t;
+
+/**
+ * @brief Configuration required to initialize the FOC.
+ */
+typedef struct _tag_mtr_current_ctrl
+{
+    /**
+     * @brief Controller execution frequency (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief DC Bus voltage for V bus compensator (V).
+     */
+    parameter_gt v_bus;
+    /**
+     * @brief Phase voltage limitation(Vrms).
+     */
+    parameter_gt v_phase_limit;
+    /**
+     * @brief Base voltage for per-unit conversion (V).
+     */
+    parameter_gt v_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Nominal motor elec-frequency (e.g., 50 or 100 Hz).
+     */
+    parameter_gt freq_base;
+    /**
+     * @brief Nominal motor speed base, krpm.
+     */
+    parameter_gt spd_base;
+    /**
+     * @brief Number of motor pole pairs.
+     */
+    parameter_gt pole_pairs;
+    /**
+     * @brief Direct-axis inductance in H.
+     */
+    parameter_gt mtr_Ld;
+    /**
+     * @brief Quadrature-axis inductance in H.
+     */
+    parameter_gt mtr_Lq;
+    /**
+     * @brief Stator phase resistance in ohms.
+     */
+    parameter_gt mtr_Rs;
+    /**
+     * @brief Current ADC filter cut frequency (Hz).
+     */
+    parameter_gt current_adc_fc;
+    /**
+     * @brief Voltage ADC filter cut frequency (Hz).
+     */
+    parameter_gt voltage_adc_fc;
+    /**
+     * @brief Current loop bandwidth frequency (Hz).
+     */
+    parameter_gt current_loop_bw;
+    /**
+     * @brief Current loop output compensate angle (rad).
+     */
+    parameter_gt current_phase_lag;
+    /**
+     * @brief Direct-axis proportional gain.
+     */
+    parameter_gt kpd;
+    /**
+     * @brief Direct-axis integral gain.
+     */
+    parameter_gt kid;
+    /**
+     * @brief Quadrature-axis proportional gain.
+     */
+    parameter_gt kpq;
+    /**
+     * @brief Quadrature-axis integral gain.
+     */
+    parameter_gt kiq;
+    /**
+     * @brief Nominal d-axis current derivative per unit voltage input, in 1/s.
+     */
+    parameter_gt ladrc_b0d;
+    /**
+     * @brief LADRC d-axis current-loop bandwidth in Hz.
+     */
+    parameter_gt ladrc_fcd;
+    /**
+     * @brief LADRC d-axis observer bandwidth in Hz.
+     */
+    parameter_gt ladrc_fod;
+    /**
+     * @brief Nominal q-axis current derivative per unit voltage input, in 1/s.
+     */
+    parameter_gt ladrc_b0q;
+    /**
+     * @brief LADRC q-axis current-loop bandwidth in Hz.
+     */
+    parameter_gt ladrc_fcq;
+    /**
+     * @brief LADRC q-axis observer bandwidth in Hz.
+     */
+    parameter_gt ladrc_foq;
+} mc_foc_init_t;
+
+static inline void ctl_set_foc_core_saturation(mc_foc_core_t* mc,
+    parameter_gt volt_rect_saturation,
+    parameter_gt volt_cir_saturation);
+
+/**
+ * @brief Initializes the current controller structure to safe defaults.
+ * @param[out] mc Pointer to the current controller structure.
+ */
+static inline void ctl_clear_foc_core(mc_foc_core_t* mc)
+{
+    ctl_clear_filter_iir1(&mc->filter_iuvw[phase_U]);
+    ctl_clear_filter_iir1(&mc->filter_iuvw[phase_V]);
+    ctl_clear_filter_iir1(&mc->filter_iuvw[phase_W]);
+    ctl_clear_filter_iir1(&mc->filter_udc);
+    ctl_clear_dq_pi(&mc->idq_ctrl);
+    ctl_clear_lead(&mc->lead_compensator[phase_d]);
+    ctl_clear_lead(&mc->lead_compensator[phase_q]);
+    ctl_vector2_clear(&mc->vdq_ff);
+    ctl_vector3_clear(&mc->iuvw);
+    ctl_vector3_clear(&mc->iab0);
+    ctl_vector3_clear(&mc->idq0);
+    ctl_vector2_clear(&mc->vdq_ctrl_out);
+    ctl_vector2_clear(&mc->vdq_decouple);
+    ctl_vector3_clear(&mc->vdq_out);
+    ctl_vector2_clear(&mc->vdq_out_bus_compensator);
+    ctl_vector2_clear(&mc->vdq_out_sat);
+    ctl_vector3_clear(&mc->vdq0);
+    ctl_vector3_clear(&mc->vab0);
+    mc->udc = 0;
+    mc->isr_tick = 0;
+}
+
+/**
+ * @brief Executes one step of the FOC current control loop.
+ * @param[out] mc Pointer to the current controller structure.
+ */
+static inline void ctl_step_foc_core(mc_foc_core_t* mc)
+{
+    mc->isr_tick += 1;
+    if (mc->flag_enable_theta_calc)
+    {
+        ctl_set_phasor_via_angle(mc->pos_if->elec_position, &mc->phasor);
+    }
+    else
+    {
+        assert(mc->phasor_input);
+        ctl_vector2_copy(&mc->phasor, mc->phasor_input);
+    }
+    mc->iuvw.dat[phase_U] = ctl_step_filter_iir1(&mc->filter_iuvw[phase_U], mc->adc_iuvw->value.dat[phase_A]);
+    mc->iuvw.dat[phase_V] = ctl_step_filter_iir1(&mc->filter_iuvw[phase_V], mc->adc_iuvw->value.dat[phase_B]);
+    mc->iuvw.dat[phase_W] = ctl_step_filter_iir1(&mc->filter_iuvw[phase_W], mc->adc_iuvw->value.dat[phase_C]);
+    ctl_ct_clarke(&mc->iuvw, &mc->iab0);
+    mc->udc = ctl_step_filter_iir1(&mc->filter_udc, mc->adc_udc->value);
+    ctl_ct_park(&mc->iab0, &mc->phasor, &mc->idq0);
+    ctl_vector2_clear(&mc->vdq_decouple);
+    if (mc->flag_enable_decouple)
+    {
+        mc->vdq_decouple.dat[phase_d] =
+            -(mc->spd_if->speed * ((float)mc->coef_ff_decouple[phase_d] * mc->idq0.dat[phase_q]));
+        mc->vdq_decouple.dat[phase_q] =
+            mc->spd_if->speed * ((float)mc->coef_ff_decouple[phase_q] * mc->idq0.dat[phase_d]);
+    }
+    ctl_vector2_t total_ff;
+    ctl_vector2_copy(&total_ff, &mc->vdq_decouple);
+    if (mc->flag_enable_vdq_feedforward)
+        ctl_vector2_add(&total_ff, &total_ff, &mc->vdq_ff);
+    if (mc->flag_enable_current_ctrl)
+    {
+        ctl_step_dq_pi(&mc->idq_ctrl, &mc->idq_ref, (ctl_vector2_t*)&mc->idq0, &total_ff, &mc->vdq_ref);
+        ctl_vector2_copy(&mc->vdq_ctrl_out, &mc->idq_ctrl.ctrl_out);
+    }
+    else
+    {
+        ctl_vector2_add((ctl_vector2_t*)&mc->vdq_out, &mc->vdq_ref, &total_ff);
+        ctl_vector2_sat_circle_sq((ctl_vector2_t*)&mc->vdq_out, (ctl_vector2_t*)&mc->vdq_out, mc->max_vs_mag_sq);
+        ctl_vector2_t limit_max = {{mc->max_vs_rect, mc->max_vs_rect}};
+        ctl_vector2_t limit_min = {{-mc->max_vs_rect, -mc->max_vs_rect}};
+        ctl_vector2_sat_rect((ctl_vector2_t*)&mc->vdq_out, (ctl_vector2_t*)&mc->vdq_out, &limit_max, &limit_min);
+        ctl_vector2_copy(&mc->vdq_ref, (ctl_vector2_t*)&mc->vdq_out);
+    }
+    if (mc->flag_enable_lead_compensator)
+    {
+        mc->vdq_out.dat[phase_d] = ctl_step_lead(&mc->lead_compensator[phase_d], mc->vdq_ref.dat[phase_d]);
+        mc->vdq_out.dat[phase_q] = ctl_step_lead(&mc->lead_compensator[phase_q], mc->vdq_ref.dat[phase_q]);
+    }
+    else
+        ctl_vector2_copy((ctl_vector2_t*)&mc->vdq_out, &mc->vdq_ref);
+    ctrl_gt v_scale = 1.0f;
+    if (mc->flag_enable_bus_compensation)
+    {
+        if (mc->udc > 0.5f)
+            v_scale = mc->max_dcbus_voltage / mc->udc;
+        else
+            v_scale = mc->max_dcbus_voltage;
+    }
+    mc->vdq_out_bus_compensator.dat[phase_d] = (float)mc->vdq_out.dat[phase_d] * v_scale;
+    mc->vdq_out_bus_compensator.dat[phase_q] = (float)mc->vdq_out.dat[phase_q] * v_scale;
+    ctl_vector2_copy(&mc->vdq_out_sat, &mc->vdq_out_bus_compensator);
+    ctl_vector2_sat_circle_sq(&mc->vdq_out_sat, &mc->vdq_out_sat, mc->max_vs_mag_sq);
+    ctl_vector2_t limit_max = {{mc->max_vs_rect, mc->max_vs_rect}};
+    ctl_vector2_t limit_min = {{-mc->max_vs_rect, -mc->max_vs_rect}};
+    ctl_vector2_sat_rect(&mc->vdq_out_sat, &mc->vdq_out_sat, &limit_max, &limit_min);
+    mc->vdq_out.dat[phase_d] = mc->vdq_out_sat.dat[phase_d];
+    mc->vdq_out.dat[phase_q] = mc->vdq_out_sat.dat[phase_q];
+    mc->vdq_out.dat[phase_0] = 0.0f;
+    ctl_ct_ipark(&mc->vdq_out, &mc->phasor, &mc->vab0);
+}
+
+/**
+ * @brief Sets the d-q axis current reference (target).
+ *
+ * @param[in] id_ref Direct-axis current command in p.u.
+ * @param[in] iq_ref Quadrature-axis current command in p.u.
+ * @param[in,out] mc FOC core instance.
+ */
+static inline void ctl_set_foc_core_idq_ref(mc_foc_core_t* mc, ctrl_gt id_ref, ctrl_gt iq_ref)
+{
+    mc->idq_ref.dat[0] = id_ref;
+    mc->idq_ref.dat[1] = iq_ref;
+}
+
+/**
+ * @brief Sets the d-q axis voltage reference terms.
+ *
+ * @param[in] vd_ff The d-axis voltage feed forward term.
+ * @param[in] vq_ff The q-axis voltage feed forward term.
+ * @param[in,out] mc FOC core instance.
+ */
+static inline void ctl_set_foc_core_vdq_ref(mc_foc_core_t* mc, ctrl_gt vd_ff, ctrl_gt vq_ff)
+{
+    mc->vdq_ref.dat[0] = vd_ff;
+    mc->vdq_ref.dat[1] = vq_ff;
+}
+
+/**
+ * @brief Enables closed-loop DQ current control.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ */
+static inline void ctl_enable_foc_core_current_ctrl(mc_foc_core_t* mc)
+{
+    mc->flag_enable_current_ctrl = 1;
+}
+
+/**
+ * @brief Disables closed-loop DQ current control.
+ * @details When disabled, explicit voltage
+ * commands or feedforward terms (if enabled) will still be applied to the plant.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ */
+static inline void ctl_disable_foc_core_current_ctrl(mc_foc_core_t* mc)
+{
+    mc->flag_enable_current_ctrl = 0;
+}
+
+/**
+ * @brief Attaches the primary hardware and sensor interfaces to the FOC core.
+ * @details Binds the physical ADC channels for phase currents and bus voltage,
+ * as well as the position and velocity feedback interfaces.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ * @param[in] _iabc Pointer to the 3-phase current ADC interface.
+ * @param[in] _udc Pointer to the DC bus voltage ADC interface.
+ * @param[in] _pos_if Pointer to the rotor position interface.
+ * @param[in] _vec_if Pointer to the rotor velocity interface.
+ */
+static inline void ctl_attach_foc_core_port(mc_foc_core_t* mc,
+    tri_adc_ift* _iabc,
+    adc_ift* _udc,
+    rotation_ift* _pos_if,
+    velocity_ift* _vec_if)
+{
+    mc->adc_iuvw = _iabc;
+    mc->adc_udc = _udc;
+    mc->pos_if = _pos_if;
+    mc->spd_if = _vec_if;
+}
+
+/**
+ * @brief Dynamically attaches or updates the position encoder interface.
+ * @details Highly useful for seamless (bumpless) transitions between open-loop V/F,
+ * sensorless observers (SMO), and physical encoders on the fly.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ * @param[in] _pos_if Pointer to the new rotor position interface.
+ */
+static inline void ctl_attach_foc_core_pos_enc(mc_foc_core_t* mc, rotation_ift* _pos_if)
+{
+    mc->pos_if = _pos_if;
+}
+
+/**
+ * @brief Attaches an external phasor (sine/cosine vector) input to the FOC core.
+ * @details Allows bypassing standard trigonometric (sin/cos) calculations by
+ * providing pre-calculated phasor values, optimizing execution speed.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ * @param[in] _phasor Pointer to the external phasor structure (vector2).
+ */
+static inline void ctl_attach_foc_core_phasor(mc_foc_core_t* mc, ctl_vector2_t* _phasor)
+{
+    mc->phasor_input = _phasor;
+}
+
+/**
+ * @brief Disables the d-q axis cross-coupling voltage compensation.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ */
+static inline void ctl_disable_foc_core_decouple(mc_foc_core_t* mc)
+{
+    mc->flag_enable_decouple = 0;
+}
+
+/**
+ * @brief Enables the d-q axis cross-coupling voltage compensation.
+ * @details Improves current control dynamic response at high speeds by actively cancelling
+ * out the cross-coupling back-EMF terms (w * Lq * Iq and -w * Ld * Id).
+ * @param[in,out] mc Pointer to the FOC core structure.
+ */
+static inline void ctl_enable_foc_core_decouple(mc_foc_core_t* mc)
+{
+    mc->flag_enable_decouple = 1;
+}
+
+/**
+ * @brief Disables the Vd/Vq voltage feedforward control.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ */
+static inline void ctl_disable_foc_core_vdq_ff(mc_foc_core_t* mc)
+{
+    mc->flag_enable_vdq_feedforward = 0;
+}
+
+/**
+ * @brief Enables the Vd/Vq voltage feedforward control.
+ * @details Adds pre-calculated open-loop feedforward voltages directly to the
+ * DQ controller outputs. Essential for high-performance dynamic tracking.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ */
+static inline void ctl_enable_foc_core_vdq_ff(mc_foc_core_t* mc)
+{
+    mc->flag_enable_vdq_feedforward = 1;
+}
+
+/**
+ * @brief Derive ADC filter cutoffs and current-loop bandwidth in Hz and estimate phase lag in radians.
+ * @param[in,out] init Motor and sampling data on entry, calculated loop parameters on return.
+ */
+static inline void ctl_auto_tuning_foc_core_common(mc_foc_init_t* init)
+{
+    parameter_gt tau;
+    parameter_gt control_delay;
+    parameter_gt filter_delay;
+    ctl_filter_IIR1_t temp_filter;
+    assert(init);
+    assert(init->fs > 0.0f);
+    init->current_adc_fc = init->fs / 3.0f;
+    init->voltage_adc_fc = init->fs / 3.0f;
+    tau = 1.5f / init->fs;
+    init->current_loop_bw = 1.0f / (3.0f * tau * 6.283185307179586476925286766559f);
+    control_delay = 6.283185307179586476925286766559f * init->current_loop_bw * tau;
+    ctl_init_filter_iir1_lpf(&temp_filter, init->fs, init->current_adc_fc);
+    filter_delay = ctl_get_filter_iir1_phase_lag(&temp_filter, init->fs, init->current_loop_bw);
+    init->current_phase_lag = control_delay + filter_delay;
+}
+
+/**
+ * @brief Calculate d- and q-axis PI gains from the motor parameters and current-loop bandwidth.
+ * @param[in,out] init Motor and sampling data on entry, calculated loop parameters on return.
+ */
+static inline void ctl_auto_tuning_foc_core_pi(mc_foc_init_t* init)
+{
+    parameter_gt omega_bw;
+    parameter_gt gain_scale;
+    ctl_auto_tuning_foc_core_common(init);
+    assert(init->v_base > 0.0f);
+    assert(init->mtr_Ld > 0.0f);
+    assert(init->mtr_Lq > 0.0f);
+    omega_bw = init->current_loop_bw * 6.283185307179586476925286766559f;
+    gain_scale = init->i_base / init->v_base;
+    init->kpd = init->mtr_Ld * omega_bw * gain_scale;
+    init->kid = init->mtr_Rs * omega_bw * gain_scale;
+    init->kpq = init->mtr_Lq * omega_bw * gain_scale;
+    init->kiq = init->mtr_Rs * omega_bw * gain_scale;
+}
+
+/**
+ * @brief Calculate per-unit plant gains and set control and observer bandwidths for both current axes.
+ * @param[in,out] init Motor and sampling data on entry, calculated loop parameters on return.
+ */
+static inline void ctl_auto_tuning_foc_core_ladrc1(mc_foc_init_t* init)
+{
+    ctl_auto_tuning_foc_core_common(init);
+    assert(init->i_base > 0.0f);
+    assert(init->mtr_Ld > 0.0f);
+    assert(init->mtr_Lq > 0.0f);
+    init->ladrc_b0d = init->v_base / (init->i_base * init->mtr_Ld);
+    init->ladrc_b0q = init->v_base / (init->i_base * init->mtr_Lq);
+    init->ladrc_fcd = init->current_loop_bw;
+    init->ladrc_fcq = init->current_loop_bw;
+    init->ladrc_fod = 2.0f * init->current_loop_bw;
+    init->ladrc_foq = 2.0f * init->current_loop_bw;
+}
+
+/**
+ * @brief Auto-tuning motor driver parameters.
+ * @param[in,out] init Motor and sampling data together with the derived FOC tuning parameters.
+ */
+static inline void ctl_auto_tuning_foc_core(mc_foc_init_t* init)
+{
+    ctl_auto_tuning_foc_core_pi(init);
+}
+
+/**
+ * @brief Initialize the FOC core common.
+ * @param[out] mc FOC core instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_foc_core_common(mc_foc_core_t* mc, const mc_foc_init_t* init)
+{
+    int i;
+    parameter_gt omega_base_elec;
+    parameter_gt scale_fac;
+    parameter_gt max_vs_mag;
+    assert(mc);
+    assert(init);
+    for (i = 0; i < 3; ++i)
+        ctl_init_filter_iir1_lpf(&mc->filter_iuvw[i], init->fs, init->current_adc_fc);
+    ctl_init_filter_iir1_lpf(&mc->filter_udc, init->fs, init->voltage_adc_fc);
+    ctl_init_lead_form3(&mc->lead_compensator[phase_d], init->current_phase_lag, init->current_loop_bw, init->fs);
+    ctl_init_lead_form3(&mc->lead_compensator[phase_q], init->current_phase_lag, init->current_loop_bw, init->fs);
+    omega_base_elec = (init->spd_base * 1000.0f) * 3.141592653589793238462643383279f / 30.0f * init->pole_pairs;
+    scale_fac = omega_base_elec * init->i_base / init->v_base;
+    max_vs_mag = (init->v_phase_limit * 1.414213562373095048801688724210f) / init->v_base;
+    mc->coef_ff_decouple[phase_d] = init->mtr_Lq * scale_fac;
+    mc->coef_ff_decouple[phase_q] = init->mtr_Ld * scale_fac;
+    mc->max_vs_mag = max_vs_mag;
+    mc->max_vs_mag_sq = max_vs_mag * max_vs_mag;
+    mc->max_vs_rect = mc->max_vs_mag;
+    mc->max_dcbus_voltage = init->v_bus / init->v_base;
+    mc->flag_enable_current_ctrl = 0;
+    mc->flag_enable_theta_calc = 1;
+    mc->flag_enable_lead_compensator = 0;
+    mc->flag_enable_decouple = 0;
+    mc->flag_enable_bus_compensation = 0;
+    mc->flag_enable_vdq_feedforward = 0;
+}
+
+/**
+ * @brief Initialize the FOC core PI.
+ * @param[out] mc FOC core instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_foc_core_pi(mc_foc_core_t* mc, const mc_foc_init_t* init)
+{
+    ctl_vector2_t limit_max;
+    ctl_vector2_t limit_min;
+    ctl_init_foc_core_common(mc, init);
+    ctl_init_dq_pi(&mc->idq_ctrl, init->kpd, init->kid, init->kpq, init->kiq, init->fs);
+    limit_max.dat[0] = limit_max.dat[1] = mc->max_vs_rect;
+    limit_min.dat[0] = limit_min.dat[1] = -mc->max_vs_rect;
+    ctl_set_dq_pi_circle_limit_sq(&mc->idq_ctrl, mc->max_vs_mag_sq);
+    ctl_set_dq_pi_rect_limit(&mc->idq_ctrl, &limit_max, &limit_min);
+    ctl_enable_dq_pi_feedforward(&mc->idq_ctrl);
+    ctl_enable_dq_pi_circle_limit(&mc->idq_ctrl);
+    ctl_enable_dq_pi_rect_limit(&mc->idq_ctrl);
+    ctl_set_foc_core_saturation(mc, mc->max_vs_rect, mc->max_vs_mag);
+    ctl_clear_foc_core(mc);
+}
+
+/**
+ * @brief Initializes the compile-time selected d-q current controller.
+ * @param[out] mc Pointer to the current controller structure.
+ * @param[in] init initialize object for Motor controller.
+ */
+static inline void ctl_init_foc_core(mc_foc_core_t* mc, mc_foc_init_t* init)
+{
+    ctl_init_foc_core_pi(mc, init);
+}
+
+/**
+ * @brief Initializes the basic motor current controller (FOC Core).
+ * @details Sets up IIR filters for currents and bus voltage, initializes the selected DQ controller,
+ * for d/q axes, configures lead compensators, sets voltage limits, and establishes safe
+ * default execution flags.
+ * @param[out] mc Pointer to the motor current controller instance.
+ * @param[in] kp PI proportional gain, or LADRC b0 when LADRC is selected.
+ * @param[in] ki PI integral gain, or LADRC fc when LADRC is selected.
+ * @param[in] max_vs_pu Maximum stator voltage magnitude in per-unit (e.g., 0.577f for SVPWM).
+ * @param[in] fs Sampling/execution frequency of the control loop (Hz).
+ */
+static inline void ctl_init_foc_core_basic(mc_foc_core_t* mc,
+    parameter_gt kp,
+    parameter_gt ki,
+    parameter_gt max_vs_pu,
+    parameter_gt fs)
+{
+    mc_foc_init_t init = {0};
+    init.fs = fs;
+    init.v_bus = 1.0f;
+    init.v_phase_limit = max_vs_pu;
+    init.v_base = 1.41421356237f;
+    init.i_base = 1.0f;
+    init.current_adc_fc = fs / 3.0f;
+    init.voltage_adc_fc = fs / 3.0f;
+    init.current_loop_bw = fs / (9.0f * 3.141592653589793238462643383279f);
+    init.kpd = init.kpq = kp;
+    init.kid = init.kiq = ki;
+    ctl_init_foc_core_pi(mc, &init);
+}
+
+/**
+ * @brief Sets the output voltage saturation limits for the FOC controller.
+ * @details Configures both circular and rectangular voltage limits. The circular limit
+ * restricts the overall maximum voltage vector magnitude, while the rectangular limit
+ * bounds the individual d/q axis controller outputs. PI integral limits are scaled
+ * to 80% of the rectangular limit.
+ * @param[in,out] mc Pointer to the motor current controller instance.
+ * @param[in] volt_rect_saturation Rectangular saturation limit for d/q axes in per-unit (pu).
+ * @param[in] volt_cir_saturation Circular saturation limit for voltage vector magnitude in per-unit (pu).
+ */
+static inline void ctl_set_foc_core_saturation(mc_foc_core_t* mc,
+    parameter_gt volt_rect_saturation,
+    parameter_gt volt_cir_saturation)
+{
+    ctl_vector2_t limit_max;
+    ctl_vector2_t limit_min;
+    assert(volt_rect_saturation >= 0.0f);
+    assert(volt_cir_saturation >= 0.0f);
+    mc->max_vs_rect = volt_rect_saturation;
+    mc->max_vs_mag = volt_cir_saturation;
+    mc->max_vs_mag_sq = volt_cir_saturation * volt_cir_saturation;
+    limit_max.dat[0] = limit_max.dat[1] = mc->max_vs_rect;
+    limit_min.dat[0] = limit_min.dat[1] = -mc->max_vs_rect;
+    ctl_set_dq_pi_circle_limit_sq(&mc->idq_ctrl, mc->max_vs_mag_sq);
+    ctl_set_dq_pi_rect_limit(&mc->idq_ctrl, &limit_max, &limit_min);
+    ctl_set_pid_int_limit(&mc->idq_ctrl.axis[phase_d], 0.8f * mc->max_vs_rect, -(0.8f * mc->max_vs_rect));
+    ctl_set_pid_int_limit(&mc->idq_ctrl.axis[phase_q], 0.8f * mc->max_vs_rect, -(0.8f * mc->max_vs_rect));
+}

@@ -1,41 +1,24 @@
 /**
  * @file config.h
- * @brief Single-precision C profile. Select it before any GMP numeric header.
- *
- * All translation units of one C executable must use the same ABI. In a
- * portable build define GMP_CTL_PORTABLE and add ctl/component_f to the
- * include path, or force-include this file in every translation unit.
+ * @brief Standard C99 library requirements of the standalone float controllers.
+ * @details No platform, runtime or build-time profile is required. Include the
+ * component headers directly. The target must provide 32-bit IEEE float.
  */
-#ifndef GMP_COMPONENT_F_CONFIG_H
-#define GMP_COMPONENT_F_CONFIG_H
+#pragma once
 
-#include <core/std/cfg/options.cfg.h>
+/** @defgroup CTL_MC_PRESET Archived board and motor data
+ *  @brief Historical calibrations kept with the standalone float library.
+ */
 
-#if defined(SPECIFY_CTRL_GT_TYPE) && SPECIFY_CTRL_GT_TYPE != USING_FLOAT_FPU
-#error "component_f requires float ctrl_gt. Use ctl/component for a configurable C ABI."
-#endif
-#if defined(SPECIFY_PARAMETER_GT_TYPE) && SPECIFY_PARAMETER_GT_TYPE != USING_FLOAT_FPU
-#error "component_f requires float parameter_gt."
-#endif
-#ifndef SPECIFY_CTRL_GT_TYPE
-/** @brief Select the native single-precision control domain. */
-#define SPECIFY_CTRL_GT_TYPE USING_FLOAT_FPU
-#endif
-#ifndef SPECIFY_PARAMETER_GT_TYPE
-/** @brief Keep gains and initialization parameters in the same single-precision ABI. */
-#define SPECIFY_PARAMETER_GT_TYPE USING_FLOAT_FPU
-#endif
+#include <assert.h>
+#include <float.h>
+#include <limits.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
-// An existing platform configuration may supply the peripheral services.
-#if !defined(GMP_CTL_MATH_TYPES_AVAILABLE) && !defined(GMP_COMPONENT_F_USE_PLATFORM)
-#ifndef GMP_CTL_PORTABLE
-/** @brief Use the standalone math profile for controllers without platform services. */
-#define GMP_CTL_PORTABLE
+#if FLT_RADIX != 2 || FLT_MANT_DIG != 24 || FLT_MAX_EXP != 128
+#error "component_f requires a binary32 float implementation."
 #endif
-#ifndef GMP_CTL_PORTABLE_CONFIG_HEADER
-/** @brief Load this profile when GMP resolves its portable configuration. */
-#define GMP_CTL_PORTABLE_CONFIG_HEADER <ctl/component_f/config.h>
-#endif
-#endif
-
-#endif // GMP_COMPONENT_F_CONFIG_H

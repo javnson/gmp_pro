@@ -2,16 +2,330 @@
 /**
  * @file motor_universal_interface.h
  * @brief Defines a universal interface for motor controllers and sensors.
- * @details Float C profile of ctl/component/motor_control/interface/motor_universal_interface.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_get_encoder_position(), ctl_get_encoder_elec_postion(), ctl_calc_position_error()
- * @see ctl_get_encoder_speed(), ctl_get_mtr_current_single(), ctl_get_mtr_current()
- * @see ctl_get_mtr_dc_voltage(), ctl_get_mtr_elec_theta(), ctl_get_mtr_theta()
- * @see ctl_get_mtr_revolution(), ctl_get_mtr_velocity(), ctl_get_mtr_torque()
- * @see ctl_attach_mtr_adc_channels(), ctl_attach_mtr_current(), ctl_attach_mtr_position()
- * @see ctl_attach_mtr_velocity(), ctl_attach_mtr_torque()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/interface/motor_universal_interface.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/interface/motor_universal_interface.h>
+#include "../../detail/control_math.h"
+#include "../../interface/interface_base.h"
+
+/**
+ * @brief Standard data structure for a rotation encoder interface.
+ *
+ * Any structure representing a position sensor should have these members
+ * at its beginning to allow for generic casting and access.
+ */
+typedef struct _tag_rotation_encoder_t
+{
+    /**
+     * @brief Mechanical position of the encoder, in per-unit (p.u.).
+     */
+    ctrl_gt position;
+    /**
+     * @brief Electrical position of the motor, in per-unit (p.u.).
+     */
+    ctrl_gt elec_position;
+    /**
+     * @brief Mechanical revolution count of the motor.
+     */
+    int32_t revolutions;
+} rotation_ift;
+
+/**
+ * @brief Standard data structure for a speed encoder interface.
+ */
+typedef struct _tag_speed_encoder_t
+{
+    /**
+     * @brief Mechanical speed output, in per-unit (p.u.).
+     */
+    ctrl_gt speed;
+} velocity_ift;
+
+/**
+ * @brief Standard data structure for a torque sensor interface.
+ */
+typedef struct _tag_torque_sensor_interface_t
+{
+    /**
+     * @brief Mechanical torque output, in per-unit (p.u.).
+     */
+    ctrl_gt torque;
+} torque_ift;
+
+/**
+ * @brief Universal motor interface structure.
+ *
+ * This structure contains pointers to all sensor inputs for a single motor,
+ * providing a unified access point for control algorithms.
+ */
+typedef struct _tag_universal_mtr_if_t
+{
+    /**
+     * @brief Pointer to the three-phase voltage sensor interface.
+     */
+    tri_adc_ift* uabc;
+    /**
+     * @brief Pointer to the three-phase current sensor interface.
+     */
+    tri_adc_ift* iabc;
+    /**
+     * @brief Pointer to the DC bus voltage sensor interface.
+     */
+    adc_ift* udc;
+    /**
+     * @brief Pointer to the DC bus current sensor interface.
+     */
+    adc_ift* idc;
+    /**
+     * @brief Pointer to the position encoder interface.
+     */
+    rotation_ift* position;
+    /**
+     * @brief Pointer to the speed encoder interface.
+     */
+    velocity_ift* velocity;
+    /**
+     * @brief Pointer to the torque sensor interface.
+     */
+    torque_ift* torque;
+} mtr_ift;
+
+/**
+ * @brief Universal motor current interface structure.
+ */
+typedef struct _tag_universal_mtr_current_if_t
+{
+    /**
+     * @brief Borrowed d- and q-axis current vector in p.u.
+     */
+    vector2_gt* idq;
+} mtr_current_ift;
+
+/**
+ * @brief Gets the mechanical position from a rotation interface.
+ * @param[in] enc Pointer to the rotation interface structure.
+ * @return Mechanical position in per-unit.
+ */
+static inline ctrl_gt ctl_get_encoder_position(rotation_ift* enc)
+{
+    return enc->position;
+}
+
+/**
+ * @brief Gets the electrical position from a rotation interface.
+ * @note There is a typo in the original function name (`postion` instead of `position`).
+ * @param[in] enc Pointer to the rotation interface structure.
+ * @return Electrical position in per-unit.
+ */
+static inline ctrl_gt ctl_get_encoder_elec_postion(rotation_ift* enc)
+{
+    return enc->elec_position;
+}
+
+/**
+ * @brief Safely calculates the position error, preventing fixed-point overflow.
+ * @details Computes the difference between target and feedback positions.
+ * The mechanical revolution difference is saturated to MC_POS_ERROR_REV_LIMIT
+ * before being converted to the ctrl_gt type to guarantee numeric safety.
+ * @param[in] target_revs Target mechanical revolutions (integer part).
+ * @param[in] target_angle Target mechanical position (fractional part, 0.0~1.0 PU).
+ * @param[in] pos_fb Pointer to the rotation encoder feedback interface.
+ * @return ctrl_gt The bounded total position error in PU.
+ */
+static inline ctrl_gt ctl_calc_position_error(int32_t target_revs, ctrl_gt target_angle, const rotation_ift* pos_fb)
+{
+    int32_t rev_error = target_revs - pos_fb->revolutions;
+    if (rev_error > 5)
+    {
+        rev_error = 5;
+    }
+    else if (rev_error < -5)
+    {
+        rev_error = -5;
+    }
+    ctrl_gt ang_error = target_angle - pos_fb->position;
+    ctrl_gt total_error = ((float)rev_error) + ang_error;
+    return total_error;
+}
+
+/**
+ * @brief Gets the speed from a velocity interface.
+ * @param[in] enc Pointer to the velocity interface structure.
+ * @return Mechanical speed in per-unit.
+ */
+static inline ctrl_gt ctl_get_encoder_speed(velocity_ift* enc)
+{
+    return enc->speed;
+}
+
+/**
+ * @brief Gets a single-phase current value.
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @param[in] phase The phase index (0 for U, 1 for V, 2 for W).
+ * @return The current value for the specified phase.
+ */
+static inline ctrl_gt ctl_get_mtr_current_single(mtr_ift* mtr, uint32_t phase)
+{
+    assert(mtr->iabc);
+    assert(phase < 3);
+    return mtr->iabc->value.dat[phase];
+}
+
+/**
+ * @brief Gets a pointer to the three-phase current vector.
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return Pointer to the vector3_gt structure containing phase currents.
+ */
+static inline vector3_gt* ctl_get_mtr_current(mtr_ift* mtr)
+{
+    assert(mtr->iabc);
+    return &mtr->iabc->value;
+}
+
+/**
+ * @brief Gets the DC bus voltage.
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return The DC bus voltage value.
+ */
+static inline ctrl_gt ctl_get_mtr_dc_voltage(mtr_ift* mtr)
+{
+    assert(mtr->udc);
+    return mtr->udc->value;
+}
+
+/**
+ * @brief Gets the motor's electrical angle (theta).
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return The electrical angle in per-unit.
+ */
+static inline ctrl_gt ctl_get_mtr_elec_theta(mtr_ift* mtr)
+{
+    assert(mtr->position);
+    return mtr->position->elec_position;
+}
+
+/**
+ * @brief Gets the motor's mechanical angle (theta).
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return The mechanical angle in per-unit.
+ */
+static inline ctrl_gt ctl_get_mtr_theta(mtr_ift* mtr)
+{
+    assert(mtr->position);
+    return mtr->position->position;
+}
+
+/**
+ * @brief Gets the motor's revolution count.
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return The total number of full revolutions.
+ */
+static inline int32_t ctl_get_mtr_revolution(mtr_ift* mtr)
+{
+    assert(mtr->position);
+    return mtr->position->revolutions;
+}
+
+/**
+ * @brief Gets the motor's velocity.
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return The mechanical velocity in per-unit.
+ */
+static inline ctrl_gt ctl_get_mtr_velocity(mtr_ift* mtr)
+{
+    assert(mtr->velocity);
+    return mtr->velocity->speed;
+}
+
+/**
+ * @brief Gets the motor's torque.
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @return The measured torque in per-unit.
+ */
+static inline ctrl_gt ctl_get_mtr_torque(mtr_ift* mtr)
+{
+    assert(mtr->torque);
+    return mtr->torque->torque;
+}
+
+/**
+ * @brief Attaches all interfaces to universal motor interface.
+ * @param[in,out] mtr Motor parameters in the specified machine model.
+ * @param[in] _iabc Simultaneous three-phase current feedback in p.u.
+ * @param[in] _uabc Three-phase voltage feedback in p.u.
+ * @param[in] _idc DC bus current feedback in p.u.
+ * @param[in] _udc Retained ADC interface for DC bus voltage in p.u.
+ */
+static inline void ctl_attach_mtr_adc_channels(mtr_ift* mtr,
+    tri_adc_ift* _iabc,
+    tri_adc_ift* _uabc,
+    adc_ift* _idc,
+    adc_ift* _udc)
+{
+    mtr->iabc = _iabc;
+    mtr->uabc = _uabc;
+    mtr->idc = _idc;
+    mtr->udc = _udc;
+}
+
+/**
+ * @brief Attaches a three-phase current sensor interface to the universal motor interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ *
+ * @param[in] _iabc Simultaneous three-phase current feedback in p.u.
+ */
+static inline void ctl_attach_mtr_current(mtr_ift* mtr, tri_adc_ift* _iabc)
+{
+    mtr->iabc = _iabc;
+}
+
+/**
+ * @brief Attaches a position encoder interface to the universal motor interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ * @param[in] pos Pointer to the rotation interface.
+ */
+static inline void ctl_attach_mtr_position(mtr_ift* mtr, rotation_ift* pos)
+{
+    mtr->position = pos;
+}
+
+/**
+ * @brief Attaches a velocity sensor interface to the universal motor interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ * @param[in] vel Pointer to the velocity interface.
+ */
+static inline void ctl_attach_mtr_velocity(mtr_ift* mtr, velocity_ift* vel)
+{
+    mtr->velocity = vel;
+}
+
+/**
+ * @brief Attaches a torque sensor interface to the universal motor interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ * @param[in] torque Pointer to the torque interface.
+ */
+static inline void ctl_attach_mtr_torque(mtr_ift* mtr, torque_ift* torque)
+{
+    mtr->torque = torque;
+}
+
+/**
+ * @brief Access a position feedback interface without copying its state.
+ * @param[in] X Pointer to storage compatible with rotation_ift.
+ * @return Borrowed rotation interface pointer.
+ */
+static inline rotation_ift* ctl_position_if(void* X)
+{
+    return (rotation_ift*)X;
+}
+
+/**
+ * @brief Access a speed feedback interface without copying its state.
+ * @param[in] X Pointer to storage compatible with velocity_ift.
+ * @return Borrowed velocity interface pointer.
+ */
+static inline velocity_ift* ctl_speed_if(void* X)
+{
+    return (velocity_ift*)X;
+}

@@ -2,12 +2,160 @@
 /**
  * @file spll_sogi.h
  * @brief Implements a Single-Phase Phase-Locked Loop (SPLL) using a Second-Order Generalized Integrator (SOGI).
- * @details Float C profile of ctl/component/digital_power/sinv/spll_sogi.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_single_phase_pll(), ctl_init_single_phase_pll_T(), ctl_clear_single_phase_pll()
- * @see ctl_step_single_phase_pll(), ctl_get_spll_error_fbk()
+ * @details Standalone float C implementation derived from ctl/component/digital_power/sinv/spll_sogi.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/digital_power/sinv/spll_sogi.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../../intrinsic/discrete/discrete_filter.h"
+#include "../../intrinsic/discrete/discrete_sogi.h"
+
+/**
+ * @brief Data structure for the Single-Phase PLL controller.
+ */
+typedef struct _tag_single_phase_pll
+{
+    /**
+     * @brief Estimated grid frequency in per-unit (1.0 = nominal frequency).
+     */
+    ctrl_gt frequency;
+    /**
+     * @brief Electrical phase in turns, 1.0 == 2*pi rad.
+     */
+    ctrl_gt theta;
+    /**
+     * @brief Sine and cosine evaluated before advancing the phase.
+     */
+    vector2_gt phasor;
+    /**
+     * @brief Signed d-axis voltage in p.u., equal to the peak estimate at lock.
+     */
+    ctrl_gt v_mag;
+    /**
+     * @brief Alpha-Beta voltage (SOGI output)
+     */
+    vector2_gt uab;
+    /**
+     * @brief Rotating-frame voltage in p.u. at the previous electrical phase.
+     */
+    vector2_gt udq;
+    /**
+     * @brief PI correction in p.u. of nominal grid frequency.
+     */
+    ctrl_gt freq_error;
+    /**
+     * @brief Electrical turns per sample at nominal frequency, fg/fs.
+     */
+    ctrl_gt freq_sf;
+    /**
+     * @brief The SOGI-based orthogonal signal generator.
+     */
+    discrete_sogi_t sogi;
+    /**
+     * @brief The PI controller that acts as the loop filter.
+     */
+    ctl_pid_t spll_ctrl;
+    /**
+     * @brief Low-pass filter for the q-axis component to reduce harmonics.
+     */
+    ctl_low_pass_filter_t filter_uq;
+} ctl_single_phase_pll, spll_sogi_t;
+
+/**
+ * @brief Clears the internal states of the PLL.
+ * @details Resets the SOGI, filters, and phase angle to a known initial state.
+ * @param[in,out] spll Pointer to the Single-Phase PLL instance.
+ */
+static inline void ctl_clear_single_phase_pll(ctl_single_phase_pll* spll)
+{
+    ctl_clear_lowpass_filter(&spll->filter_uq);
+    ctl_clear_discrete_sogi(&spll->sogi);
+    ctl_clear_pid(&spll->spll_ctrl);
+    spll->theta = 0.0f;
+    spll->frequency = 1.0f;
+    spll->freq_error = 0.0f;
+    spll->v_mag = 0.0f;
+    ctl_vector2_clear(&spll->uab);
+    ctl_vector2_clear(&spll->udq);
+    ctl_set_phasor_via_angle(spll->theta, &spll->phasor);
+}
+
+/**
+ * @brief Update the single-phase PLL once per voltage sample at fs.
+ * @details The Park transform uses the phase at the start of the tick. The PI corrects frequency in p.u.
+ * of fg. The final angle advances by frequency times fg/fs in turns, 1.0 == 2*pi rad.
+ * The stored phasor still represents the start of the tick.
+ * @param[in,out] spll Pointer to the Single-Phase PLL instance.
+ * @param[in] ac_input Instantaneous terminal voltage in p.u. at the PLL sample rate.
+ */
+static inline void ctl_step_single_phase_pll(ctl_single_phase_pll* spll, ctrl_gt ac_input)
+{
+    ctl_step_discrete_sogi(&spll->sogi, ac_input);
+    spll->uab.dat[phase_alpha] = -ctl_get_discrete_sogi_qs(&spll->sogi);
+    spll->uab.dat[phase_beta] = ctl_get_discrete_sogi_ds(&spll->sogi);
+    ctl_set_phasor_via_angle(spll->theta, &spll->phasor);
+    ctl_ct_park2(&spll->uab, &spll->phasor, &spll->udq);
+    spll->v_mag = spll->udq.dat[phase_d];
+    ctl_step_lowpass_filter(&spll->filter_uq, spll->udq.dat[phase_q]);
+    spll->freq_error = ctl_step_pid_ser(&spll->spll_ctrl, ctl_get_lowpass_filter_result(&spll->filter_uq));
+    spll->frequency = 1.0f + spll->freq_error;
+    spll->theta = (spll->theta + (spll->frequency * spll->freq_sf)) -
+                  ((int32_t)(spll->theta + (spll->frequency * spll->freq_sf)));
+}
+
+/**
+ * @brief Gets the filtered q-axis component, which represents the phase error.
+ * @param[in] spll Pointer to the Single-Phase PLL instance.
+ * @return The filtered phase error signal (udq.q).
+ */
+static inline ctrl_gt ctl_get_spll_error_fbk(ctl_single_phase_pll* spll)
+{
+    return ctl_get_lowpass_filter_result(&spll->filter_uq);
+}
+
+/**
+ * @brief Initializes the Single-Phase PLL module.
+ * @param[out] spll Pointer to the Single-Phase PLL instance.
+ * @param[in] gain PI gain in p.u. frequency correction per p.u. quadrature voltage.
+ * @param[in] Ti Series PI integral gain in inverse seconds.
+ * @param[in] fc Cutoff frequency (Hz) for the q-axis low-pass filter.
+ * @param[in] fg Nominal grid frequency (e.g., 50 or 60 Hz).
+ * @param[in] fs Controller execution frequency (Hz).
+ */
+static inline void ctl_init_single_phase_pll(ctl_single_phase_pll* spll,
+    parameter_gt gain,
+    parameter_gt Ti,
+    parameter_gt fc,
+    parameter_gt fg,
+    parameter_gt fs)
+{
+    ctl_clear_single_phase_pll(spll);
+    ctl_init_discrete_sogi(&spll->sogi, 0.5f, fg, fs);
+    ctl_init_lp_filter(&spll->filter_uq, fs, fc);
+    ctl_init_pid_Tmode(&spll->spll_ctrl, gain, Ti, 0, fs);
+    spll->freq_sf = fg / fs;
+}
+
+/**
+ * @brief Initializes the Single-Phase PLL module.
+ * @param[out] spll Pointer to the Single-Phase PLL instance.
+ * @param[in] gain PI gain in p.u. frequency correction per p.u. quadrature voltage.
+ * @param[in] ki Integral time constant (s) for the PLL's PI loop filter.
+ * @param[in] fc Cutoff frequency (Hz) for the q-axis low-pass filter.
+ * @param[in] fg Nominal grid frequency (e.g., 50 or 60 Hz).
+ * @param[in] fs Controller execution frequency (Hz).
+ */
+static inline void ctl_init_single_phase_pll_T(ctl_single_phase_pll* spll,
+    parameter_gt gain,
+    parameter_gt ki,
+    parameter_gt fc,
+    parameter_gt fg,
+    parameter_gt fs)
+{
+    ctl_clear_single_phase_pll(spll);
+    ctl_init_discrete_sogi(&spll->sogi, 0.5f, fg, fs);
+    ctl_init_lp_filter(&spll->filter_uq, fs, fc);
+    ctl_init_pid(&spll->spll_ctrl, gain, ki, 0, fs);
+    spll->freq_sf = fg / fs;
+}

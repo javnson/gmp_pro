@@ -3,11 +3,7 @@
  * @brief Hosted clock and critical-section hooks for the GMP Scope test.
  */
 #include <stdio.h>
-#if defined(BENCH_COMPONENT_F)
-#include <ctl/component_f/dsa/dsa_dl_scope.h>
-#else
 #include <ctl/component/dsa/dsa_dl_scope.h>
-#endif
 #include <core/dev/datalink/datalink.h>
 
 _Static_assert(sizeof(ctrl_gt) == 4 && sizeof(parameter_gt) == 4, "Hosted float configuration required");

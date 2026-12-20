@@ -2,11 +2,99 @@
 /**
  * @file back_stepping.h
  * @brief Implements a Backstepping controller for Single-Input Single-Output (SISO) systems.
- * @details Float C profile of ctl/component/intrinsic/advance/back_stepping.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_backstepping(), ctl_clear_backstepping(), ctl_step_backstepping()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/advance/back_stepping.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/advance/back_stepping.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Initialization parameters for the Backstepping controller module.
+ * @details These parameters model the plant as a first-order system.
+ */
+typedef struct
+{
+    /**
+     * @brief The main gain for the tracking error dynamics.
+     */
+    parameter_gt k1;
+    /**
+     * @brief Plant gain.
+     */
+    parameter_gt K_p;
+    /**
+     * @brief Plant time constant (s).
+     */
+    parameter_gt tau_p;
+} ctl_backstepping_init_t;
+
+/**
+ * @brief Main structure for the Backstepping controller.
+ */
+typedef struct
+{
+    /**
+     * @brief The calculated control output.
+     */
+    ctrl_gt u_out;
+    /**
+     * @brief Tracking error gain.
+     */
+    ctrl_gt k1;
+    /**
+     * @brief Plant gain.
+     */
+    ctrl_gt inv_K_p;
+    /**
+     * @brief Plant time constant.
+     */
+    ctrl_gt tau_p;
+} ctl_backstepping_controller_t;
+
+/**
+ * @brief Resets the internal states of the Backstepping controller.
+ * @param[out] bc Pointer to the Backstepping controller structure.
+ */
+static inline void ctl_clear_backstepping(ctl_backstepping_controller_t* bc)
+{
+    bc->u_out = 0.0f;
+}
+
+/**
+ * @brief Executes one step of the Backstepping control algorithm.
+ * @details This function calculates the required control input to
+ * make the plant's output track the reference signal.
+ * @param[out] bc Pointer to the Backstepping controller structure.
+ * @param[in] y_ref The reference command for the system.
+ * @param[in] y_ref_dot The time derivative of the reference command.
+ * @param[in] y_actual The measured output from the plant.
+ * @param[in] disturbance_est An estimate of an additive output disturbance.
+ * @return The calculated control signal `u` to be sent to the plant.
+ */
+static inline ctrl_gt ctl_step_backstepping(ctl_backstepping_controller_t* bc,
+    ctrl_gt y_ref,
+    ctrl_gt y_ref_dot,
+    ctrl_gt y_actual,
+    ctrl_gt disturbance_est)
+{
+    ctrl_gt error = y_ref - y_actual;
+    ctrl_gt term1 = bc->tau_p * (y_ref_dot + (bc->k1 * error));
+    ctrl_gt term2 = y_actual - disturbance_est;
+    bc->u_out = (term1 + term2) * bc->inv_K_p;
+    return bc->u_out;
+}
+
+/**
+ * @brief Initializes the Backstepping controller module.
+ * @param[out] bc Pointer to the Backstepping controller structure.
+ * @param[in] init Pointer to the initialization parameters.
+ */
+static inline void ctl_init_backstepping(ctl_backstepping_controller_t* bc, const ctl_backstepping_init_t* init)
+{
+    assert(fabsf(init->K_p) > 1e-9f);
+    parameter_gt inv_kp_val = 1.0f / init->K_p;
+    bc->k1 = init->k1;
+    bc->tau_p = init->tau_p;
+    bc->inv_K_p = inv_kp_val;
+    ctl_clear_backstepping(bc);
+}

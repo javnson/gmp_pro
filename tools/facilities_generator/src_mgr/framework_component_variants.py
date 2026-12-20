@@ -7,14 +7,21 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from facility_dependency_audit import INCLUDE_RE, find_cycles
+from facility_dependency_audit import direct_includes, find_cycles
 from framework_data_model_v4 import FrameworkDataModel
 
 LOCATION = "${GMP_PRO_LOCATION}/"
 C_ROOT = "ctl/component/"
 FLOAT_ROOT = "ctl/component_f/"
 CPP_ROOT = "cctl/ctl_component/"
-CONFIG = {"config.h", "gmp_ctl_portable_config.h"}
+FLOAT_SUPPORT = {"config.h", "detail/control_math.h"}
+CPP_SUPPORT = {"detail/control_math.hpp", "numeric/fixed.hpp", "numeric/complex.hpp", "numeric/vector.hpp"}
+# Only system headers may use <> in the relocatable C tree.
+C_HEADERS = set("""
+    assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h
+    math.h setjmp.h signal.h stdalign.h stdarg.h stdatomic.h stdbool.h stddef.h stdint.h
+    stdio.h stdlib.h stdnoreturn.h string.h tgmath.h threads.h time.h uchar.h wchar.h wctype.h
+""".split())
 
 
 def _owners(repo, registry):
@@ -48,11 +55,12 @@ def _entries(repo, registry, owners, prefix, old):
     groups = defaultdict(list)
     header_keys = {}
     base_key = "component|_internal"
+    support = FLOAT_SUPPORT if is_float else CPP_SUPPORT
     for header in sorted(directory.rglob("*")):
         if not header.is_file() or header.suffix.lower() != (".h" if is_float else ".hpp"):
             continue
         relative = header.relative_to(directory)
-        if relative.as_posix() in CONFIG or relative.parts[0] in ("detail", "numeric"):
+        if relative.as_posix() in support or relative.parts[0] in ("detail", "numeric"):
             key = base_key
         else:
             key = owners.get(relative.with_suffix("").as_posix())
@@ -66,8 +74,9 @@ def _entries(repo, registry, owners, prefix, old):
             groups.setdefault("|".join(parts[:i] + ["_internal"]), [])
     if not groups[base_key] or len(header_keys) == len(groups[base_key]):
         raise ValueError(f"Missing generated control headers under {directory}")
-    if is_float and {p.name for p in groups[base_key]} != CONFIG:
-        raise ValueError(f"Missing float configuration headers under {directory}")
+    missing = support - {p.relative_to(directory).as_posix() for p in groups[base_key]}
+    if missing:
+        raise ValueError(f"Missing support headers under {directory}: {sorted(missing)}")
 
     def module(key):
         return layer + key[len("component"):]
@@ -77,14 +86,14 @@ def _entries(repo, registry, owners, prefix, old):
         source = registry["modules"]["ctl"][key]
         name = module(key)
         dependencies = set()
-        if is_float and headers:
-            if key == base_key:
-                dependencies.add("ctl|portable|_internal")
-            else:
-                dependencies.update((module(base_key), "ctl|" + key))
+        if is_float and headers and key != base_key:
+            dependencies.add(module(base_key))
         for header in headers:
-            for raw in INCLUDE_RE.findall(header.read_bytes()):
-                path = raw.decode("utf-8")
+            for quoted, path in direct_includes(repo, header.relative_to(repo).as_posix(), local_only=is_float):
+                if is_float and not quoted:
+                    if path not in C_HEADERS:
+                        raise ValueError(f"{header} requires a non-standard C header: {path}")
+                    continue
                 if path.startswith(prefix):
                     if path not in header_keys:
                         raise ValueError(f"{header} includes missing header {path}")
@@ -97,13 +106,15 @@ def _entries(repo, registry, owners, prefix, old):
                     # scope_protocol.h can use parameter_gt when GMP CTL is enabled.
                     dependencies.update(dep for dep in source["depends_on"]
                                         if dep.startswith(("core|", "ctl|math_block|")))
-                elif not is_float and path.startswith(("ctl/", "core/", "cctl/")):
-                    raise ValueError(f"{header} refers outside the C++ control library: {path}")
+                elif quoted or path.startswith(("ctl/", "core/", "cctl/")):
+                    raise ValueError(f"{header} refers outside {prefix}: {path}")
 
         label = "Float C" if is_float else "C++17"
         title = source.get("description") or key.rsplit("|", 1)[-1]
         if key == base_key:
-            title = "Single-precision configuration" if is_float else "Typed math, fixed point, complex and vector arithmetic"
+            title = "Standalone float math" if is_float else "Typed math, fixed point, complex and vector arithmetic"
+        elif is_float and source.get("requires_platform"):
+            title = "Standalone trigger and scope capture with application callbacks"
         dirs = [LOCATION] if headers else []
         if is_float and key == base_key:
             dirs.insert(0, LOCATION + FLOAT_ROOT.rstrip("/"))
@@ -123,7 +134,7 @@ def _entries(repo, registry, owners, prefix, old):
             ])),
             "depends_on": sorted(dependencies),
         }
-        if source.get("requires_platform"):
+        if not is_float and source.get("requires_platform"):
             data["requires_platform"] = True
         previous = old.get(name, {})
         if previous.get("variant_of") == data["variant_of"] and "tasks" in previous:

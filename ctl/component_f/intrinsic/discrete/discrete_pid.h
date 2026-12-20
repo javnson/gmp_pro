@@ -2,12 +2,181 @@
 /**
  * @file discrete_pid.h
  * @brief Provides a discrete PID controller implementation.
- * @details Float C profile of ctl/component/intrinsic/discrete/discrete_pid.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_discrete_pid(), ctl_clear_discrete_pid(), ctl_set_discrete_pid_limit()
- * @see ctl_step_discrete_pid(), ctl_get_discrete_pid_output()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/discrete/discrete_pid.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/discrete/discrete_pid.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Structure for PID controller tuning parameters.
+ * @note This structure is defined for clarity but is not directly used by any function
+ * in the current implementation. The `ctl_init_discrete_pid` function accepts
+ * individual parameters instead.
+ */
+typedef struct _tag_discrete_pid_tuning_t
+{
+    /**
+     * @brief Proportional Gain
+     */
+    parameter_gt kp;
+    /**
+     * @brief Integral Time Constant
+     */
+    parameter_gt Ti;
+    /**
+     * @brief Derivative Time Constant
+     */
+    parameter_gt Td;
+    /**
+     * @brief Sampling Frequency in Hz
+     */
+    parameter_gt fs;
+} discrete_pid_tuning_t;
+
+/**
+ * @brief State variables and parameters for the discrete PID controller.
+ */
+typedef struct _tag_discrete_pid_t
+{
+    /**
+     * @brief Controller input at the current time step (u[k])
+     */
+    ctrl_gt input;
+    /**
+     * @brief Controller output at the current time step (y[k])
+     */
+    ctrl_gt output;
+    /**
+     * @brief Coefficient for the input term u[k]
+     */
+    ctrl_gt b0;
+    /**
+     * @brief Coefficient for the input term u[k-1]
+     */
+    ctrl_gt b1;
+    /**
+     * @brief Coefficient for the input term u[k-2]
+     */
+    ctrl_gt b2;
+    /**
+     * @brief Input value from the previous time step (u[k-1])
+     */
+    ctrl_gt input_1;
+    /**
+     * @brief Input value from two time steps ago (u[k-2])
+     */
+    ctrl_gt input_2;
+    /**
+     * @brief Output value from the previous time step (y[k-1])
+     */
+    ctrl_gt output_1;
+    /**
+     * @brief Output saturation upper limit
+     */
+    ctrl_gt output_max;
+    /**
+     * @brief Output saturation lower limit
+     */
+    ctrl_gt output_min;
+} discrete_pid_t;
+
+/**
+ * @brief Clears the historical states of the PID controller.
+ * @details Resets the historical input and output values to zero, which is useful
+ * for restarting the control process without re-initialization.
+ * @param[out] pid Pointer to a discrete_pid_t structure.
+ */
+static inline void ctl_clear_discrete_pid(discrete_pid_t* pid)
+{
+    pid->input = 0.0f;
+    pid->input_1 = 0.0f;
+    pid->input_2 = 0.0f;
+    pid->output = 0.0f;
+    pid->output_1 = 0.0f;
+}
+
+/**
+ * @brief Sets the output limits for the PID controller.
+ *
+ * @param[out] pid Pointer to a discrete_pid_t structure.
+ * @param[in] limit_max The maximum output value (upper saturation limit).
+ * @param[in] limit_min The minimum output value (lower saturation limit).
+ */
+static inline void ctl_set_discrete_pid_limit(discrete_pid_t* pid, ctrl_gt limit_max, ctrl_gt limit_min)
+{
+    pid->output_max = limit_max;
+    pid->output_min = limit_min;
+}
+
+/**
+ * @brief Executes one calculation step of the PID controller.
+ * @details Calculates the controller output based on the current input and updates the historical states.
+ * The output is saturated according to the configured limits.
+ *
+ * @param[in,out] ctrl Pointer to a discrete_pid_t structure.
+ * @param[in] input The current controller input value (e.g., the error signal).
+ * @return ctrl_gt The calculated and saturated output value of the controller.
+ */
+static inline ctrl_gt ctl_step_discrete_pid(discrete_pid_t* ctrl, ctrl_gt input)
+{
+    ctrl->input = input;
+    ctrl->output = ctrl->b0 * ctrl->input;
+    ctrl->output += ctrl->b1 * ctrl->input_1;
+    ctrl->output += ctrl->b2 * ctrl->input_2;
+    ctrl->output += ctrl->output_1;
+    ctrl->output = saturation_static_inline(ctrl->output, ctrl->output_max, ctrl->output_min);
+    ctrl->input_2 = ctrl->input_1;
+    ctrl->input_1 = ctrl->input;
+    ctrl->output_1 = ctrl->output;
+    return ctrl->output;
+}
+
+/**
+ * @brief Gets the most recent output value from the PID controller.
+ *
+ * @param[in] ctrl Pointer to a discrete_pid_t structure.
+ * @return ctrl_gt The last calculated output value of the controller.
+ */
+static inline ctrl_gt ctl_get_discrete_pid_output(discrete_pid_t* ctrl)
+{
+    return ctrl->output;
+}
+
+/**
+ * @brief Initializes the discrete PID controller.
+ *
+ * @param[out] pid Pointer to a discrete_pid_t structure.
+ * @param[in] kp Proportional gain.
+ * @param[in] Ti Integral time constant.
+ * @param[in] Td Derivative time constant.
+ * @param[in] fs Sampling frequency (Hz).
+ */
+static inline void ctl_init_discrete_pid(discrete_pid_t* pid,
+    parameter_gt kp,
+    parameter_gt Ti,
+    parameter_gt Td,
+    parameter_gt fs)
+{
+    assert(fs > 0.0f);
+    pid->input = 0;
+    pid->input_1 = 0;
+    pid->input_2 = 0;
+    pid->output = 0;
+    pid->output_1 = 0;
+    parameter_gt ki = 0.0f;
+    if (Ti > 1.0e-12f)
+    {
+        ki = kp / Ti;
+    }
+    parameter_gt kd = kp * Td;
+    parameter_gt b2 = kd * fs;
+    parameter_gt b1 = ki / 2.0f / fs - kp - 2.0f * kd * fs;
+    parameter_gt b0 = kp + kd * fs + ki / 2.0f / fs;
+    pid->b2 = b2;
+    pid->b1 = b1;
+    pid->b0 = b0;
+    pid->output_max = 1.0f;
+    pid->output_min = -1.0f;
+    ctl_clear_discrete_pid(pid);
+}

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import posixpath
 import re
 from pathlib import Path
 
@@ -17,7 +18,19 @@ from framework_registry import load_registry
 
 
 CODE_SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp", ".inl", ".inc"}
-INCLUDE_RE = re.compile(rb'^\s*#\s*include\s*[<\"]([^>\"]+)[>\"]', re.MULTILINE)
+INCLUDE_RE = re.compile(rb'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
+
+
+def direct_includes(repo: Path, relative: str, *, local_only=False):
+    """Resolve quoted paths beside the including file before searching the include root."""
+    for opener, raw in INCLUDE_RE.findall((repo / relative).read_bytes()):
+        include = raw.decode("utf-8", errors="replace").replace("\\", "/")
+        quoted = opener == b'"'
+        if quoted:
+            local = posixpath.normpath(posixpath.join(posixpath.dirname(relative), include))
+            if local_only or (repo / local).is_file():
+                include = local
+        yield quoted, include
 
 
 def parse_args() -> argparse.Namespace:
@@ -124,11 +137,8 @@ def main() -> int:
         available = dependency_closure(module, modules) | {module}
         for relative in module_files:
             actual_relative = actual_paths[relative]
-            for raw_include in INCLUDE_RE.findall((repo / actual_relative).read_bytes()):
-                try:
-                    include = raw_include.decode("ascii").replace("\\", "/").lower()
-                except UnicodeDecodeError:
-                    continue
+            for _, path in direct_includes(repo, actual_relative):
+                include = path.lower()
                 target = canonical_owner(include, owners, files)
                 if target is None or target in available or include in module_files:
                     continue

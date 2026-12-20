@@ -2,14 +2,360 @@
 /**
  * @file basic_mech_ctrl.h
  * @brief Implements an advanced mechanical loop (Velocity/Position) controller in Per-Unit (PU) system.
- * @details Float C profile of ctl/component/motor_control/mechanical_loop/basic_mech_ctrl.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_autotuning_mech_ctrl(), ctl_init_mech_ctrl(), ctl_attach_mech_ctrl()
- * @see ctl_clear_mech_ctrl(), ctl_set_mech_mode_rt(), ctl_set_mech_target_velocity()
- * @see ctl_set_mech_ctrl_mode(), ctl_set_mech_target_position(), ctl_step_mech_ctrl()
- * @see ctl_step_mech_ctrl_pip(), ctl_get_mech_cmd()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/mechanical_loop/basic_mech_ctrl.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/mechanical_loop/basic_mech_ctrl.h>
+#include "../../detail/control_math.h"
+#include "../../intrinsic/basic/divider.h"
+#include "../../intrinsic/basic/slope_limiter.h"
+#include "../../intrinsic/continuous/continuous_pid.h"
+#include "../interface/motor_universal_interface.h"
+
+/**
+ * @brief Available operating modes for the mechanical controller.
+ */
+typedef enum
+{
+    /**
+     * @brief Disable mechanical control and command zero torque.
+     */
+    MECH_MODE_DISABLE = 0,
+    /**
+     * @brief Generate the torque command with the speed PI controller.
+     */
+    MECH_MODE_VELOCITY = 1,
+    /**
+     * @brief Feed the outer position P controller into the speed PI loop.
+     */
+    MECH_MODE_POSITION = 2
+} ctl_mech_mode_e;
+
+/**
+ * @brief Initialization parameters for the Mechanical Controller.
+ */
+typedef struct _tag_mech_ctrl_init
+{
+    /**
+     * @brief Execution frequency of the inner current loop (Hz).
+     */
+    parameter_gt fs;
+    /**
+     * @brief Divider ratio (e.g., 5-10) for the mechanical loop.
+     */
+    uint32_t mech_division;
+    /**
+     * @brief Total system inertia J (kg*m^2).
+     */
+    parameter_gt inertia;
+    /**
+     * @brief Viscous friction coefficient B (Nm/(rad/s)). Optional, often 0.
+     */
+    parameter_gt damping;
+    /**
+     * @brief Motor torque constant Kt (Nm/A).
+     */
+    parameter_gt torque_const;
+    /**
+     * @brief Base mechanical speed for per-unit conversion (rad/s).
+     */
+    parameter_gt omega_base;
+    /**
+     * @brief Base current for per-unit conversion (A).
+     */
+    parameter_gt i_base;
+    /**
+     * @brief Absolute maximum speed reference (PU).
+     */
+    parameter_gt speed_limit;
+    /**
+     * @brief Maximum velocity slew rate (PU/s).
+     */
+    parameter_gt speed_slope_limit;
+    /**
+     * @brief Absolute maximum current/torque output reference (PU).
+     */
+    parameter_gt cur_limit;
+    /**
+     * @brief Target bandwidth for velocity loop (Hz).
+     */
+    parameter_gt target_vel_bw;
+    /**
+     * @brief Target bandwidth for position loop (Hz).
+     */
+    parameter_gt target_pos_bw;
+    /**
+     * @brief Calculated PU Proportional gain for velocity loop.
+     */
+    parameter_gt vel_kp;
+    /**
+     * @brief Calculated PU Integral gain for velocity loop.
+     */
+    parameter_gt vel_ki;
+    /**
+     * @brief Calculated PU Proportional gain for position loop.
+     */
+    parameter_gt pos_kp;
+    /**
+     * @brief Calculated PU Integral gain for position loop.
+     */
+    parameter_gt pos_ki;
+} ctl_mech_init_t;
+
+/**
+ * @brief Main structure for the Mechanical Controller.
+ */
+typedef struct _tag_mech_ctrl
+{
+    /**
+     * @brief Standard rotation feedback interface (PU).
+     */
+    rotation_ift* pos_if;
+    /**
+     * @brief Standard velocity feedback interface (PU).
+     */
+    velocity_ift* spd_if;
+    /**
+     * @brief Current operating mode.
+     */
+    ctl_mech_mode_e active_mode;
+    /**
+     * @brief Velocity PI/IPD controller.
+     */
+    ctl_pid_t vel_ctrl;
+    /**
+     * @brief Position P controller.
+     */
+    ctl_pid_t pos_ctrl;
+    /**
+     * @brief Velocity trajectory/profile generator.
+     */
+    ctl_slope_limiter_t vel_traj;
+    /**
+     * @brief Divider to down-sample from current loop freq.
+     */
+    ctl_divider_t div_mech;
+    /**
+     * @brief Target position (full revolutions).
+     */
+    int32_t target_revs;
+    /**
+     * @brief Target position (fractional angle 0~1 PU).
+     */
+    ctrl_gt target_angle;
+    /**
+     * @brief Raw target velocity (PU).
+     */
+    ctrl_gt target_velocity;
+    /**
+     * @brief Dynamic speed saturation limit (PU).
+     */
+    ctrl_gt speed_limit;
+    /**
+     * @brief The final calculated current/torque command (PU).
+     */
+    ctrl_gt torque_cmd;
+} ctl_mech_ctrl_t;
+
+/**
+ * @brief Attaches feedback interfaces to the mechanical controller.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
+ */
+static inline void ctl_attach_mech_ctrl(ctl_mech_ctrl_t* ctrl, rotation_ift* pos_if, velocity_ift* spd_if)
+{
+    ctrl->pos_if = pos_if;
+    ctrl->spd_if = spd_if;
+}
+
+/**
+ * @brief Clears the internal states of the mechanical loop.
+ * @param[in,out] ctrl Mechanical controller instance.
+ */
+static inline void ctl_clear_mech_ctrl(ctl_mech_ctrl_t* ctrl)
+{
+    ctl_clear_pid(&ctrl->vel_ctrl);
+    ctl_clear_pid(&ctrl->pos_ctrl);
+    ctl_clear_slope_limiter(&ctrl->vel_traj);
+    ctl_clear_divider(&ctrl->div_mech);
+    ctrl->torque_cmd = 0.0f;
+}
+
+/**
+ * @brief Sets the operating mode with Bumpless Transfer.
+ * @param[in] current_feedback Measured q-axis current in p.u. used to preload the speed PI integrator.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] mode Select disabled, PI speed control or cascaded position and speed control.
+ */
+static inline void ctl_set_mech_mode_rt(ctl_mech_ctrl_t* ctrl, ctl_mech_mode_e mode, ctrl_gt current_feedback)
+{
+    if (ctrl->active_mode == mode)
+        return;
+    if (mode == MECH_MODE_VELOCITY || mode == MECH_MODE_POSITION)
+    {
+        ctl_set_pid_integrator(&ctrl->vel_ctrl, current_feedback);
+        ctrl_gt actual_spd = (ctrl->spd_if != NULL) ? ctrl->spd_if->speed : 0.0f;
+        ctl_set_slope_limiter_current(&ctrl->vel_traj, actual_spd);
+        ctrl->target_velocity = actual_spd;
+        if (mode == MECH_MODE_POSITION && ctrl->pos_if != NULL)
+        {
+            ctrl->target_revs = ctrl->pos_if->revolutions;
+            ctrl->target_angle = ctrl->pos_if->position;
+            ctl_clear_pid(&ctrl->pos_ctrl);
+        }
+    }
+    else
+    {
+        ctl_clear_mech_ctrl(ctrl);
+    }
+    ctrl->active_mode = mode;
+}
+
+/**
+ * @brief Sets the target velocity for Velocity Mode.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] spd_pu Speed in p.u.
+ */
+static inline void ctl_set_mech_target_velocity(ctl_mech_ctrl_t* ctrl, ctrl_gt spd_pu)
+{
+    ctrl->target_velocity = saturation_static_inline(spd_pu, ctrl->speed_limit, -ctrl->speed_limit);
+}
+
+/**
+ * @brief Sets the operating mode.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] mode Select disabled, PI speed control or cascaded position and speed control.
+ */
+static inline void ctl_set_mech_ctrl_mode(ctl_mech_ctrl_t* ctrl, ctl_mech_mode_e mode)
+{
+    ctrl->active_mode = mode;
+}
+
+/**
+ * @brief Sets the target position for Position Mode.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] revs Signed whole mechanical revolutions of the position target.
+ * @param[in] angle_pu Fractional mechanical turn of the target, from zero up to one turn.
+ */
+static inline void ctl_set_mech_target_position(ctl_mech_ctrl_t* ctrl, int32_t revs, ctrl_gt angle_pu)
+{
+    ctrl->target_revs = revs;
+    ctrl->target_angle = angle_pu;
+}
+
+/**
+ * @brief Executes one step of the mechanical control loop using standard P-PI.
+ * @param[in,out] ctrl Mechanical controller instance.
+ */
+static inline void ctl_step_mech_ctrl(ctl_mech_ctrl_t* ctrl)
+{
+    if (ctrl->active_mode == MECH_MODE_DISABLE)
+    {
+        ctrl->torque_cmd = 0.0f;
+        return;
+    }
+    if (ctl_step_divider(&ctrl->div_mech))
+    {
+        assert(ctrl->spd_if != NULL);
+        ctrl_gt vel_cmd_pu = ctrl->target_velocity;
+        if (ctrl->active_mode == MECH_MODE_POSITION)
+        {
+            assert(ctrl->pos_if != NULL);
+            ctrl_gt pos_error_pu = ctl_calc_position_error(ctrl->target_revs, ctrl->target_angle, ctrl->pos_if);
+            vel_cmd_pu = ctl_step_pid_par(&ctrl->pos_ctrl, pos_error_pu);
+        }
+        ctrl_gt smoothed_vel_cmd_pu = ctl_step_slope_limiter(&ctrl->vel_traj, vel_cmd_pu);
+        ctrl_gt spd_error_pu = smoothed_vel_cmd_pu - ctrl->spd_if->speed;
+        ctrl->torque_cmd = ctl_step_pid_par(&ctrl->vel_ctrl, spd_error_pu);
+    }
+}
+
+/**
+ * @brief Executes one step of the mechanical control loop using PIP (P-IPD) architecture.
+ * @param[in,out] ctrl Mechanical controller instance.
+ */
+static inline void ctl_step_mech_ctrl_pip(ctl_mech_ctrl_t* ctrl)
+{
+    if (ctrl->active_mode == MECH_MODE_DISABLE)
+    {
+        ctrl->torque_cmd = 0.0f;
+        return;
+    }
+    if (ctl_step_divider(&ctrl->div_mech))
+    {
+        assert(ctrl->spd_if != NULL);
+        ctrl_gt vel_cmd_pu = ctrl->target_velocity;
+        if (ctrl->active_mode == MECH_MODE_POSITION)
+        {
+            assert(ctrl->pos_if != NULL);
+            ctrl_gt pos_error_pu = ctl_calc_position_error(ctrl->target_revs, ctrl->target_angle, ctrl->pos_if);
+            vel_cmd_pu = ctl_step_pid_par(&ctrl->pos_ctrl, pos_error_pu);
+        }
+        ctrl_gt smoothed_vel_cmd_pu = ctl_step_slope_limiter(&ctrl->vel_traj, vel_cmd_pu);
+        ctrl->torque_cmd = ctl_step_ipd_par(&ctrl->vel_ctrl, smoothed_vel_cmd_pu, ctrl->spd_if->speed);
+    }
+}
+
+/**
+ * @brief Gets the calculated current/torque command (in PU).
+ * @param[in] ctrl Mechanical controller instance.
+ * @return Torque request in the controller output domain.
+ */
+static inline ctrl_gt ctl_get_mech_cmd(const ctl_mech_ctrl_t* ctrl)
+{
+    return ctrl->torque_cmd;
+}
+
+/**
+ * @brief Tune the mechanical controller.
+ * @param[in,out] init Initialization parameters read during configuration.
+ */
+static inline void ctl_autotuning_mech_ctrl(ctl_mech_init_t* init)
+{
+    parameter_gt kt = (init->torque_const > 1e-6f) ? init->torque_const : 1.0f;
+    parameter_gt i_base = (init->i_base > 1e-6f) ? init->i_base : 1.0f;
+    parameter_gt w_base = (init->omega_base > 1e-6f) ? init->omega_base : 1.0f;
+    parameter_gt scale_vel_to_pu = w_base / i_base;
+    parameter_gt scale_pos_to_pu = 6.283185307179586476925286766559f / w_base;
+    parameter_gt w_cv = 6.283185307179586476925286766559f * init->target_vel_bw;
+    parameter_gt kp_phy = (init->inertia * w_cv) / kt;
+    init->vel_kp = kp_phy * scale_vel_to_pu;
+    parameter_gt ki_phy;
+    if (init->damping > 1e-6f)
+    {
+        ki_phy = (init->damping * w_cv) / kt;
+    }
+    else
+    {
+        ki_phy = kp_phy * (w_cv / 10.0f);
+    }
+    init->vel_ki = ki_phy * scale_vel_to_pu;
+    parameter_gt w_cp = 6.283185307179586476925286766559f * init->target_pos_bw;
+    init->pos_kp = w_cp * scale_pos_to_pu;
+    init->pos_ki = 0;
+}
+
+/**
+ * @brief Initialize the mechanical controller.
+ * @param[out] ctrl Mechanical controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
+static inline void ctl_init_mech_ctrl(ctl_mech_ctrl_t* ctrl, const ctl_mech_init_t* init)
+{
+    parameter_gt fs_mech = init->fs / (float)init->mech_division;
+    ctl_init_pid(&ctrl->vel_ctrl, init->vel_kp, init->vel_ki, 0.0f, fs_mech);
+    ctl_set_pid_limit(&ctrl->vel_ctrl, init->cur_limit, -init->cur_limit);
+    ctl_set_pid_int_limit(&ctrl->vel_ctrl, init->cur_limit, -init->cur_limit);
+    ctl_init_pid(&ctrl->pos_ctrl, init->pos_kp, init->pos_ki, 0.0f, fs_mech);
+    ctl_set_pid_limit(&ctrl->pos_ctrl, init->speed_limit, -init->speed_limit);
+    parameter_gt slope_per_tick = init->speed_slope_limit / fs_mech;
+    ctl_init_slope_limiter(&ctrl->vel_traj, slope_per_tick, -slope_per_tick, 1.0f);
+    ctl_set_slope_limiter_slopes(&ctrl->vel_traj, slope_per_tick, -slope_per_tick);
+    ctl_init_divider(&ctrl->div_mech, init->mech_division);
+    ctrl->speed_limit = init->speed_limit;
+    ctrl->active_mode = MECH_MODE_DISABLE;
+    ctrl->pos_if = NULL;
+    ctrl->spd_if = NULL;
+    ctl_clear_mech_ctrl(ctrl);
+}

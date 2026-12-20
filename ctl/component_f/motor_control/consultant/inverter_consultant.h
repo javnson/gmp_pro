@@ -2,11 +2,116 @@
 /**
  * @file inverter_consultant.h
  * @brief Implements the Inverter (Power Converter) physical model.
- * @details Float C profile of ctl/component/motor_control/consultant/inverter_consultant.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_consultant_inverter_init(), ctl_consultant_inverter_update_vbus(), ctl_consultant_inverter_calc_deadtime_v_err()
+ * @details Standalone float C implementation derived from ctl/component/motor_control/consultant/inverter_consultant.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/motor_control/consultant/inverter_consultant.h>
+#include "../../detail/control_math.h"
+
+/**
+ * @brief Standardized structure for Inverter physical parameters.
+ */
+typedef struct _tag_consultant_inverter
+{
+    /**
+     * @brief Nominal DC bus voltage (V).
+     */
+    parameter_gt nominal_v_bus;
+    /**
+     * @brief Absolute maximum peak phase current allowed by IGBT/SiC (A).
+     */
+    parameter_gt max_i_peak;
+    /**
+     * @brief PWM switching frequency (Hz).
+     */
+    parameter_gt f_pwm;
+    /**
+     * @brief Control loop execution frequency (Hz).
+     */
+    parameter_gt f_ctrl;
+    /**
+     * @brief Hardware dead-time (seconds).
+     */
+    parameter_gt dead_time_sec;
+    /**
+     * @brief Max utilization of Vbus. e.g., 0.57735 (1/sqrt(3)) for linear SVPWM.
+     */
+    parameter_gt max_modulation_idx;
+    /**
+     * @brief The dynamically measured DC bus voltage (V).
+     */
+    parameter_gt actual_v_bus;
+    /**
+     * @brief The dynamic maximum phase voltage peak (V).
+     */
+    parameter_gt v_phase_max_peak;
+    /**
+     * @brief Control period (1 / f_ctrl) [seconds].
+     */
+    parameter_gt ts_ctrl;
+    /**
+     * @brief Dead-time error factor: (dead_time * f_pwm).
+     */
+    parameter_gt v_err_deadtime_fac;
+} ctl_consultant_inverter_t;
+
+/**
+ * @brief Dynamically updates the actual DC bus voltage and recalculates output limits.
+ * @details Must be called periodically (e.g., in a background task or at the start
+ * of the ISR) if the DC bus is fluctuating.
+ * @param[in,out] inv Pointer to the Inverter consultant instance.
+ * @param[in] measured_v_bus The real-time ADC measurement of the DC bus (V).
+ */
+static inline void ctl_consultant_inverter_update_vbus(ctl_consultant_inverter_t* inv, parameter_gt measured_v_bus)
+{
+    inv->actual_v_bus = (measured_v_bus > 1.0f) ? measured_v_bus : 1.0f;
+    inv->v_phase_max_peak = inv->actual_v_bus * inv->max_modulation_idx;
+}
+
+/**
+ * @brief Calculates the physical voltage error magnitude caused by dead-time.
+ * @details The error voltage magnitude is approximately: V_err = V_bus * (T_dead / T_pwm).
+ * This value can be used by the current controller to inject a feedforward compensation
+ * voltage based on the current polarity.
+ * @param[in] inv Pointer to the Inverter consultant instance.
+ * @return parameter_gt The magnitude of the dead-time error voltage (V).
+ */
+static inline parameter_gt ctl_consultant_inverter_calc_deadtime_v_err(const ctl_consultant_inverter_t* inv)
+{
+    return inv->actual_v_bus * inv->v_err_deadtime_fac;
+}
+
+/**
+ * @brief Initializes the Inverter model and validates hardware limits.
+ * @param[out] inv Pointer to the Inverter consultant instance.
+ * @param[in] v_bus_nom Nominal DC bus voltage (V).
+ * @param[in] i_max_peak Maximum allowed peak current (A).
+ * @param[in] f_pwm PWM switching frequency (Hz).
+ * @param[in] f_ctrl Control loop execution frequency (Hz).
+ * @param[in] dt_sec Hardware dead-time (seconds).
+ * @param[in] m_max Max modulation index (e.g., 0.57735f for linear SVPWM).
+ */
+static inline void ctl_consultant_inverter_init(ctl_consultant_inverter_t* inv,
+    parameter_gt v_bus_nom,
+    parameter_gt i_max_peak,
+    parameter_gt f_pwm,
+    parameter_gt f_ctrl,
+    parameter_gt dt_sec,
+    parameter_gt m_max)
+{
+    assert(v_bus_nom > 0.0f);
+    assert(i_max_peak > 0.0f);
+    assert(f_pwm > 0.0f);
+    assert(f_ctrl > 0.0f);
+    assert(dt_sec >= 0.0f);
+    assert(m_max > 0.0f && m_max <= 1.0f);
+    inv->nominal_v_bus = v_bus_nom;
+    inv->max_i_peak = i_max_peak;
+    inv->f_pwm = f_pwm;
+    inv->f_ctrl = f_ctrl;
+    inv->dead_time_sec = dt_sec;
+    inv->max_modulation_idx = m_max;
+    inv->ts_ctrl = 1.0f / f_ctrl;
+    inv->v_err_deadtime_fac = dt_sec * f_pwm;
+    ctl_consultant_inverter_update_vbus(inv, v_bus_nom);
+}

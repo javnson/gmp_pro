@@ -2,11 +2,97 @@
 /**
  * @file track_discrete_pid.h
  * @brief A composite PID controller with trajectory generation and execution rate division.
- * @details Float C profile of ctl/component/intrinsic/discrete/track_discrete_pid.h. The original header defines the API and units.
- * @note Compile every C translation unit with the same float control and parameter profile.
- * @see ctl_init_tracking_pid(), ctl_clear_tracking_pid(), ctl_step_tracking_pid()
+ * @details Standalone float C implementation derived from ctl/component/intrinsic/discrete/track_discrete_pid.h.
  */
+
 #pragma once
-#include <ctl/component_f/config.h>
-#include <ctl/math_block/gmp_math.h>
-#include <ctl/component/intrinsic/discrete/track_discrete_pid.h>
+#include "../../detail/control_math.h"
+#include "../basic/divider.h"
+#include "../basic/slope_limiter.h"
+#include "discrete_pid.h"
+
+/**
+ * @brief Data structure for the tracking PID controller.
+ */
+typedef struct _tag_tracking_pid_t
+{
+    /**
+     * @brief The core discrete PID controller instance.
+     */
+    discrete_pid_t pid;
+    /**
+     * @brief The frequency divider instance.
+     */
+    ctl_divider_t div;
+    /**
+     * @brief The slope limiter for trajectory generation.
+     */
+    ctl_slope_limiter_t traj;
+} ctl_tracking_discrete_pid_t;
+
+/**
+ * @brief Clears the internal states of the tracking PID controller.
+ * @param[out] tp Pointer to the tracking PID instance.
+ */
+static inline void ctl_clear_tracking_pid(ctl_tracking_discrete_pid_t* tp)
+{
+    ctl_clear_discrete_pid(&tp->pid);
+    ctl_clear_divider(&tp->div);
+    ctl_clear_slope_limiter(&tp->traj);
+}
+
+/**
+ * @brief Executes one step of the tracking PID controller.
+ * @details This function should be called at the main system frequency (fs). It uses an
+ * internal divider to decide when to execute the core control logic. When the
+ * divider triggers, it updates the setpoint trajectory and calculates a new PID
+ * output. On other steps, it holds the last calculated PID output.
+ * @param[in,out] tp Pointer to the tracking PID instance.
+ * @param[in] target The ultimate target value for the setpoint.
+ * @param[in] fbk The feedback value from the system.
+ * @return ctrl_gt The latest control output.
+ */
+static inline ctrl_gt ctl_step_tracking_pid(ctl_tracking_discrete_pid_t* tp, ctrl_gt target, ctrl_gt fbk)
+{
+    if (ctl_step_divider(&tp->div))
+    {
+        ctl_step_slope_limiter(&tp->traj, target);
+        return ctl_step_discrete_pid(&tp->pid, tp->traj.out - fbk);
+    }
+    return ctl_get_discrete_pid_output(&tp->pid);
+}
+
+/**
+ * @brief Initializes the tracking PID controller.
+ * @param[out] tp Pointer to the tracking PID instance.
+ * @param[in] kp Proportional gain of the PID.
+ * @param[in] Ti Integral time constant of the PID (in seconds).
+ * @param[in] Td Derivative time constant of the PID (in seconds).
+ * @param[in] sat_max Maximum output saturation limit for the PID.
+ * @param[in] sat_min Minimum output saturation limit for the PID.
+ * @param[in] slope_max Maximum positive rate of change for the setpoint (units/sec).
+ * @param[in] slope_min Maximum negative rate of change for the setpoint (-units/sec).
+ * @param[in] division The factor by which to divide the execution frequency.
+ * @param[in] fs The main sampling frequency (Hz) at which this module's step function is called.
+ */
+static inline void ctl_init_tracking_pid(ctl_tracking_discrete_pid_t* tp,
+    parameter_gt kp,
+    parameter_gt Ti,
+    parameter_gt Td,
+    ctrl_gt sat_max,
+    ctrl_gt sat_min,
+    parameter_gt slope_max,
+    parameter_gt slope_min,
+    uint32_t division,
+    parameter_gt fs)
+{
+    assert(slope_min < slope_max);
+    assert(sat_min < sat_max);
+    assert(fs > 0.0f);
+    assert(division >= 1);
+    parameter_gt effective_fs = fs / (float)division;
+    ctl_init_slope_limiter(&tp->traj, slope_max, slope_min, effective_fs);
+    ctl_init_divider(&tp->div, division);
+    ctl_init_discrete_pid(&tp->pid, kp, Ti, Td, effective_fs);
+    ctl_set_discrete_pid_limit(&tp->pid, sat_max, sat_min);
+}
