@@ -29,6 +29,15 @@ add_test(NAME pvess_control_low COMMAND pvess_control_test --low)
 add_test(NAME pvess_damping_individual COMMAND pvess_control_damping)
 add_test(NAME pvess_damping_frf COMMAND pvess_control_damping --frequency)
 
+foreach(suffix IN ITEMS "" "_f32")
+  set(target pvess_dq_pi${suffix})
+  pvess_add_test(${target} dq_pi "${suffix}")
+  target_sources(${target} PRIVATE
+    "${PVESS_ROOT}/ctl/component/intrinsic/complex/src/ctl_dq_pi.c"
+    "${PVESS_ROOT}/ctl/component/intrinsic/continuous/src/ctl_continuous_pid.c")
+  add_test(NAME ${target} COMMAND ${target})
+endforeach()
+
 foreach(precision IN ITEMS double float)
   set(target pvess_inv_handover_${precision})
   add_executable(${target} control/test_inv_handover.c)

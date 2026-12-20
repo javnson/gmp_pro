@@ -1,5 +1,5 @@
 /**
- * @file scurve_traj.h
+ * @file s_curve_traj.h
  * @brief Implements an industrial-grade Jerk-limited S-Curve Trajectory Planner (Speed PU Base).
  *
  * @version 1.0
@@ -91,11 +91,23 @@ typedef struct _tag_scurve_planner
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Initialize the scurve planner.
+ * @param[out] planner Scurve planner instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_scurve_planner(ctl_scurve_planner_t* planner, const ctl_scurve_planner_init_t* init);
 
+#ifndef CTL_POS_ERR_4PARAM_DEFINED
+#define CTL_POS_ERR_4PARAM_DEFINED
 /**
  * @brief Safely calculates pure position difference (Target - Feedback).
  * @details Replaces pos_ext, directly using 4 standard parameters. Clamps to prevent overflow.
+ * @param[in] t_revs Whole turns of the position reference.
+ * @param[in] t_ang Fractional turn of the commanded mechanical position.
+ * @param[in] f_revs Whole turns of the measured position.
+ * @param[in] f_ang Fractional turn of the measured mechanical position.
+ * @return Calculation position error 4param result.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_calc_pos_err_4param(int32_t t_revs, ctrl_gt t_ang, int32_t f_revs, ctrl_gt f_ang)
 {
@@ -106,9 +118,13 @@ GMP_STATIC_INLINE ctrl_gt ctl_calc_pos_err_4param(int32_t t_revs, ctrl_gt t_ang,
         return real2ctrl(-100.0f);
     return real2ctrl((float)d_revs) + (t_ang - f_ang);
 }
+#endif // CTL_POS_ERR_4PARAM_DEFINED
 
 /**
  * @brief Attaches feedback and shared divider to the planner.
+ * @param[in,out] planner Scurve planner instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] div_shared Divider interface for div shared.
  */
 GMP_STATIC_INLINE void ctl_attach_scurve_planner(ctl_scurve_planner_t* planner, rotation_ift* pos_if,
                                                  ctl_divider_t* div_shared)
@@ -123,6 +139,7 @@ GMP_STATIC_INLINE void ctl_attach_scurve_planner(ctl_scurve_planner_t* planner, 
 
 /**
  * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
+ * @param[in,out] planner Scurve planner instance.
  */
 GMP_STATIC_INLINE void ctl_sync_scurve_planner(ctl_scurve_planner_t* planner)
 {
@@ -142,6 +159,9 @@ GMP_STATIC_INLINE void ctl_sync_scurve_planner(ctl_scurve_planner_t* planner)
 
 /**
  * @brief Sets a new absolute target position.
+ * @param[in,out] planner Scurve planner instance.
+ * @param[in] target_revs Whole turns of the position reference.
+ * @param[in] target_angle Fractional turn of the commanded mechanical position.
  */
 GMP_STATIC_INLINE void ctl_set_scurve_target(ctl_scurve_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
 {
@@ -152,6 +172,7 @@ GMP_STATIC_INLINE void ctl_set_scurve_target(ctl_scurve_planner_t* planner, int3
 
 /**
  * @brief Executes Time-Division Multiplexed (TDM) S-Curve Trajectory Planning.
+ * @param[in,out] planner Scurve planner instance.
  */
 GMP_STATIC_INLINE void ctl_step_scurve_planner_tdm(ctl_scurve_planner_t* planner)
 {

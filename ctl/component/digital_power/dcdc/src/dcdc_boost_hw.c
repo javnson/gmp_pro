@@ -9,6 +9,9 @@
 
 /**
  * @brief Clamps cutoff frequency below Nyquist limit, or forces pure bypass if limits exceeded.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] target_fc Requested measurement-filter cutoff in Hz.
+ * @return Cutoff in Hz. A nonpositive request selects 0.45 fs. A request at or above Nyquist returns fs.
  */
 static parameter_gt ctl_boost_calc_safe_fc(parameter_gt fs, parameter_gt target_fc)
 {

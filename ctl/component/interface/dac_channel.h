@@ -58,12 +58,20 @@ typedef struct _tag_dac_channel_t
     dac_gt value;       /**< OUTPUT: The final calculated raw integer value to be sent to the DAC hardware. */
 } dac_channel_t;
 
+/**
+ * @brief Initialize the DAC channel.
+ * @param[out] dac DAC channel instance.
+ * @param[in] gain Gain applied to the control input before adding the DAC bias.
+ * @param[in] bias Offset added after gain scaling in DAC full-scale p.u.
+ * @param[in] resolution Converter resolution in bits.
+ * @param[in] iqn Number of fractional bits for a fixed-point target.
+ */
 void ctl_init_dac_channel(dac_channel_t* dac, ctrl_gt gain, ctrl_gt bias, fast_gt resolution, fast_gt iqn);
 
 /**
  * @brief Sets the input value for the DAC channel.
- * @param dac Pointer to the DAC channel object.
- * @param raw_input The new raw input value in control format.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @param[in] raw_input The new raw input value in control format.
  */
 GMP_STATIC_INLINE void ctl_set_dac_channel_input(dac_channel_t* dac, ctrl_gt raw_input)
 {
@@ -74,7 +82,7 @@ GMP_STATIC_INLINE void ctl_set_dac_channel_input(dac_channel_t* dac, ctrl_gt raw
  * @brief Executes one step of the DAC conversion.
  * @details This function takes the raw input, applies gain and bias, and calculates
  * the final integer value for the DAC peripheral.
- * @param dac Pointer to the DAC channel object.
+ * @param[in,out] dac Pointer to the DAC channel object.
  * @return The final calculated raw integer value for the DAC.
  */
 GMP_STATIC_INLINE dac_gt ctl_step_dac_channel(dac_channel_t* dac)
@@ -85,11 +93,11 @@ GMP_STATIC_INLINE dac_gt ctl_step_dac_channel(dac_channel_t* dac)
 #if defined CTRL_GT_IS_FIXED
     // For fixed-point, shift the result to match the DAC resolution
     dac->value = (dac_gt)(temp_val >> (dac->iqn - dac->resolution));
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     // For float, scale the per-unit value by the maximum DAC value
     dac->value = (dac_gt)(temp_val * (float)((1 << dac->resolution) - 1));
 #else
-#error "The system does not specify ctrl_gt is float or fixed. You should define CTRL_GT_IS_FLOAT or CTRL_GT_IS_FIXED."
+#error "Expected a float, double or fixed-point ctrl_gt configuration."
 #endif // CTRL_GT_IS_XXX
 
     return dac->value;
@@ -97,7 +105,7 @@ GMP_STATIC_INLINE dac_gt ctl_step_dac_channel(dac_channel_t* dac)
 
 /**
  * @brief Gets the last calculated raw output value for the DAC.
- * @param dac Pointer to the DAC channel object.
+ * @param[in] dac Pointer to the DAC channel object.
  * @return The raw integer value ready for the DAC hardware.
  */
 GMP_STATIC_INLINE dac_gt ctl_get_dac_channel_value(dac_channel_t* dac)
@@ -107,8 +115,8 @@ GMP_STATIC_INLINE dac_gt ctl_get_dac_channel_value(dac_channel_t* dac)
 
 /**
  * @brief Sets the gain for the DAC channel.
- * @param dac Pointer to the DAC channel object.
- * @param gain The new gain value.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @param[in] gain The new gain value.
  */
 GMP_STATIC_INLINE void ctl_set_dac_channel_gain(dac_channel_t* dac, ctrl_gt gain)
 {
@@ -117,7 +125,7 @@ GMP_STATIC_INLINE void ctl_set_dac_channel_gain(dac_channel_t* dac, ctrl_gt gain
 
 /**
  * @brief Gets the current gain of the DAC channel.
- * @param dac Pointer to the DAC channel object.
+ * @param[in] dac Pointer to the DAC channel object.
  * @return The current gain value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_dac_channel_gain(dac_channel_t* dac)
@@ -127,8 +135,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_dac_channel_gain(dac_channel_t* dac)
 
 /**
  * @brief Sets the bias for the DAC channel.
- * @param dac Pointer to the DAC channel object.
- * @param bias The new bias value.
+ * @param[in,out] dac Pointer to the DAC channel object.
+ * @param[in] bias The new bias value.
  */
 GMP_STATIC_INLINE void ctl_set_dac_channel_bias(dac_channel_t* dac, ctrl_gt bias)
 {
@@ -137,7 +145,7 @@ GMP_STATIC_INLINE void ctl_set_dac_channel_bias(dac_channel_t* dac, ctrl_gt bias
 
 /**
  * @brief Gets the current bias of the DAC channel.
- * @param dac Pointer to the DAC channel object.
+ * @param[in] dac Pointer to the DAC channel object.
  * @return The current bias value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_dac_channel_bias(dac_channel_t* dac)

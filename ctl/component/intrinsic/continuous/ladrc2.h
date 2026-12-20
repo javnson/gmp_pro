@@ -21,8 +21,8 @@ extern "C"
 /**
  * @defgroup LADRC2 2nd-Order LADRC
  * @brief A generic 2nd-order Linear Active Disturbance Rejection Controller.
- * @details Designed for 2nd-order plant models (e.g., d^2y/dt^2 = b0*u + f). 
- * Contains a 3rd-order Linear Extended State Observer (LESO) and a Proportional-Derivative 
+ * @details Designed for 2nd-order plant models (e.g., d^2y/dt^2 = b0*u + f).
+ * Contains a 3rd-order Linear Extended State Observer (LESO) and a Proportional-Derivative
  * State Error Feedback (LSEF) control law with acceleration feedforward.
  * Highly optimized for fixed-point execution by absorbing sample time (h) and gain (b0).
  * @{
@@ -68,20 +68,26 @@ typedef struct _tag_ladrc2_t
 /**
  * @brief Dynamically upgrades/updates the 2nd-order LADRC parameters seamlessly.
  * @param[out] ladrc Pointer to the LADRC instance.
- * @param[in]  b0    Estimated system gain.
- * @param[in]  fc    Controller bandwidth (Hz).
- * @param[in]  fo    Observer bandwidth (Hz).
- * @param[in]  fs    Controller execution frequency (Hz).
+ * @param[in] b0 Estimated system gain.
+ * @param[in] fc Controller bandwidth (Hz).
+ * @param[in] fo Observer bandwidth (Hz).
+ * @param[in] fs Controller execution frequency (Hz).
  */
 void ctl_upgrade_ladrc2(ctl_ladrc2_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs);
 
 /**
  * @brief Initializes the 2nd-order LADRC controller to safe defaults.
+ * @param[out] ladrc Ladrc2 instance.
+ * @param[in] b0 Estimated plant input gain.
+ * @param[in] fc Cutoff frequency in Hz.
+ * @param[in] fo Observer bandwidth in Hz.
+ * @param[in] fs Control update rate in Hz.
  */
 void ctl_init_ladrc2(ctl_ladrc2_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs);
 
 /**
  * @brief Clears the internal observer states of the LADRC controller.
+ * @param[in,out] ladrc Ladrc2 instance.
  */
 GMP_STATIC_INLINE void ctl_clear_ladrc2(ctl_ladrc2_t* ladrc)
 {
@@ -94,6 +100,9 @@ GMP_STATIC_INLINE void ctl_clear_ladrc2(ctl_ladrc2_t* ladrc)
 
 /**
  * @brief Sets the output saturation limits.
+ * @param[in,out] ladrc Ladrc2 instance.
+ * @param[in] out_max Upper clamp in output units.
+ * @param[in] out_min Lower clamp in output units.
  */
 GMP_STATIC_INLINE void ctl_set_ladrc2_limit(ctl_ladrc2_t* ladrc, ctrl_gt out_max, ctrl_gt out_min)
 {
@@ -103,6 +112,10 @@ GMP_STATIC_INLINE void ctl_set_ladrc2_limit(ctl_ladrc2_t* ladrc, ctrl_gt out_max
 
 /**
  * @brief Pre-loads the observer states for bumpless transfer mode switching.
+ * @param[in,out] ladrc Ladrc2 instance.
+ * @param[in] current_pos Measured position.
+ * @param[in] current_vel Measured speed.
+ * @param[in] current_u Applied plant input used by the observer for this sample.
  */
 GMP_STATIC_INLINE void ctl_set_ladrc2_states(ctl_ladrc2_t* ladrc, ctrl_gt current_pos, ctrl_gt current_vel,
                                              ctrl_gt current_u)
@@ -114,11 +127,11 @@ GMP_STATIC_INLINE void ctl_set_ladrc2_states(ctl_ladrc2_t* ladrc, ctrl_gt curren
 
 /**
  * @brief Executes one step of the 2nd-Order LADRC.
- * @param[in,out] ladrc   Pointer to the LADRC instance.
- * @param[in]     ref_pos The target position reference.
- * @param[in]     ref_vel The target velocity reference.
- * @param[in]     ref_acc The target acceleration feedforward.
- * @param[in]     fbk_pos The current actual POSITION feedback.
+ * @param[in,out] ladrc Pointer to the LADRC instance.
+ * @param[in] ref_pos The target position reference.
+ * @param[in] ref_vel The target velocity reference.
+ * @param[in] ref_acc The target acceleration feedforward.
+ * @param[in] fbk_pos The current actual POSITION feedback.
  * @return ctrl_gt The calculated controller output.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ladrc2(ctl_ladrc2_t* ladrc, ctrl_gt ref_pos, ctrl_gt ref_vel, ctrl_gt ref_acc,
@@ -160,6 +173,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ladrc2(ctl_ladrc2_t* ladrc, ctrl_gt ref_pos, 
 
 /**
  * @brief Gets the estimated velocity (z2) from the observer.
+ * @param[in] ladrc Ladrc2 instance.
+ * @return Observer estimate of the first derivative.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc2_velocity(const ctl_ladrc2_t* ladrc)
 {
@@ -168,6 +183,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc2_velocity(const ctl_ladrc2_t* ladrc)
 
 /**
  * @brief Gets the estimated total disturbance in terms of input equivalent (PU).
+ * @param[in] ladrc Ladrc2 instance.
+ * @return Estimated disturbance referred to the input, in p.u.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc2_disturbance_pu(const ctl_ladrc2_t* ladrc)
 {

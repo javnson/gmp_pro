@@ -55,17 +55,17 @@ extern "C"
 typedef struct _tag_biquad_filter_t
 {
     // Historical inputs: x[0] stores x[n-1], x[1] stores x[n-2]
-    ctrl_gt x[2];
+    ctrl_gt x[2]; //!< X.
     // Historical outputs: y[0] stores y[n-1], y[1] stores y[n-2]
-    ctrl_gt y[2];
+    ctrl_gt y[2]; //!< Y.
 
     // Denominator coefficients: a[0] stores a1, a[1] stores a2
-    ctrl_gt a[2];
+    ctrl_gt a[2]; //!< A.
     // Numerator coefficients: b[0] stores b0, b[1] stores b1, b[2] stores b2
-    ctrl_gt b[3];
+    ctrl_gt b[3]; //!< B.
 
     // Last calculated output
-    ctrl_gt out;
+    ctrl_gt out; //!< Output.
 } ctl_biquad_filter_t;
 
 /**
@@ -143,10 +143,10 @@ void ctl_init_biquad_lpf(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt
 
 /**
  * @brief Initializes the biquad filter as a High-Pass Filter (HPF).
- * @details  
+ * @details
  * S-Domain Transfer Function:
  * @f[ H(s) = \frac{s^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Cutoff frequency (Hz).
@@ -156,10 +156,10 @@ void ctl_init_biquad_hpf(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt
 
 /**
  * @brief Initializes the biquad filter as a Band-Pass Filter (BPF).
- * @details  
+ * @details
  * S-Domain Transfer Function:
  * @f[ H(s) = \frac{\frac{\omega_0}{Q} s}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Center frequency (Hz).
@@ -169,10 +169,10 @@ void ctl_init_biquad_bpf(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt
 
 /**
  * @brief Initializes the biquad filter as a Notch Filter.
- * @details  
+ * @details
  * S-Domain Transfer Function:
  * @f[ H(s) = \frac{s^2 + omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Center frequency to notch out (Hz).
@@ -182,10 +182,10 @@ void ctl_init_biquad_notch(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_
 
 /**
  * @brief Initializes the biquad filter as an All-Pass Filter.
- * @details  
+ * @details
  * S-Domain Transfer Function:
  * @f[ H(s) = \frac{s^2 - \frac{\omega_0}{Q}s + \omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Center frequency where phase shift is -180 degrees (Hz).
@@ -195,14 +195,14 @@ void ctl_init_biquad_allpass(ctl_biquad_filter_t* obj, parameter_gt fs, paramete
 
 /**
  * @brief Initializes the biquad filter as a Peaking EQ Filter.
- * @details  
- * Peaking EQ is the most common type of equalization (EQ) used to enhance or attenuate 
- * a frequency band centered around a certain central frequency, with a frequency response curve 
+ * @details
+ * Peaking EQ is the most common type of equalization (EQ) used to enhance or attenuate
+ * a frequency band centered around a certain central frequency, with a frequency response curve
  * that is bell shaped or peak shaped.
  * S-Domain Transfer Function:
  * @f[ H(s) = \frac{s^2 + \frac{A}{Q}s + \omega_0^2}{s^2 + \frac{1}{AQ}s + \omega_0^2} @f]
  * where @f[ A = 10^{gain_db} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Center frequency (Hz).
@@ -214,13 +214,13 @@ void ctl_init_biquad_peaking_eq(ctl_biquad_filter_t* obj, parameter_gt fs, param
 
 /**
  * @brief Initializes the biquad filter as a Low-Shelf Filter.
- * @details  
- * The Low Self filter is used to enhance or attenuate all frequencies below the specified 
+ * @details
+ * The Low Self filter is used to enhance or attenuate all frequencies below the specified
  * "inflection point frequency", and its frequency response curve is like a shelf.
  * S-Domain Transfer Function:
  * @f[ H(s) = A \cdot \frac{s^2 + \frac{\omega_0}{\sqrt{A}}s + \omega_0^2}{s^2 + \sqrt{A}\omega_0 s + \omega_0^2} @f]
  * where @f[ A = 10^{gain_db} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Corner frequency (Hz).
@@ -232,13 +232,13 @@ void ctl_init_biquad_lowshelf(ctl_biquad_filter_t* obj, parameter_gt fs, paramet
 
 /**
  * @brief Initializes the biquad filter as a High-Shelf Filter.
- * @details  
- * The High Self filter is the opposite of the Low Self filter, as it is used to enhance or attenuate 
+ * @details
+ * The High Self filter is the opposite of the Low Self filter, as it is used to enhance or attenuate
  * all frequencies above a specified "inflection point frequency".
  * S-Domain Transfer Function:
  * @f[ H(s) = A \cdot \frac{s^2 + \frac{\sqrt{A}}{Q}\omega_0 s + \omega_0^2}{s^2 + \frac{1}{\sqrt{A}Q}\omega_0 s + \omega_0^2} @f]
  * where @f[ A = 10^{gain_db} @f]
- * 
+ *
  * @param[out] obj Pointer to the biquad filter instance.
  * @param[in] fs Sampling frequency (Hz).
  * @param[in] fc Corner frequency (Hz).
@@ -255,7 +255,7 @@ void ctl_init_biquad_highshelf(ctl_biquad_filter_t* obj, parameter_gt fs, parame
 /**
  * @brief Calculates the phase lag of the biquad filter at a specific frequency.
  * @details
- * 
+ *
  * This function evaluates the filter's complex frequency response H(e^(jwT)) at
  * the given frequency `f`.
  * Key Steps:

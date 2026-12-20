@@ -1,5 +1,5 @@
 /**
- * @file consultant_pmsm.h
+ * @file pmsm_consultant.h
  * @brief Implements the Permanent Magnet Synchronous Motor (PMSM) physical model.
  *
  * @version 1.0
@@ -23,8 +23,8 @@ extern "C"
 /**
  * @defgroup CONSULTANT_PMSM PMSM Model Consultant
  * @brief Manages the electrical and magnetic physical parameters of a PMSM.
- * @details Acts as a standardized parameter provider for inner loop controllers 
- * (FOC, MPC, DTC). Calculates intrinsic derived parameters such as characteristic 
+ * @details Acts as a standardized parameter provider for inner loop controllers
+ * (FOC, MPC, DTC). Calculates intrinsic derived parameters such as characteristic
  * current and saliency ratio. Purely physical (no Per-Unit math here).
  * @{
  */
@@ -56,11 +56,11 @@ typedef struct _tag_consultant_pmsm
 /**
  * @brief Initializes the PMSM model and validates all physical parameters.
  * @param[out] motor Pointer to the PMSM consultant instance.
- * @param[in]  pp    Pole pairs.
- * @param[in]  rs    Stator resistance (Ohm).
- * @param[in]  ld    D-axis inductance (H).
- * @param[in]  lq    Q-axis inductance (H).
- * @param[in]  flux  PM flux linkage (Wb).
+ * @param[in] pp Pole pairs.
+ * @param[in] rs Stator resistance (Ohm).
+ * @param[in] ld D-axis inductance (H).
+ * @param[in] lq Q-axis inductance (H).
+ * @param[in] flux PM flux linkage (Wb).
  */
 void ctl_consultant_pmsm_init(ctl_consultant_pmsm_t* motor, uint32_t pp, parameter_gt rs, parameter_gt ld,
                               parameter_gt lq, parameter_gt flux);
@@ -69,8 +69,8 @@ void ctl_consultant_pmsm_init(ctl_consultant_pmsm_t* motor, uint32_t pp, paramet
  * @brief Calculates the actual electromagnetic torque based on physical currents.
  * @details Te = 1.5 * p * (Flux * Iq + (Ld - Lq) * Id * Iq)
  * @param[in] motor Pointer to the PMSM consultant instance.
- * @param[in] id    D-axis current (A).
- * @param[in] iq    Q-axis current (A).
+ * @param[in] id D-axis current (A).
+ * @param[in] iq Q-axis current (A).
  * @return parameter_gt Electromagnetic torque (Nm).
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_torque(const ctl_consultant_pmsm_t* motor, parameter_gt id,
@@ -87,8 +87,8 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_torque(const ctl_consult
  * @details |Psi_s| = sqrt( (Flux + Ld*Id)^2 + (Lq*Iq)^2 )
  * Useful for voltage limit predictions and DTC monitoring.
  * @param[in] motor Pointer to the PMSM consultant instance.
- * @param[in] id    D-axis current (A).
- * @param[in] iq    Q-axis current (A).
+ * @param[in] id D-axis current (A).
+ * @param[in] iq Q-axis current (A).
  * @return parameter_gt Stator flux magnitude (Wb).
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_flux_mag(const ctl_consultant_pmsm_t* motor, parameter_gt id,
@@ -107,6 +107,7 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_flux_mag(const ctl_consu
 
 /**
  * @brief Calculates the D-axis electrical time constant.
+ * @param[in] motor Motor parameters in the specified machine model.
  * @return parameter_gt Tau_d in seconds.
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_tau_d(const ctl_consultant_pmsm_t* motor)
@@ -116,6 +117,7 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_tau_d(const ctl_consultant_pm
 
 /**
  * @brief Calculates the Q-axis electrical time constant.
+ * @param[in] motor Motor parameters in the specified machine model.
  * @return parameter_gt Tau_q in seconds.
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_tau_q(const ctl_consultant_pmsm_t* motor)
@@ -129,9 +131,11 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_tau_q(const ctl_consultant_pm
 
 /**
  * @brief Calculates the nominal Torque Constant (Kt) in SI units (Nm / A_peak).
- * @details Represents the torque produced per unit of peak Q-axis current, 
+ * @details Represents the torque produced per unit of peak Q-axis current,
  * assuming Id = 0 (Standard for SPM, or nominal for IPM without reluctance torque).
  * Formula: Kt = 1.5 * p * Flux
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Torque constant in N m/A.
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_Kt_SI(const ctl_consultant_pmsm_t* motor)
 {
@@ -146,6 +150,8 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_Kt_SI(const ctl_consulta
  * @brief Calculates the Back-EMF Constant (Ke) in strict SI units.
  * @details Unit: V_peak(phase-neutral) / (rad/s_mech).
  * Formula: Ke_SI = p * Flux
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Back EMF constant in V per rad/s.
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_Ke_SI(const ctl_consultant_pmsm_t* motor)
 {
@@ -156,6 +162,8 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_Ke_SI(const ctl_consulta
  * @brief Calculates the Back-EMF Constant (Ke) in common engineering units.
  * @details Unit: V_rms(Line-to-Line) / krpm.
  * Formula: Ke_Vrms_krpm = sqrt(3/2) * p * Flux * (1000 * 2PI / 60)
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @return Back EMF constant in RMS volts per 1000 rpm.
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_pmsm_calc_Ke_Vrms_krpm(const ctl_consultant_pmsm_t* motor)
 {

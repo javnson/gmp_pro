@@ -22,7 +22,7 @@ extern "C"
 #endif // __cplusplus
 
 /**
- * @defgroup mppt_api MPPT Algorithms API
+ * @addtogroup mppt_api
  * @brief Contains algorithms for Maximum Power Point Tracking.
  * @{
  * @ingroup CTL_DP_LIB
@@ -81,14 +81,14 @@ typedef struct _tag_mppt_PnO_algo
 /**
  * @brief Initializes the P&O MPPT algorithm module.
  * @param[out] _mppt_obj Pointer to the MPPT algorithm instance.
- * @param[in] voltage_0 The initial voltage reference output by the algorithm.
- * @param[in] searching_range_max The absolute maximum voltage limit.
- * @param[in] searching_range_min The absolute minimum voltage limit.
- * @param[in] searching_step_max The maximum perturbation step size, used for fast tracking.
- * @param[in] searching_step_min The minimum perturbation step size, used for steady-state fine-tuning.
- * @param[in] attenuation_time Time constant for the convergence of the adaptive step size.
+ * @param[in] voltage_0 Initial PV voltage reference in the measurement voltage base.
+ * @param[in] searching_range_max Upper PV reference clamp in the voltage measurement unit.
+ * @param[in] searching_range_min Lower PV reference clamp in the voltage measurement unit.
+ * @param[in] searching_step_max Largest allowed perturbation in the voltage measurement unit.
+ * @param[in] searching_step_min Smallest allowed perturbation in the voltage measurement unit.
+ * @param[in] attenuation_time Adaptation time constant in seconds.
  * @param[in] freq_mppt The desired execution frequency of the MPPT algorithm (e.g., 50 Hz).
- * @param[in] freq_ctrl The frequency of the main control ISR that calls this function.
+ * @param[in] freq_ctrl Rate in Hz of calls to the P&O step function.
  */
 void ctl_init_mppt_PnO_algo(mppt_PnO_algo_t* _mppt_obj, parameter_gt voltage_0, parameter_gt searching_range_max,
                             parameter_gt searching_range_min, parameter_gt searching_step_max,
@@ -101,9 +101,9 @@ void ctl_init_mppt_PnO_algo(mppt_PnO_algo_t* _mppt_obj, parameter_gt voltage_0, 
  * compares it with the previous power, and adjusts the output voltage reference (`v_ref`)
  * accordingly to track the maximum power point.
  * @param[in,out] mppt Pointer to the MPPT algorithm instance.
- * @param[in] current_voltage The current measured voltage from the solar panel.
- * @param[in] current_current The current measured current from the solar panel.
- * @return The updated voltage reference (`v_ref`) to be used by the power converter.
+ * @param[in] current_voltage PV terminal voltage on the same base as voltage_0.
+ * @param[in] current_current PV output current on the controller current base.
+ * @return PV voltage command on the same base as the voltage feedback.
  */
 GMP_STATIC_INLINE
 ctrl_gt ctl_step_mppt_PnO_algo(mppt_PnO_algo_t* mppt, ctrl_gt current_voltage, ctrl_gt current_current)

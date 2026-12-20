@@ -1,5 +1,5 @@
 /**
- * @file sliding_mode_controller.h
+ * @file smc.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Provides a Sliding Mode Controller (SMC).
  * @version 0.1
@@ -26,7 +26,7 @@ extern "C"
  * external disturbances. The control law is designed to drive the system's
  * state trajectory onto a user-defined sliding surface and maintain it there.
  * This implementation uses a state-dependent gain structure.
- * 
+ *
  * The controller takes two state variables as input: x1 (the controlled
  * variable) and x2 (its derivative).
  *
@@ -76,7 +76,7 @@ typedef struct _tag_smc_t_
     // Reaching law parameters
     ctrl_gt rho;    //!< Switching gain for the sgn(s) term.
     ctrl_gt lambda; //!< Coefficient defining the slope of the sliding surface.
-    ctrl_gt inv_phi; //!< ±ß½ç²ãºñ¶ÈµÄµ¹Êý (1 / Phi)
+    ctrl_gt inv_phi; //!< è¾¹ç•Œå±‚åŽšåº¦çš„å€’æ•° (1 / Phi)
 
     // State variables
     ctrl_gt output; //!< The current controller output, u.
@@ -92,13 +92,14 @@ typedef struct _tag_smc_t_
  * @param[in] eta22 Gain parameter.
  * @param[in] rho Switching gain.
  * @param[in] lambda Sliding surface slope.
- * @param phi The boundary layer thickness to mitigate chattering. Set to a very small value (e.g., 0.001) for near-ideal SMC.
+ * @param[in] phi The boundary layer thickness to mitigate chattering. Set to a very small value (e.g., 0.001) for near-ideal SMC.
  */
 void ctl_init_smc(ctl_smc_t* smc, parameter_gt eta11, parameter_gt eta12, parameter_gt eta21, parameter_gt eta22,
                   parameter_gt rho, parameter_gt lambda, parameter_gt phi);
 
 /**
  * @brief Clears the internal states of the SMC.
+ * @param[in,out] smc SMC instance.
  */
 GMP_STATIC_INLINE void ctl_clear_smc(ctl_smc_t* smc)
 {

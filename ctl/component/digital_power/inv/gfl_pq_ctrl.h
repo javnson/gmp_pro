@@ -1,7 +1,7 @@
 /**
- * @file three_phase_GFL.h
+ * @file gfl_pq_ctrl.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for a preset three-phase DC/AC grid following inverter controller.
+ * @brief Grid-following active and reactive power controller.
  * @version 1.0
  * @date 2026-01-11
  *
@@ -58,51 +58,56 @@ typedef struct _tag_gfl_pq_ctrl
     //
     // --- Input Interfaces (Pointers) ---
     //
-    ctl_vector2_t* vdq_meas; //!< PTR: Feedback grid voltage vector (d,q), output voltage is positive.
-    ctl_vector2_t* idq_meas; //!< PTR: Feedback grid current vector (d,q), output current is positive.
+    ctl_vector2_t* vdq_meas; /**< Live d-q voltage measurement in p.u. */
+    ctl_vector2_t* idq_meas; /**< Live d-q current measurement in p.u. */
 
     //
     // --- Output Interface ---
     //
-    ctl_vector2_t idq_set_out; //!< RO: Calculated current command {Id*, Iq*} to be sent to inner loop.
+    ctl_vector2_t idq_set_out; /**< Limited d-q current command in p.u. */
 
     //
     // --- Setpoints (User Settings) ---
     //
-    ctl_vector2_t pq_set; //!< WR: Power Setpoints {P_ref, Q_ref} in pu.
+    ctl_vector2_t pq_set; /**< Active and reactive power dispatch in p.u. */
 
     //
     // --- Measurement & State (Read-Only) ---
     //
-    ctl_vector2_t pq_meas; //!< RO: Calculated instantaneous Active/Reactive Power.
-    ctrl_gt s_mag_sq;      //!< RO: Magnitude squared of apparent power (debugging).
+    ctl_vector2_t pq_meas; /**< RO: Calculated instantaneous Active/Reactive Power. */
+    ctrl_gt s_mag_sq; /**< Squared apparent power in p.u. squared. */
 
     //
     // --- Controllers & Limits ---
     //
-    ctl_pid_t pid_p; //!< CTRL: PID for Active Power. Output is Id_ref.
-    ctl_pid_t pid_q; //!< CTRL: PID for Reactive Power. Output is Iq_ref.
+    ctl_pid_t pid_p; /**< CTRL: PID for Active Power. Output is Id_ref. */
+    ctl_pid_t pid_q; /**< CTRL: PID for Reactive Power. Output is Iq_ref. */
 
-    ctrl_gt max_i2_mag; //!< PARAM: Maximum allowable current magnitude square (current limit protection).
+    ctrl_gt max_i2_mag; /**< Squared current magnitude limit in p.u. squared. */
 
     //
     // --- Control Flags ---
     //
-    fast_gt flag_enable; //!< 1: Enable PQ control (Closed Loop), 0: Disable (Output 0 or Hold).
+    fast_gt flag_enable; /**< Nonzero enables the control action. */
 
 } gfl_pq_ctrl_t;
 
 /**
- * @brief Initialize the PQ controller with parameters.
- * @param[out] pq Pointer to the PQ controller instance.
- * @param[in] init Initialization parameters.
+ * @brief Initialize the P/Q outer loop in the disabled state and configure the current magnitude bound.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
+ * @param[in] p_kp Active-loop proportional gain in p.u. current per p.u. power.
+ * @param[in] p_ki Active-loop series integral gain in inverse seconds.
+ * @param[in] q_kp Reactive-loop proportional gain in p.u. current per p.u. power.
+ * @param[in] q_ki Reactive-loop series integral gain in inverse seconds.
+ * @param[in] i_out_max Positive d-q current magnitude bound in p.u.
+ * @param[in] fs Positive execution rate of this loop in Hz.
  */
 void ctl_init_gfl_pq(gfl_pq_ctrl_t* pq, parameter_gt p_kp, parameter_gt p_ki, parameter_gt q_kp, parameter_gt q_ki,
                      parameter_gt i_out_max, parameter_gt fs);
 
 /**
- * @brief Reset the PQ controller (clear integrators).
- * @param[in,out] pq Pointer to the PQ controller instance.
+ * @brief Reset both PI states and their d-q current command without changing the P/Q setpoint.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
  */
 GMP_STATIC_INLINE void ctl_clear_gfl_pq(gfl_pq_ctrl_t* pq)
 {
@@ -113,7 +118,12 @@ GMP_STATIC_INLINE void ctl_clear_gfl_pq(gfl_pq_ctrl_t* pq)
     pq->idq_set_out.dat[phase_q] = 0;
 }
 
-/** @brief Set active and reactive power references in per unit. */
+/**
+ * @brief Set requested active and reactive power for the next outer-loop sample.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
+ * @param[in] p_ref Active power reference in p.u.
+ * @param[in] q_ref Reactive power reference in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_gfl_pq_ref(gfl_pq_ctrl_t* pq, ctrl_gt p_ref, ctrl_gt q_ref)
 {
     pq->pq_set.dat[0] = p_ref;
@@ -121,25 +131,25 @@ GMP_STATIC_INLINE void ctl_set_gfl_pq_ref(gfl_pq_ctrl_t* pq, ctrl_gt p_ref, ctrl
 }
 
 /**
- * @brief Attach feedback pointers to the PQ controller.
- * @param[in,out] pq Pointer to the PQ controller instance.
- * @param[in] vdq Pointer to the inner loop's Vdq measurement.
- * @param[in] idq Pointer to the inner loop's Idq measurement.
+ * @brief Bind d-q feedback vectors in the same electrical reference frame.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
+ * @param[in] vdq Live d-q voltage in p.u. in the selected electrical frame.
+ * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
  */
 void ctl_attach_gfl_pq(gfl_pq_ctrl_t* pq, ctl_vector2_t* vdq, ctl_vector2_t* idq);
 
 /**
- * @brief Attach feedback pointers to the PQ controller.
- * @param[in,out] pq Pointer to the PQ controller instance.
- * @param[in] vdq Pointer to the inner loop's Vdq measurement.
- * @param[in] idq Pointer to the inner loop's Idq measurement.
+ * @brief Read the GFL core's live d-q feedback through borrowed pointers.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
+ * @param[in] core GFL core supplying live voltage and current samples in p.u.
  */
 void ctl_attach_gfl_pq_to_core(gfl_pq_ctrl_t* pq, gfl_inv_ctrl_t* core);
 
 /**
- * @brief Execute one step of the PQ control loop.
- * @param[in,out] pq Pointer to the PQ controller instance.
- * @note This should run at a slower rate than the current loop (e.g., 1kHz - 5kHz).
+ * @brief Compute P/Q and, when enabled, generate a bounded d-q current command once per outer-loop tick.
+ * @details Measurements and references use the same p.u. base. P = Vd Id + Vq Iq and Q = Vq Id - Vd Iq. Copy
+ * idq_set_out to the inner current loop before its next command update.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
  */
 GMP_STATIC_INLINE void ctl_step_gfl_pq(gfl_pq_ctrl_t* pq)
 {
@@ -217,13 +227,19 @@ GMP_STATIC_INLINE void ctl_step_gfl_pq(gfl_pq_ctrl_t* pq)
     }
 }
 
-/** @brief Enable PQ controller */
+/**
+ * @brief Enable PI-based current commands on the next P/Q tick.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
+ */
 GMP_STATIC_INLINE void ctl_enable_gfl_pq_ctrl(gfl_pq_ctrl_t* pq)
 {
     pq->flag_enable = 1;
 }
 
-/** @brief Disable PQ controller */
+/**
+ * @brief Disable PI commands. The next valid measurement tick zeros the current request.
+ * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
+ */
 GMP_STATIC_INLINE void ctl_disable_gfl_pq_ctrl(gfl_pq_ctrl_t* pq)
 {
     pq->flag_enable = 0;

@@ -1,14 +1,14 @@
 /**
- * @file ctl_sinv_protect.h
+ * @file sinv_protect.h
  * @author GMP Library Contributors
  * @brief Single-Phase Inverter Protection Manager.
- * 
+ *
  * @details
- * Assembles highly-optimized specialized protection nodes into a cohesive 
+ * Assembles highly-optimized specialized protection nodes into a cohesive
  * protection manager for Single-Phase Inverters or Active Front Ends (AFE).
  * Features Fast (ISR-level) and Slow (Task-level) evaluation pipelines,
  * Mask-based Error/Warning routing, and First-Fault capture for blackbox diagnostics.
- * 
+ *
  * @version 1.0
  * @copyright Copyright GMP(c) 2024-2026
  */
@@ -18,6 +18,7 @@
 #include <ctl/component/intrinsic/protection/pt100x.h>
 
 #ifndef _CTL_SINV_PROTECT_H_
+/** @brief Inclusion guard for the single-phase inverter protection manager. */
 #define _CTL_SINV_PROTECT_H_
 
 #ifdef __cplusplus
@@ -29,17 +30,47 @@ extern "C"
 /* 1. System Specific Fault Bitmasks (SINV Domain)                           */
 /*===========================================================================*/
 
+/**
+ * @brief SINV PROT BIT NONE.
+ */
 #define SINV_PROT_BIT_NONE         (0x00000000UL)
+/**
+ * @brief SINV PROT BIT HW TZ.
+ */
 #define SINV_PROT_BIT_HW_TZ        (0x00000001UL) //!< Hardware trip-zone shutdown.
+/**
+ * @brief SINV PROT BIT DC OVP FAST.
+ */
 #define SINV_PROT_BIT_DC_OVP_FAST  (0x00000002UL) //!< Fast DC-bus overvoltage.
+/**
+ * @brief SINV PROT BIT AC OCP FAST.
+ */
 #define SINV_PROT_BIT_AC_OCP_FAST  (0x00000004UL) //!< Fast AC-side overcurrent.
+/**
+ * @brief SINV PROT BIT CTRL DIVERGE.
+ */
 #define SINV_PROT_BIT_CTRL_DIVERGE (0x00000008UL) //!< Fast controller-divergence detection.
 
+/**
+ * @brief SINV PROT BIT AC OVP RMS.
+ */
 #define SINV_PROT_BIT_AC_OVP_RMS   (0x00000010UL) //!< Slow AC RMS overvoltage.
+/**
+ * @brief SINV PROT BIT AC UVP RMS.
+ */
 #define SINV_PROT_BIT_AC_UVP_RMS   (0x00000020UL) //!< Slow AC RMS undervoltage.
+/**
+ * @brief SINV PROT BIT PLL FREQ ERR.
+ */
 #define SINV_PROT_BIT_PLL_FREQ_ERR (0x00000040UL) //!< Slow PLL frequency fault for anti-islanding.
 
+/**
+ * @brief SINV PROT BIT IGBT TEMP OVP.
+ */
 #define SINV_PROT_BIT_IGBT_TEMP_OVP    (0x00000080UL) //!< Slow power-module overtemperature from PT100/PT1000.
+/**
+ * @brief SINV PROT BIT IGBT THERMAL I2T.
+ */
 #define SINV_PROT_BIT_IGBT_THERMAL_I2T (0x00000100UL) //!< Slow inverse-time power-module thermal overload.
 
 /*===========================================================================*/
@@ -83,7 +114,7 @@ typedef struct _tag_sinv_protect_t
 
 /**
  * @brief Auto-configuration structure for the SINV Protection Manager.
- * @details Users populate physical thresholds here. If any threshold is left 
+ * @details Users populate physical thresholds here. If any threshold is left
  * as 0.0f, the initialization function will apply safe, industry-standard defaults.
  */
 typedef struct _tag_sinv_prot_init_t
@@ -120,9 +151,9 @@ typedef struct _tag_sinv_prot_init_t
 
 /**
  * @brief Initializes the SINV Protection Manager with smart defaults.
- * 
+ *
  * @param[out] prot Pointer to the protection manager.
- * @param[in]  init Pointer to the configuration structure.
+ * @param[in] init Pointer to the configuration structure.
  */
 void ctl_init_sinv_protect(ctl_sinv_protect_t* prot, const ctl_sinv_prot_init_t* init);
 
@@ -130,8 +161,8 @@ void ctl_init_sinv_protect(ctl_sinv_protect_t* prot, const ctl_sinv_prot_init_t*
  * @brief Deep-reset the protection manager.
  * @details Use this during startup and after a CiA 402 FAULT_RESET (0x0080) command.
  * Clears fault flags, debounce counters, first-fault records, and the thermal integrator.
- * 
- * @param[out] prot Pointer to the protection manager.
+ *
+ * @param[in,out] prot Pointer to the protection manager.
  */
 GMP_STATIC_INLINE void ctl_reset_sinv_protect(ctl_sinv_protect_t* prot)
 {
@@ -172,11 +203,11 @@ GMP_STATIC_INLINE void ctl_reset_sinv_protect(ctl_sinv_protect_t* prot)
 /**
  * @brief Execute the fast protection pipeline.
  * @details Call from the control ISR; the path performs only bounded arithmetic and comparisons.
- * 
- * @param prot Pointer to the manager.
- * @param v_bus_inst Instantaneous DC-bus voltage.
- * @param i_ac_inst Instantaneous AC current.
- * @param ctrl_v_ref Controller voltage command used for divergence detection.
+ *
+ * @param[in,out] prot Pointer to the manager.
+ * @param[in] v_bus_inst Instantaneous DC-bus voltage in the same unit as the configured threshold.
+ * @param[in] i_ac_inst Instantaneous AC current in the same unit as the configured threshold.
+ * @param[in] ctrl_v_ref Controller voltage command used for divergence detection.
  * @return uint32_t Active fatal-fault mask; a nonzero value requires immediate PWM shutdown.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_sinv_protect_fast(ctl_sinv_protect_t* prot, ctrl_gt v_bus_inst, ctrl_gt i_ac_inst,
@@ -206,12 +237,12 @@ GMP_STATIC_INLINE uint32_t ctl_step_sinv_protect_fast(ctl_sinv_protect_t* prot, 
 /**
  * @brief Execute the slow protection pipeline.
  * @details Call from a background or RTOS task for RMS, temperature, and thermal calculations.
- * 
- * @param prot Pointer to the manager.
- * @param v_ac_rms AC RMS voltage.
- * @param pll_freq_hz Grid frequency reported by the PLL in hertz.
- * @param temp_adc_pu Temperature-sensor ADC value in raw or per-unit form.
- * @param i_ac_rms AC RMS current used by the I2t integrator.
+ *
+ * @param[in,out] prot Pointer to the manager.
+ * @param[in] v_ac_rms AC RMS voltage on the protection threshold base.
+ * @param[in] pll_freq_hz Grid frequency reported by the PLL in hertz.
+ * @param[in] temp_adc_pu Temperature-sensor ADC value in raw or per-unit form.
+ * @param[in] i_ac_rms AC RMS current used by the I2t integrator.
  */
 GMP_STATIC_INLINE void ctl_task_sinv_protect_slow(ctl_sinv_protect_t* prot, ctrl_gt v_ac_rms, ctrl_gt pll_freq_hz,
                                                   ctrl_gt temp_adc_pu, ctrl_gt i_ac_rms)

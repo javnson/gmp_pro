@@ -1,7 +1,7 @@
 /**
- * @file peripheral_if_util_init.c
+ * @file ctl_component_interface.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief
+ * @brief Configure ADC and DAC normalization, bias filtering and PWM timer scaling.
  * @version 0.1
  * @date 2024-09-30
  *
@@ -40,6 +40,11 @@ void ctl_init_adc_dual_channel(dual_adc_channel_t* adc, ctrl_gt gain, ctrl_gt bi
 
     adc->resolution = resolution;
     adc->iqn = iqn;
+}
+
+void ctl_init_dual_adc_channel(dual_adc_channel_t* adc, ctrl_gt gain, ctrl_gt bias, fast_gt resolution, fast_gt iqn)
+{
+    ctl_init_adc_dual_channel(adc, gain, bias, resolution, iqn);
 }
 
 void ctl_init_tri_adc_channel(tri_adc_channel_t* adc, ctrl_gt gain, ctrl_gt bias, fast_gt resolution, fast_gt iqn)
@@ -237,7 +242,7 @@ void ctl_init_ptr_adc_channel(
 
 #if defined CTRL_GT_IS_FIXED
     adc->shift_index = iqn - adc_obj->resolution;
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     adc->per_unit_base = (ctrl_gt)1.0 / (1 << adc->resolution);
 
     // iqn parameter is not used here
@@ -271,7 +276,7 @@ void ctl_init_dual_ptr_adc_channel(
 
 #if defined CTRL_GT_IS_FIXED
     adc->shift_index = iqn - adc_obj->resolution;
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     adc->per_unit_base = (ctrl_gt)1.0 / (1 << adc->resolution);
 
     // iqn parameter is not used here
@@ -303,7 +308,7 @@ void ctl_init_tri_ptr_adc_channel(
 
 #if defined CTRL_GT_IS_FIXED
     adc->shift_index = iqn - adc_obj->resolution;
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     adc->per_unit_base = (ctrl_gt)1.0 / (1 << adc->resolution);
 
     // iqn parameter is not used here

@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_sogi.c
+ * @brief Discrete SOGI implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

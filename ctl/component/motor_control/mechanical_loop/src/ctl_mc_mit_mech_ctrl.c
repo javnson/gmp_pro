@@ -1,34 +1,34 @@
 /**
- * @file motion_init.c
+ * @file ctl_mc_mit_mech_ctrl.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief 
+ * @brief
  * @version 0.1
  * @date 2024-09-30
- * 
+ *
  * @copyright Copyright GMP(c) 2024
- * 
+ *
  */
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/mechanical_loop/mit_mech_ctrl.h>
 
-/**
- * @brief Auto-tunes the FSF Gains using Pole Placement and absorbs PU scaling.
- * * @details
+/*
+ * Auto-tunes the FSF Gains using Pole Placement and absorbs PU scaling.
+ * @details
  * **1. Physical Model Pole Placement:**
- * $$ K_{pp\_phy} = \frac{J \omega_n^2}{K_t} $$
- * $$ K_{vp\_phy} = \frac{2 \zeta J \omega_n}{K_t} $$
- * $$ K_{ff\_phy} = \frac{J}{K_t} $$
+ * @f[ K_{pp\_phy} = \frac{J \omega_n^2}{K_t} @f]
+ * @f[ K_{vp\_phy} = \frac{2 \zeta J \omega_n}{K_t} @f]
+ * @f[ K_{ff\_phy} = \frac{J}{K_t} @f]
  * * **2. Per-Unit Scaling Conversion:**
- * We must convert the physical gains to PU gains so the real-time controller 
+ * We must convert the physical gains to PU gains so the real-time controller
  * operates entirely without unit conversion constants.
- * - Position Control Law: $I_{pu} \cdot I_{base} = K_{pp\_phy} \cdot (\theta_{pu} \cdot 2\pi)$
- * $\implies K_{pp} = K_{pp\_phy} \cdot \frac{2\pi}{I_{base}}$
- * - Velocity Control Law: $I_{pu} \cdot I_{base} = K_{vp\_phy} \cdot (\omega_{pu} \cdot \Omega_{base})$
- * $\implies K_{vp} = K_{vp\_phy} \cdot \frac{\Omega_{base}}{I_{base}}$
- * - Accel Feedforward: $I_{pu} \cdot I_{base} = K_{ff\_phy} \cdot (\alpha_{pu} \cdot \Omega_{base})$
- * $\implies K_{ff} = K_{ff\_phy} \cdot \frac{\Omega_{base}}{I_{base}}$
+ * - Position Control Law: @f$I_{pu} \cdot I_{base} = K_{pp\_phy} \cdot (\theta_{pu} \cdot 2\pi)@f$
+ * @f$\implies K_{pp} = K_{pp\_phy} \cdot \frac{2\pi}{I_{base}}@f$
+ * - Velocity Control Law: @f$I_{pu} \cdot I_{base} = K_{vp\_phy} \cdot (\omega_{pu} \cdot \Omega_{base})@f$
+ * @f$\implies K_{vp} = K_{vp\_phy} \cdot \frac{\Omega_{base}}{I_{base}}@f$
+ * - Accel Feedforward: @f$I_{pu} \cdot I_{base} = K_{ff\_phy} \cdot (\alpha_{pu} \cdot \Omega_{base})@f$
+ * @f$\implies K_{ff} = K_{ff\_phy} \cdot \frac{\Omega_{base}}{I_{base}}@f$
  */
 void ctl_autotuning_mit_pos_ctrl(ctl_mit_pos_init_t* init)
 {

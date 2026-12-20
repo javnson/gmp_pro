@@ -121,7 +121,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_bipolar_saturation(ctl_bipolar_saturation_t* 
     {
         obj->out = CTL_CTRL_CONST_ZERO; // Return zero when the input is exactly zero.
     }
-    
+
     return obj->out;
 }
 
@@ -154,6 +154,7 @@ void ctl_init_atanh_saturation(ctl_atan_saturation_t* sat, ctrl_gt gain, ctrl_gt
  * @brief step the soft atan saturation module.
  * @param[in] sat handle of saturation.
  * @param[in] input input to saturation.
+ * @return Output after applying the configured nonlinear limit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_atanh_saturation(ctl_atan_saturation_t* sat, ctrl_gt input)
 {

@@ -1,11 +1,16 @@
+/**
+ * @file ctl_mc_acim_consultant.c
+ * @brief Mc ACIM consultant implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/consultant/acim_consultant.h>
 
-/**
- * @brief Initializes and validates the IM physical model.
- * @details Pre-calculates the complex cross-coupling equivalent parameters 
+/*
+ * Initializes and validates the IM physical model.
+ * @details Pre-calculates the complex cross-coupling equivalent parameters
  * necessary for IFOC tuning and MPC predictive matrices.
  */
 void ctl_consultant_im_init(ctl_consultant_im_t* motor, uint32_t pp, parameter_gt rs, parameter_gt rr, parameter_gt ls,

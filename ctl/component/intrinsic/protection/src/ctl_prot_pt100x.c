@@ -1,16 +1,13 @@
+/**
+ * @file ctl_prot_pt100x.c
+ * @brief Prot pt100x implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/component/intrinsic/protection/pt100x.h>
 
-/**
- * @brief Initializes a PT-series temperature protection node.
- * 
- * @param[out] node Pointer to the temperature protection node.
- * @param[in]  status_bit The error bitmask for this fault.
- * @param[in]  temp_limit_c Maximum allowed temperature in Celsius.
- * @param[in]  adc_gain The hardware-specific gain mapping ADC PU to Ohms.
- * @param[in]  r0 Sensor base resistance (100.0f for PT100, 1000.0f for PT1000).
- * @param[in]  alpha Temperature coefficient (typically 0.00385f for Platinum).
- * @param[in]  trip_limit Debounce count.
+/*
+ * Initializes a PT-series temperature protection node.
  */
 void ctl_init_prot_pt_sensor(ctl_prot_pt_sensor_t* node, uint32_t status_bit, parameter_gt temp_limit_c,
                              parameter_gt adc_gain, parameter_gt r0, parameter_gt alpha, uint16_t trip_limit)

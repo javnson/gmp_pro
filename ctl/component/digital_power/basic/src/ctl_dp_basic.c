@@ -82,6 +82,10 @@ void ctl_attach_foldback_protection(std_foldback_protection_t* obj, adc_ift* uo,
  * @brief Helper to configure Biquad as a Band-Limited Differentiator.
  * TF: H(s) = K * s / (s + wc)
  * where K = L * wc
+ * @param[in,out] obj Biquad filter instance.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] L Virtual inductance in H.
+ * @param[in] fc Cutoff frequency in Hz.
  */
 static void _ctl_init_biquad_differentiator(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt L, parameter_gt fc)
 {

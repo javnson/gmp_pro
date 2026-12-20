@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_pmsm_offline_id_sm.c
+ * @brief Mc PMSM offline id sm implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -9,9 +14,8 @@
 
 #pragma region RS_DT_MODULE
 
-/**
- * @brief Initializes the Rs & DT identification sub-task.
- * @param[in,out] ctx Pointer to the master offline ID context.
+/*
+ * Initializes the Rs & DT identification sub-task.
  */
 void ctl_init_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
 {
@@ -25,11 +29,10 @@ void ctl_init_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
     ctl_clear_state_seq(&ctx->seq, 0);
 }
 
-/**
- * @brief ISR step function for Rs & DT identification.
- * @details STRICT RULE: ISR acts as the "Data Path" only. 
+/*
+ * ISR step function for Rs & DT identification.
+ * @details STRICT RULE: ISR acts as the "Data Path" only.
  * It executes actions based on the current state and sequence phase, but NEVER changes the state.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_step_oid_rs_dt_isr(ctl_pmsm_offline_id_t* ctx)
 {
@@ -107,12 +110,11 @@ void ctl_step_oid_rs_dt_isr(ctl_pmsm_offline_id_t* ctx)
     }
 }
 
-/**
- * @brief Background loop function for Rs & DT identification.
- * @details STRICT RULE: Loop acts as the "Control Path". 
- * It exclusively manages state transitions (sub->sm = xxx), handles heavy math, 
+/*
+ * Background loop function for Rs & DT identification.
+ * @details STRICT RULE: Loop acts as the "Control Path".
+ * It exclusively manages state transitions (sub->sm = xxx), handles heavy math,
  * and interacts with the DSA Scope.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_loop_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
 {
@@ -306,9 +308,8 @@ void ctl_loop_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
 
 #pragma region LD_LQ_MDOULE
 
-/**
- * @brief Initializes the Inductance (Ld, Lq) identification sub-task.
- * @param[in,out] ctx Pointer to the master offline ID context.
+/*
+ * Initializes the Inductance (Ld, Lq) identification sub-task.
  */
 void ctl_init_oid_ldq(ctl_pmsm_offline_id_t* ctx)
 {
@@ -321,11 +322,10 @@ void ctl_init_oid_ldq(ctl_pmsm_offline_id_t* ctx)
     ctl_clear_state_seq(&ctx->seq, 0);
 }
 
-/**
- * @brief ISR step function for Ld & Lq identification.
+/*
+ * ISR step function for Ld & Lq identification.
  * @details STRICT DATA PATH: Executes pulse actions and data recording via DSA.
  * Safely freezes data pushing upon reaching LEAVE to prevent asynchronous loop overflow.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_step_oid_ldq_isr(ctl_pmsm_offline_id_t* ctx)
 {
@@ -421,11 +421,10 @@ void ctl_step_oid_ldq_isr(ctl_pmsm_offline_id_t* ctx)
     }
 }
 
-/**
- * @brief Background loop function for Ld & Lq identification.
- * @details STRICT CONTROL PATH: Manages lifecycle, computes R-L Integral evaluations, 
+/*
+ * Background loop function for Ld & Lq identification.
+ * @details STRICT CONTROL PATH: Manages lifecycle, computes R-L Integral evaluations,
  * and controls state transitions safely.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_loop_oid_ldq(ctl_pmsm_offline_id_t* ctx)
 {
@@ -604,9 +603,8 @@ void ctl_loop_oid_ldq(ctl_pmsm_offline_id_t* ctx)
 
 #pragma region FLUX
 
-/**
- * @brief Initializes the Flux Linkage identification sub-task.
- * @param[in,out] ctx Pointer to the master offline ID context.
+/*
+ * Initializes the Flux Linkage identification sub-task.
  */
 void ctl_init_oid_flux(ctl_pmsm_offline_id_t* ctx)
 {
@@ -618,10 +616,9 @@ void ctl_init_oid_flux(ctl_pmsm_offline_id_t* ctx)
     ctl_clear_state_seq(&ctx->seq, 0);
 }
 
-/**
- * @brief ISR step function for Flux Linkage identification.
+/*
+ * ISR step function for Flux Linkage identification.
  * @details STRICT DATA PATH: Executes V/F ramping, I/F dragging, and data accumulation.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_step_oid_flux_isr(ctl_pmsm_offline_id_t* ctx)
 {
@@ -712,10 +709,9 @@ void ctl_step_oid_flux_isr(ctl_pmsm_offline_id_t* ctx)
     }
 }
 
-/**
- * @brief Background loop function for Flux Linkage identification.
+/*
+ * Background loop function for Flux Linkage identification.
  * @details STRICT CONTROL PATH: Manages both time-based and condition-based transitions.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_loop_oid_flux(ctl_pmsm_offline_id_t* ctx)
 {
@@ -940,9 +936,8 @@ void ctl_loop_oid_flux(ctl_pmsm_offline_id_t* ctx)
 
 #if 0 /* Replaced by ctl_mc_pmsm_offline_id_sensored.c. */
 
-/**
- * @brief Initializes the Mechanical Parameters identification sub-task.
- * @param[in,out] ctx Pointer to the master offline ID context.
+/*
+ * Initializes the Mechanical Parameters identification sub-task.
  */
 void ctl_init_oid_mech(ctl_pmsm_offline_id_t* ctx)
 {
@@ -953,11 +948,10 @@ void ctl_init_oid_mech(ctl_pmsm_offline_id_t* ctx)
     ctl_clear_state_seq(&ctx->seq, 0);
 }
 
-/**
- * @brief ISR step function for Mechanical Parameters identification.
- * @details STRICT DATA PATH: Executes closed-loop handovers, localized speed control, 
+/*
+ * ISR step function for Mechanical Parameters identification.
+ * @details STRICT DATA PATH: Executes closed-loop handovers, localized speed control,
  * and DSA data pushing. Never changes FSM states.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_step_oid_mech_isr(ctl_pmsm_offline_id_t* ctx)
 {
@@ -1060,11 +1054,10 @@ void ctl_step_oid_mech_isr(ctl_pmsm_offline_id_t* ctx)
     }
 }
 
-/**
- * @brief Background loop function for Mechanical Parameters identification.
- * @details STRICT CONTROL PATH: Safely executes pre-calculations, dynamic bounds checking, 
+/*
+ * Background loop function for Mechanical Parameters identification.
+ * @details STRICT CONTROL PATH: Safely executes pre-calculations, dynamic bounds checking,
  * and dual-curve linear regressions.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_loop_oid_mech(ctl_pmsm_offline_id_t* ctx)
 {
@@ -1254,12 +1247,11 @@ void ctl_loop_oid_mech(ctl_pmsm_offline_id_t* ctx)
 // --- Global State machine. ---
 //
 
-/**
- * @brief High-frequency ISR step function for PMSM Offline Identification.
+/*
+ * High-frequency ISR step function for PMSM Offline Identification.
  * @details Routes execution to the active sub-task's ISR and steps the angle switcher.
- * NOTE: The external FOC Core and Protection module MUST be stepped independently 
+ * NOTE: The external FOC Core and Protection module MUST be stepped independently
  * in the main motor ISR by the host application.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_step_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
 {
@@ -1311,10 +1303,9 @@ void ctl_step_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
     //ctl_id_step_vf_generator(ctx);
 }
 
-/**
- * @brief Background loop function for PMSM Offline Identification.
+/*
+ * Background loop function for PMSM Offline Identification.
  * @details Manages heavy calculations, timeout checking, and state transitions.
- * @param[in,out] ctx Pointer to the master offline ID context.
  */
 void ctl_loop_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
 {
@@ -1384,14 +1375,10 @@ void ctl_loop_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
     }
 }
 
-/**
- * @brief Initializes the complete PMSM Offline Identification Master State Machine.
+/*
+ * Initializes the complete PMSM Offline Identification Master State Machine.
  * @details Only initializes the sub-components strictly owned by the Offline ID context.
  * The global FOC core and Protection modules must be initialized by the host application.
- * @param[out] ctx          Pointer to the master offline ID context.
- * @param[in]  init_cfg     Pointer to the configuration "checkup form".
- * @param[in]  dsa_buffer   Pointer to the memory pool for the DSA Scope.
- * @param[in]  dsa_capacity Total capacity of the DSA Scope memory buffer.
  */
 void ctl_init_pmsm_offline_id_sm(ctl_pmsm_offline_id_t* ctx, const ctl_pmsm_offline_id_init_t* init_cfg,
                                  ctrl_gt* dsa_buffer, uint32_t dsa_capacity)

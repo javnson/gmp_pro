@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_sogi_traj.c
+ * @brief Mc SOGI trajectory implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -6,9 +11,9 @@
 
 #include <ctl/component/motor_control/motion/sogi_traj.h>
 
-/**
- * @brief Initializes the SOGI-based planner.
- * @details Computes the natural frequency of SOGI based on A_max and V_max, 
+/*
+ * Initializes the SOGI-based planner.
+ * @details Computes the natural frequency of SOGI based on A_max and V_max,
  * configures it as a critically damped filter, and resolves the braking coefficients.
  */
 void ctl_init_sogi_planner(ctl_sogi_planner_t* planner, const ctl_sogi_planner_init_t* init)

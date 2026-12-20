@@ -81,7 +81,7 @@ void ctl_init_spfc_ctrl(spfc_t* pfc, parameter_gt voltage_kp, parameter_gt volta
 
 /**
  * @brief Attaches the PFC controller to the physical ADC input interfaces.
- * @param[out] pfc Pointer to the PFC controller instance.
+ * @param[in,out] pfc Pointer to the PFC controller instance.
  * @param[in] rect_u Pointer to the ADC interface for the rectified grid voltage.
  * @param[in] rect_i Pointer to the ADC interface for the inductor current.
  * @param[in] dc_u Pointer to the ADC interface for the DC bus voltage.
@@ -101,7 +101,7 @@ GMP_STATIC_INLINE void ctl_clear_pfc_ctrl(spfc_t* pfc)
 /**
  * @brief Executes one step of the single-phase PFC control logic.
  * @param[in,out] pfc Handle of the PFC controller.
- * @return The calculated PWM duty cycle for the Boost converter.
+ * @return Boost modulation request in p.u., zero when disabled.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_spfc_ctrl(spfc_t* pfc)
 {
@@ -132,7 +132,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_spfc_ctrl(spfc_t* pfc)
 /**
  * @brief Sets the target DC bus voltage.
  * @param[in,out] pfc Pointer to the PFC controller instance.
- * @param[in] voltage_set The desired DC bus voltage.
+ * @param[in] voltage_set DC-link voltage target in p.u. on the ADC feedback base.
  */
 GMP_STATIC_INLINE void ctl_set_spfc_voltage(spfc_t* pfc, ctrl_gt voltage_set)
 {

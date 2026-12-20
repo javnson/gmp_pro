@@ -229,9 +229,13 @@ GMP_STATIC_INLINE void ctl_clear_3p3z(ctrl_3p3z_t* c)
  * @brief Initializes a 3P3Z compensator with three real poles and three real zeros.
  * @param[out] c Pointer to the 3P3Z compensator instance.
  * @param[in] gain The desired overall DC gain.
- * @param[in] f_z1, f_z2, f_z3 Frequencies of the three real zeros (Hz).
- * @param[in] f_p1, f_p2, f_p3 Frequencies of the three real poles (Hz).
+ * @param[in] f_z1 F z1 frequency in Hz.
+ * @param[in] f_p1 F p1 frequency in Hz.
  * @param[in] fs Sampling frequency (Hz).
+ * @param[in] f_z2 F z2 frequency in Hz.
+ * @param[in] f_z3 F z3 frequency in Hz.
+ * @param[in] f_p2 F p2 frequency in Hz.
+ * @param[in] f_p3 F p3 frequency in Hz.
  */
 void ctl_init_3p3z_real(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt f_z1, parameter_gt f_z2, parameter_gt f_z3,
                         parameter_gt f_p1, parameter_gt f_p2, parameter_gt f_p3, parameter_gt fs);
@@ -240,10 +244,13 @@ void ctl_init_3p3z_real(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt f_z1, pa
  * @brief Initializes a 3P3Z compensator with one complex-conjugate zero pair and one real zero.
  * @param[out] c Pointer to the 3P3Z compensator instance.
  * @param[in] gain The desired overall DC gain.
- * @param[in] f_czr, f_czi Real and imaginary parts of the complex zero (Hz).
+ * @param[in] f_czr Real part of the complex zero frequency in Hz.
  * @param[in] f_z3 Frequency of the real zero (Hz).
- * @param[in] f_p1, f_p2, f_p3 Frequencies of the three real poles (Hz).
+ * @param[in] f_p1 F p1 frequency in Hz.
  * @param[in] fs Sampling frequency (Hz).
+ * @param[in] f_czi Imaginary part of the complex zero frequency in Hz.
+ * @param[in] f_p2 F p2 frequency in Hz.
+ * @param[in] f_p3 F p3 frequency in Hz.
  */
 void ctl_init_3p3z_complex_zeros(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt f_czr, parameter_gt f_czi,
                                  parameter_gt f_z3, parameter_gt f_p1, parameter_gt f_p2, parameter_gt f_p3,
@@ -253,10 +260,13 @@ void ctl_init_3p3z_complex_zeros(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt
  * @brief Initializes a 3P3Z compensator with one complex-conjugate pole pair and one real pole.
  * @param[out] c Pointer to the 3P3Z compensator instance.
  * @param[in] gain The desired overall DC gain.
- * @param[in] f_z1, f_z2, f_z3 Frequencies of the three real zeros (Hz).
- * @param[in] f_cpr, f_cpi Real and imaginary parts of the complex pole (Hz).
+ * @param[in] f_z1 F z1 frequency in Hz.
+ * @param[in] f_cpr Real part of the complex pole frequency in Hz.
  * @param[in] f_p3 Frequency of the real pole (Hz).
  * @param[in] fs Sampling frequency (Hz).
+ * @param[in] f_z2 F z2 frequency in Hz.
+ * @param[in] f_z3 F z3 frequency in Hz.
+ * @param[in] f_cpi Imaginary part of the complex pole frequency in Hz.
  */
 void ctl_init_3p3z_complex_poles(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt f_z1, parameter_gt f_z2,
                                  parameter_gt f_z3, parameter_gt f_cpr, parameter_gt f_cpi, parameter_gt f_p3,
@@ -266,11 +276,13 @@ void ctl_init_3p3z_complex_poles(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt
  * @brief Initializes a 3P3Z compensator with one complex-conjugate pole pair and one complex-conjugate zero pair.
  * @param[out] c Pointer to the 3P3Z compensator instance.
  * @param[in] gain The desired overall DC gain.
- * @param[in] f_czr, f_czi Real and imaginary parts of the complex zero (Hz).
+ * @param[in] f_czr Real part of the complex zero frequency in Hz.
  * @param[in] f_z3 Frequency of the real zero (Hz).
- * @param[in] f_cpr, f_cpi Real and imaginary parts of the complex pole (Hz).
+ * @param[in] f_cpr Real part of the complex pole frequency in Hz.
  * @param[in] f_p3 Frequency of the real pole (Hz).
  * @param[in] fs Sampling frequency (Hz).
+ * @param[in] f_czi Imaginary part of the complex zero frequency in Hz.
+ * @param[in] f_cpi Imaginary part of the complex pole frequency in Hz.
  */
 void ctl_init_3p3z_complex_pair(ctrl_3p3z_t* c, parameter_gt gain, parameter_gt f_czr, parameter_gt f_czi,
                                 parameter_gt f_z3, parameter_gt f_cpr, parameter_gt f_cpi, parameter_gt f_p3,

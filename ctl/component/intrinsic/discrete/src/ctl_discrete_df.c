@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_df.c
+ * @brief Discrete df implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

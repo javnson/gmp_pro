@@ -1,10 +1,10 @@
 /**
- * @file pmsm.hfi.h
+ * @file pmsm_hfi.h
  * @author Javnson (javnson@zju.edu.cn); MY_Lin(lammanyee@zju.edu.cn)
  * @brief Implements the Pulsating Sinusoidal High-Frequency Injection (HFI) Observer.
- * @details This module enables sensorless position estimation at zero and low speeds 
- * for salient PMSMs (IPM). It injects a high-frequency voltage into the estimated 
- * d-axis and demodulates the resulting q-axis high-frequency current to extract 
+ * @details This module enables sensorless position estimation at zero and low speeds
+ * for salient PMSMs (IPM). It injects a high-frequency voltage into the estimated
+ * d-axis and demodulates the resulting q-axis high-frequency current to extract
  * the rotor position error.
  *
  * @version 0.2
@@ -41,7 +41,7 @@ extern "C"
  * @brief A module for sensorless position and speed estimation using HFI.
  * @details Implements the signal injection, demodulation, filtering, and PLL
  * required to track the rotor angle of a salient PMSM at low speeds.
- * 
+ *
  * This module implements an HFI-based position and speed estimator. It works by
  * injecting a high-frequency voltage signal into the estimated d-axis and then
  * demodulating the resulting q-axis current response. The demodulated signal,
@@ -84,12 +84,12 @@ typedef struct _tag_pmsm_hfi_init_t
 typedef struct _tag_pmsm_hfi_t
 {
     // --- Standard Outputs ---
-    rotation_ift pos_out;
-    velocity_ift spd_out;
+    rotation_ift pos_out; //!< Position output.
+    velocity_ift spd_out; //!< Speed output.
     ctrl_gt v_d_inj_out; //!< Output: The HF voltage to be ADDED to the d-axis voltage command (PU).
 
     // --- Core Sub-modules ---
-    ctl_ato_pll_t ato_pll;
+    ctl_ato_pll_t ato_pll; //!< Ato PLL.
     ctl_filter_IIR1_t lpf_iq;    //!< LPF to isolate fundamental Iq (used to create HPF).
     ctl_filter_IIR1_t lpf_demod; //!< LPF to smooth the demodulated angle error.
 
@@ -105,7 +105,7 @@ typedef struct _tag_pmsm_hfi_t
     ctrl_gt sf_err_gain;      //!< Gain to normalize the extracted error signal.
 
     // --- Flags ---
-    fast_gt flag_enable;
+    fast_gt flag_enable; //!< Nonzero when enable is active.
 
 } ctl_pmsm_hfi_t;
 
@@ -113,17 +113,33 @@ typedef struct _tag_pmsm_hfi_t
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Initialize the PMSM HFI.
+ * @param[out] hfi PMSM HFI instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_pmsm_hfi(ctl_pmsm_hfi_t* hfi, const ctl_pmsm_hfi_init_t* init);
 
 /**
  * @brief Advanced initialization function utilizing the Consultant models.
- * @details Automatically calculates the optimal error normalization gain based on 
+ * @details Automatically calculates the optimal error normalization gain based on
  * the motor's physical saliency (Lq - Ld).
+ * @param[out] hfi PMSM HFI instance.
+ * @param[in] motor Motor parameters in the specified machine model.
+ * @param[in] pu Per-unit bases shared by the controller and the plant.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] f_inj_hz Injection frequency in Hz.
+ * @param[in] v_inj_v Injection amplitude in V.
+ * @param[in] ato_bw_hz Angle tracking observer bandwidth in Hz.
  */
 void ctl_init_pmsm_hfi_consultant(ctl_pmsm_hfi_t* hfi, const ctl_consultant_pmsm_t* motor,
                                   const ctl_consultant_pu_pmsm_t* pu, parameter_gt fs, parameter_gt f_inj_hz,
                                   parameter_gt v_inj_v, parameter_gt ato_bw_hz);
 
+/**
+ * @brief Reset the PMSM HFI.
+ * @param[in,out] hfi PMSM HFI instance.
+ */
 GMP_STATIC_INLINE void ctl_clear_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
 {
     hfi->carrier_angle_pu = CTL_CTRL_CONST_ZERO;
@@ -137,10 +153,18 @@ GMP_STATIC_INLINE void ctl_clear_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
     hfi->spd_out.speed = CTL_CTRL_CONST_ZERO;
 }
 
+/**
+ * @brief Enable the PMSM HFI.
+ * @param[in,out] hfi PMSM HFI instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
 {
     hfi->flag_enable = 1;
 }
+/**
+ * @brief Disable the PMSM HFI.
+ * @param[in,out] hfi PMSM HFI instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
 {
     hfi->flag_enable = 0;
@@ -150,9 +174,9 @@ GMP_STATIC_INLINE void ctl_disable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
 /**
  * @brief Executes one high-frequency step of the Pulsating HFI Observer.
  * @details Generates the d-axis injection voltage and demodulates the q-axis current.
- * @param[in,out] hfi      Pointer to the HFI instance.
- * @param[in]     i_alpha  Measured alpha-axis stator current (PU).
- * @param[in]     i_beta   Measured beta-axis stator current (PU).
+ * @param[in,out] hfi Pointer to the HFI instance.
+ * @param[in] i_alpha Measured alpha-axis stator current (PU).
+ * @param[in] i_beta Measured beta-axis stator current (PU).
  */
 GMP_STATIC_INLINE void ctl_step_pmsm_hfi(ctl_pmsm_hfi_t* hfi, ctrl_gt i_alpha, ctrl_gt i_beta)
 {

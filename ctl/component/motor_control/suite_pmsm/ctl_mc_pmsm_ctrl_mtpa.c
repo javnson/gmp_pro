@@ -1,12 +1,15 @@
-
+/**
+ * @file ctl_mc_pmsm_ctrl_mtpa.c
+ * @brief Initialize the MTPA PMSM field-oriented controller.
+ * @details Sample at fs Hz and use the configured divider for speed updates. Electrical angles are in turns
+ * (1.0 == 2*pi rad). Use the same pu bases throughout feedback, references and limits. Attach the motor, PWM
+ * output and a calibrated distribution table before entering velocity mode.
+ */
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl_mtpa.h>
 
-// #include "peripheral.h"
-
-// init pmsm_mtpa_bare_controller struct
 void ctl_init_pmsm_mtpa_bare_controller(pmsm_mtpa_controller_t* ctrl, pmsm_mtpa_controller_init_t* init)
 {
 #ifdef PMSM_CTRL_USING_DISCRETE_CTRL
@@ -93,6 +96,9 @@ void ctl_init_pmsm_mtpa_bare_controller(pmsm_mtpa_controller_t* ctrl, pmsm_mtpa_
     ctl_vector3_clear(&ctrl->vab0_set);
     ctl_vector3_clear(&ctrl->vdq_set);
     ctl_vector2_clear(&ctrl->idq_set);
+    ctrl->isr_tick = 0;
+    ctrl->distributor = NULL;
+    ctrl->im_set = CTL_CTRL_CONST_ZERO;
     ctrl->speed_set = 0;
     ctrl->pos_set = 0;
     ctrl->revolution_set = 0;
@@ -107,7 +113,7 @@ void ctl_attach_pmsm_mtpa_bare_output(pmsm_mtpa_controller_t* ctrl, tri_pwm_ift*
     ctrl->pwm_out = pwm;
 }
 
-//void ctl_attach_idq_distributor(pmsm_mtpa_controller_t* ctrl, ctl_current_distributor_t* distributor)
-//{
-//    ctrl->distributor = distributor;
-//}
+void ctl_attach_idq_distributor(pmsm_mtpa_controller_t* ctrl, ctl_lut_fw_distributor_t* distributor)
+{
+    ctrl->distributor = distributor;
+}

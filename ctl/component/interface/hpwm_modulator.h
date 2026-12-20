@@ -58,17 +58,17 @@ typedef struct _tag_single_phase_H_modulation
 
 /**
  * @brief Initializes the single-phase H-bridge modulation module.
- * @param[out] bridge Handle of the modulation object.
+ * @param[out] bridge H-bridge state to initialize with compensation disabled.
  * @param[in] pwm_full_scale The maximum value of the PWM counter (timer period).
- * @param[in] pwm_deadband The dead-time value in timer ticks to be compensated.
- * @param[in] current_deadband A small threshold for current direction detection.
+ * @param[in] pwm_deadband Total dead time in timer ticks. Each leg uses half, rounded down.
+ * @param[in] current_deadband Current direction threshold in the same units as inverter_current.
  */
 void ctl_init_single_phase_H_modulation(single_phase_H_modulation_t* bridge, pwm_gt pwm_full_scale, pwm_gt pwm_deadband,
                                         ctrl_gt current_deadband);
 
 /**
  * @brief Clears the internal state of the modulation module.
- * @param[out] bridge Handle of the modulation object.
+ * @param[in,out] bridge Current direction and leg compare registers.
  */
 GMP_STATIC_INLINE void ctl_clear_single_phase_H_modulation(single_phase_H_modulation_t* bridge)
 {
@@ -81,7 +81,7 @@ GMP_STATIC_INLINE void ctl_clear_single_phase_H_modulation(single_phase_H_modula
 
 /**
  * @brief Executes one step of the modulation calculation with dead-time compensation.
- * 
+ *
  * @note **Current Direction & Dead-Time Convention:**
  * - **Voltage Convention:** Positive bridge voltage is the L terminal voltage relative to N.
  * - **Positive Current (inverter_current > 0):** Current leaves the inverter through the L
@@ -95,10 +95,10 @@ GMP_STATIC_INLINE void ctl_clear_single_phase_H_modulation(single_phase_H_modula
  *   the returning leg. The algorithm decreases the L compare command and increases the N
  *   compare command to restore positive L-to-N volt-seconds lost during dead time. The
  *   adjustments are reversed for negative current.
- * 
- * @param[out] bridge Handle of the modulation object.
+ *
+ * @param[in,out] bridge Current direction and leg compare registers.
  * @param[in] u_target The target output voltage modulation index (-1.0 to 1.0).
- * @param[in] inverter_current The measured instantaneous output current.
+ * @param[in] inverter_current Bridge current in the same units as current_deadband.
  */
 GMP_STATIC_INLINE void ctl_step_single_phase_H_modulation(single_phase_H_modulation_t* bridge, ctrl_gt u_target,
                                                           ctrl_gt inverter_current)

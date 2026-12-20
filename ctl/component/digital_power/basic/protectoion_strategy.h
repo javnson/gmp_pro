@@ -1,5 +1,5 @@
 /**
- * @file protection_strategy.h
+ * @file protectoion_strategy.h
  * @author javnson (javnson@zju.edu.cn)
  * @brief Provides standard protection strategies for DC/DC converters.
  * @version 1.05
@@ -68,15 +68,15 @@ typedef struct _tag_std_vip_protection_type
 /**
  * @brief Initializes the VIP protection module.
  * @param[out] obj Pointer to the VIP protection instance.
- * @param[in] power_f_cut Cutoff frequency for the power measurement filter.
- * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter.
- * @param[in] current_f_cut Cutoff frequency for the current measurement filter.
- * @param[in] v_max Maximum voltage limit.
- * @param[in] v_base Base voltage for per-unit conversion (if applicable).
- * @param[in] i_max Maximum current limit.
- * @param[in] i_base Base current for per-unit conversion (if applicable).
- * @param[in] p_max Maximum power limit.
- * @param[in] fs Sampling frequency of the controller.
+ * @param[in] power_f_cut Cutoff frequency for the power measurement filter in Hz.
+ * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter in Hz.
+ * @param[in] current_f_cut Cutoff frequency for the current measurement filter in Hz.
+ * @param[in] v_max Voltage protection threshold in V.
+ * @param[in] v_base Positive reference voltage in V for conversion to p.u.
+ * @param[in] i_max Current protection threshold in A.
+ * @param[in] i_base Positive reference current in A for conversion to p.u.
+ * @param[in] p_max Power protection threshold in W.
+ * @param[in] fs Sampling frequency of the controller in Hz.
  */
 void ctl_init_vip_protection(std_vip_protection_t* obj, parameter_gt power_f_cut, parameter_gt voltage_f_cut,
                              parameter_gt current_f_cut, parameter_gt v_max, parameter_gt v_base, parameter_gt i_max,
@@ -84,7 +84,7 @@ void ctl_init_vip_protection(std_vip_protection_t* obj, parameter_gt power_f_cut
 
 /**
  * @brief Attaches the protection module to the physical ADC input interfaces.
- * @param[out] obj Pointer to the VIP protection instance.
+ * @param[in,out] obj Pointer to the VIP protection instance.
  * @param[in] uo Pointer to the ADC interface for the output voltage.
  * @param[in] io Pointer to the ADC interface for the output current.
  */
@@ -93,7 +93,7 @@ void ctl_attach_vip_protection(std_vip_protection_t* obj, adc_ift* uo, adc_ift* 
 /**
  * @brief Clears a latched error flag.
  * @details This function must be called to reset the protection module after a fault has occurred.
- * @param[out] obj Pointer to the VIP protection instance.
+ * @param[in,out] obj Pointer to the VIP protection instance.
  */
 GMP_STATIC_INLINE void ctl_clear_vip_protection_error(std_vip_protection_t* obj)
 {
@@ -174,12 +174,12 @@ typedef struct _tag_std_foldback_protection_type
 /**
  * @brief Initializes the foldback protection module.
  * @param[out] obj Pointer to the foldback protection instance.
- * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter.
- * @param[in] current_f_cut Cutoff frequency for the current measurement filter.
+ * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter in Hz.
+ * @param[in] current_f_cut Cutoff frequency for the current measurement filter in Hz.
  * @param[in] v_rated The rated output voltage. Foldback begins when the voltage drops below this level.
  * @param[in] i_max The maximum current limit under normal operation (at v_rated).
  * @param[in] i_short The desired current limit during a full short-circuit (at v_out = 0).
- * @param[in] fs Sampling frequency of the controller.
+ * @param[in] fs Sampling frequency of the controller in Hz.
  */
 void ctl_init_foldback_protection(std_foldback_protection_t* obj, parameter_gt voltage_f_cut,
                                   parameter_gt current_f_cut, parameter_gt v_rated, parameter_gt i_max,
@@ -187,7 +187,7 @@ void ctl_init_foldback_protection(std_foldback_protection_t* obj, parameter_gt v
 
 /**
  * @brief Attaches the foldback protection module to the physical ADC input interfaces.
- * @param[out] obj Pointer to the foldback protection instance.
+ * @param[in,out] obj Pointer to the foldback protection instance.
  * @param[in] uo Pointer to the ADC interface for the output voltage.
  * @param[in] io Pointer to the ADC interface for the output current.
  */
@@ -196,7 +196,7 @@ void ctl_attach_foldback_protection(std_foldback_protection_t* obj, adc_ift* uo,
 /**
  * @brief Clears the overcurrent state flag.
  * @details Call this function to acknowledge and reset the overcurrent flag.
- * @param[out] obj Pointer to the foldback protection instance.
+ * @param[in,out] obj Pointer to the foldback protection instance.
  */
 GMP_STATIC_INLINE void ctl_clear_foldback_state(std_foldback_protection_t* obj)
 {
@@ -253,6 +253,8 @@ GMP_STATIC_INLINE fast_gt ctl_step_foldback_protection(std_foldback_protection_t
 
 /**
  * @brief this function will get foldback protect current limit result.
+ * @param[in] obj Std foldback protection instance.
+ * @return Foldback-adjusted current ceiling.
  */
 ctrl_gt ctl_get_foldback_protection_current_limit(std_foldback_protection_t* obj)
 {

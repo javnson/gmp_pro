@@ -1,3 +1,8 @@
+/**
+ * @file ctl_adv_lut_pair.c
+ * @brief Adv LUT pair implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

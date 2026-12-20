@@ -1,68 +1,68 @@
 /**
- * @file ctl_pmsm_esmo_fsm.h
+ * @file pmsm_esmo_fsm.h
  * @author GMP Library Contributors
  * @brief 5-State Sensorless FSM Orchestrator (Bumpless Transfer).
- * 
+ *
  * @details
  * Implements a fine-grained 5-state machine for permanent magnet synchronous motors (PMSM).
- * It manages the seamless transition between Open-Loop I-F forced dragging and Closed-Loop 
- * Extended Sliding Mode Observer (ESMO) execution. Features dynamic braking current capture 
+ * It manages the seamless transition between Open-Loop I-F forced dragging and Closed-Loop
+ * Extended Sliding Mode Observer (ESMO) execution. Features dynamic braking current capture
  * and external slope generator binding for perfect acceleration/deceleration synchronization.
- * 
- * @note 
- * =====================================================================================
- * 1. ×´Ì¬»úÇĞ»»Âß¼­ (State Machine Logic)
- * =====================================================================================
+ *
+ * @note
+ *
+ * 1. çŠ¶æ€æœºåˆ‡æ¢é€»è¾‘ (State Machine Logic)
+ *
  * - [0] ESMO_FSM_STATE_IF_STARTUP:
- *   ´¿¿ª»· I-F Æô¶¯½×¶Î¡£ÍêÈ«ÒÀÀµÍâ²¿´«ÈëµÄ if_slope_ptr ²úÉúĞéÄâ½Ç¶È¡£
- *   ÏµÍ³½« if_is_startup µçÁ÷ÍêÈ«×¢Èë Q Öá¡£³ÖĞø¼à¿Ø SMO ¹Û²âÆ÷£¬Ò»µ©¹Û²âÆ÷Ëø¶¨ÇÒ
- *   ×ªËÙË«Ë«Ô½¹ı speed_up_th_pu ãĞÖµ£¬½øÈë¹ı¶É×´Ì¬¡£
- * 
+ *   çº¯å¼€ç¯ I-F å¯åŠ¨é˜¶æ®µã€‚å®Œå…¨ä¾èµ–å¤–éƒ¨ä¼ å…¥çš„ if_slope_ptr äº§ç”Ÿè™šæ‹Ÿè§’åº¦ã€‚
+ *   ç³»ç»Ÿå°† if_is_startup ç”µæµå®Œå…¨æ³¨å…¥ Q è½´ã€‚æŒç»­ç›‘æ§ SMO è§‚æµ‹å™¨ï¼Œä¸€æ—¦è§‚æµ‹å™¨é”å®šä¸”
+ *   è½¬é€ŸåŒåŒè¶Šè¿‡ speed_up_th_pu é˜ˆå€¼ï¼Œè¿›å…¥è¿‡æ¸¡çŠ¶æ€ã€‚
+ *
  * - [1] ESMO_FSM_STATE_TRANSITION_UP:
- *   ¼ÓËÙÇĞÈë±Õ»·¡£Î¬³ÖÉè¶¨Ê±¼ä (t_trans_sec)¡£
- *   ½Ç¶È£ºË²¼äÓ²ÇĞÖÁ SMO ÎïÀí½Ç¶È¡£
- *   µçÁ÷£º¸ù¾İÎïÀíÍ¶Ó°¼ÆËã³öµÄÎŞÈÅ¶¯³õÖµ£¬Æ½»¬¼ÓÈ¨¹ı¶ÉÖÁÍâ²¿¿ØÖÆÆ÷µÄ PI Êä³öºÍ MTPA ¸ø¶¨¡£
- * 
+ *   åŠ é€Ÿåˆ‡å…¥é—­ç¯ã€‚ç»´æŒè®¾å®šæ—¶é—´ (t_trans_sec)ã€‚
+ *   è§’åº¦ï¼šç¬é—´ç¡¬åˆ‡è‡³ SMO ç‰©ç†è§’åº¦ã€‚
+ *   ç”µæµï¼šæ ¹æ®ç‰©ç†æŠ•å½±è®¡ç®—å‡ºçš„æ— æ‰°åŠ¨åˆå€¼ï¼Œå¹³æ»‘åŠ æƒè¿‡æ¸¡è‡³å¤–éƒ¨æ§åˆ¶å™¨çš„ PI è¾“å‡ºå’Œ MTPA ç»™å®šã€‚
+ *
  * - [2] ESMO_FSM_STATE_CLOSED_LOOP:
- *   È«±Õ»·ÎŞ¸ĞÔËĞĞ¡£½Ç¶ÈÍêÈ«ÓÉ SMO Ìá¹©£¬µçÁ÷ÍêÈ«ÓÉÍâ²¿µÄËÙ¶È»·ºÍµçÁ÷»·½Ó¹Ü¡£
- *   ÊµÊ±¼à¿Ø×ªËÙµøÂä»ò SMO Ê§ËøÇé¿ö£¬Ò»µ©´¥·¢ÏòÏÂãĞÖµ£¬Ë²¼ä×¥È¡µ±Ç°µÄ Id/Iq ×÷ÎªÉ²³µµçÁ÷£¬
- *   ²¢½øÈë½µËÙ¹ı¶É×´Ì¬¡£
- * 
+ *   å…¨é—­ç¯æ— æ„Ÿè¿è¡Œã€‚è§’åº¦å®Œå…¨ç”± SMO æä¾›ï¼Œç”µæµå®Œå…¨ç”±å¤–éƒ¨çš„é€Ÿåº¦ç¯å’Œç”µæµç¯æ¥ç®¡ã€‚
+ *   å®æ—¶ç›‘æ§è½¬é€Ÿè·Œè½æˆ– SMO å¤±é”æƒ…å†µï¼Œä¸€æ—¦è§¦å‘å‘ä¸‹é˜ˆå€¼ï¼Œç¬é—´æŠ“å–å½“å‰çš„ Id/Iq ä½œä¸ºåˆ¹è½¦ç”µæµï¼Œ
+ *   å¹¶è¿›å…¥é™é€Ÿè¿‡æ¸¡çŠ¶æ€ã€‚
+ *
  * - [3] ESMO_FSM_STATE_TRANSITION_DOWN:
- *   ½µËÙÇĞ³ö±Õ»·¡£
- *   ½Ç¶È£ºÎŞ·ì½»½Ó¸ø if_slope_ptr£¬ÓÉ¿ª»·ĞéÄâ½Ç¶È½Ó¹Ü¡£
- *   µçÁ÷£ºÍâ²¿ PI Êä³öµÄÈ¨ÖØÖğ½¥½µÎª 0£¬µçÁ÷Æ½»¬½»²æÈÚºÏÖÁÉÏÒ»²½×¥È¡µÄºã¶¨É²³µµçÁ÷¡£
- * 
+ *   é™é€Ÿåˆ‡å‡ºé—­ç¯ã€‚
+ *   è§’åº¦ï¼šæ— ç¼äº¤æ¥ç»™ if_slope_ptrï¼Œç”±å¼€ç¯è™šæ‹Ÿè§’åº¦æ¥ç®¡ã€‚
+ *   ç”µæµï¼šå¤–éƒ¨ PI è¾“å‡ºçš„æƒé‡é€æ¸é™ä¸º 0ï¼Œç”µæµå¹³æ»‘äº¤å‰èåˆè‡³ä¸Šä¸€æ­¥æŠ“å–çš„æ’å®šåˆ¹è½¦ç”µæµã€‚
+ *
  * - [4] ESMO_FSM_STATE_IF_STOP:
- *   ¿ª»·Í£»ú½×¶Î¡£Î¬³Ö¹Ì¶¨µÄÉ²³µµçÁ÷£¬ÍêÈ«ÒÀÀµ if_slope_ptr µÄ¼õËÙ¶È½«ÆµÂÊ½µÖÁ 0¡£
- *   µ±ÆµÂÊ½Ó½ü 0 (<= 0.001pu) Ê±£¬×´Ì¬»ú×Ô¶¯ÖØÖÃ»Ø IF_STARTUP£¬µÈ´ıÏÂÒ»´ÎÆğ²½¡£
- * 
- * =====================================================================================
- * 2. ÓÃ»§ÊÂ¼ş¹³×ÓÏìÓ¦ (Event Hook Actions)
- * =====================================================================================
- * µ± ctl_step_esmo_fsm() ·µ»ØÌØ¶¨µÄÊÂ¼ş±êÖ¾Ê±£¬ÓÃ»§£¨Ó¦ÓÃ²ã ISR£©±ØĞëÖ´ĞĞÒÔÏÂ²Ù×÷ÒÔ±£Ö¤ÎŞÈÅ¶¯£º
- * 
- * - ÊÕµ½ ESMO_FSM_EVENT_JUST_ENTERED_CLOSED_LOOP:
- *   1. ±ØĞëÁ¢¼´½« fsm.out_idq_ref.dat[phase_d] Ô¤×°ÔØµ½ Id µçÁ÷»·µÄ»ı·ÖÆ÷ÖĞ¡£
- *   2. ±ØĞëÁ¢¼´½« fsm.out_idq_ref.dat[phase_q] Ô¤×°ÔØµ½ Iq ËÙ¶È»·(»òµçÁ÷»·)µÄ»ı·ÖÆ÷ÖĞ¡£
- *   3. ½«Íâ²¿×ªËÙ¹ì¼£·¢ÉúÆ÷ (Speed Trajectory) µÄµ±Ç°Öµ£¬Ó²¶ÔÆëÖÁ SMO µÄÊµÊ±×ªËÙ¡£
- * 
- * - ÊÕµ½ ESMO_FSM_EVENT_JUST_EXITED_CLOSED_LOOP:
- *   1. ½«¿ª»·Ğ±ÆÂ·¢ÉúÆ÷ (if_slope_ptr) µÄµ±Ç°ÆµÂÊ/×ªËÙ£¬Ó²¶ÔÆëÖÁ SMO µÄÊµÊ±×ªËÙ£¬
- *      È·±£¿ª»·½Ó¹ÜµÄµÚÒ»ÅÄ²»»á·¢ÉúÆµÂÊ½×Ô¾¡£
- * 
- * =====================================================================================
- * 3. ±ê×¼³õÊ¼»¯Óëµ÷ÓÃÁ÷ (Standard Execution Pipeline)
- * =====================================================================================
- * [Init]: 
- *   1. ³õÊ¼»¯ esmo ºÍ if_slope ÊµÀı¡£
- *   2. µ÷ÓÃ ctl_init_esmo_fsm() °ó¶¨Ö¸Õë²¢ÅäÖÃãĞÖµ¡£
+ *   å¼€ç¯åœæœºé˜¶æ®µã€‚ç»´æŒå›ºå®šçš„åˆ¹è½¦ç”µæµï¼Œå®Œå…¨ä¾èµ– if_slope_ptr çš„å‡é€Ÿåº¦å°†é¢‘ç‡é™è‡³ 0ã€‚
+ *   å½“é¢‘ç‡æ¥è¿‘ 0 (<= 0.001pu) æ—¶ï¼ŒçŠ¶æ€æœºè‡ªåŠ¨é‡ç½®å› IF_STARTUPï¼Œç­‰å¾…ä¸‹ä¸€æ¬¡èµ·æ­¥ã€‚
+ *
+ *
+ * 2. ç”¨æˆ·äº‹ä»¶é’©å­å“åº” (Event Hook Actions)
+ *
+ * å½“ ctl_step_esmo_fsm() è¿”å›ç‰¹å®šçš„äº‹ä»¶æ ‡å¿—æ—¶ï¼Œç”¨æˆ·ï¼ˆåº”ç”¨å±‚ ISRï¼‰å¿…é¡»æ‰§è¡Œä»¥ä¸‹æ“ä½œä»¥ä¿è¯æ— æ‰°åŠ¨ï¼š
+ *
+ * - æ”¶åˆ° ESMO_FSM_EVENT_JUST_ENTERED_CLOSED_LOOP:
+ *   1. å¿…é¡»ç«‹å³å°† fsm.out_idq_ref.dat[phase_d] é¢„è£…è½½åˆ° Id ç”µæµç¯çš„ç§¯åˆ†å™¨ä¸­ã€‚
+ *   2. å¿…é¡»ç«‹å³å°† fsm.out_idq_ref.dat[phase_q] é¢„è£…è½½åˆ° Iq é€Ÿåº¦ç¯(æˆ–ç”µæµç¯)çš„ç§¯åˆ†å™¨ä¸­ã€‚
+ *   3. å°†å¤–éƒ¨è½¬é€Ÿè½¨è¿¹å‘ç”Ÿå™¨ (Speed Trajectory) çš„å½“å‰å€¼ï¼Œç¡¬å¯¹é½è‡³ SMO çš„å®æ—¶è½¬é€Ÿã€‚
+ *
+ * - æ”¶åˆ° ESMO_FSM_EVENT_JUST_EXITED_CLOSED_LOOP:
+ *   1. å°†å¼€ç¯æ–œå¡å‘ç”Ÿå™¨ (if_slope_ptr) çš„å½“å‰é¢‘ç‡/è½¬é€Ÿï¼Œç¡¬å¯¹é½è‡³ SMO çš„å®æ—¶è½¬é€Ÿï¼Œ
+ *      ç¡®ä¿å¼€ç¯æ¥ç®¡çš„ç¬¬ä¸€æ‹ä¸ä¼šå‘ç”Ÿé¢‘ç‡é˜¶è·ƒã€‚
+ *
+ *
+ * 3. æ ‡å‡†åˆå§‹åŒ–ä¸è°ƒç”¨æµ (Standard Execution Pipeline)
+ *
+ * [Init]:
+ *   1. åˆå§‹åŒ– esmo å’Œ if_slope å®ä¾‹ã€‚
+ *   2. è°ƒç”¨ ctl_init_esmo_fsm() ç»‘å®šæŒ‡é’ˆå¹¶é…ç½®é˜ˆå€¼ã€‚
  * [ISR Step]:
- *   1. Ö´ĞĞ ctl_step_esmo_fsm()£¬»ñÈ¡ÊÂ¼şÃ¶¾Ù¡£
- *   2. Ê¹ÓÃ switch-case ´¦Àí·µ»ØµÄÊÂ¼ş£¨²Î¿¼ÉÏ·½¹³×ÓÏìÓ¦£©¡£
- *   3. µ÷ÓÃ ctl_esmo_fsm_get_active_pos_ift() »ñÈ¡µ±Ç°±»Â·ÓÉµÄÕıÈ·½Ç¶È£¬ËÍÈë Park ±ä»»¡£
- *   4. ½« FSM Êä³öµÄ fsm.out_idq_ref Ö±½Ó×÷Îª Id/Iq µçÁ÷»·¿ØÖÆÆ÷µÄÄ¿±ê¸ø¶¨ÖµÔËĞĞ¡£
- * 
+ *   1. æ‰§è¡Œ ctl_step_esmo_fsm()ï¼Œè·å–äº‹ä»¶æšä¸¾ã€‚
+ *   2. ä½¿ç”¨ switch-case å¤„ç†è¿”å›çš„äº‹ä»¶ï¼ˆå‚è€ƒä¸Šæ–¹é’©å­å“åº”ï¼‰ã€‚
+ *   3. è°ƒç”¨ ctl_esmo_fsm_get_active_pos_ift() è·å–å½“å‰è¢«è·¯ç”±çš„æ­£ç¡®è§’åº¦ï¼Œé€å…¥ Park å˜æ¢ã€‚
+ *   4. å°† FSM è¾“å‡ºçš„ fsm.out_idq_ref ç›´æ¥ä½œä¸º Id/Iq ç”µæµç¯æ§åˆ¶å™¨çš„ç›®æ ‡ç»™å®šå€¼è¿è¡Œã€‚
+ *
  * @version 3.0
  * @copyright Copyright GMP(c) 2024-2026
  */
@@ -182,12 +182,11 @@ void ctl_init_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm, ctl_pmsm_esmo_t* esmo_ptr, ctl_
 
 /**
  * @brief Executes one high-frequency step of the 5-State Sensorless FSM Orchestrator.
- * 
+ *
  * @param[in,out] fsm Pointer to the FSM instance.
  * @param[in] target_spd_pu The final target speed from user/system (determines startup polarity).
  * @param[in] speed_pi_iq_out The live Iq calculation from the external Speed Controller.
  * @param[in] mtpa_id_ref The live Id calculation from the external MTPA/Field Weakening module.
- * 
  * @return ctl_esmo_fsm_event_e Returns the state change event to trigger user-level bumpless alignment.
  */
 GMP_STATIC_INLINE ctl_esmo_fsm_event_e ctl_step_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm, ctrl_gt target_spd_pu,
@@ -337,11 +336,11 @@ GMP_STATIC_INLINE ctl_esmo_fsm_event_e ctl_step_esmo_fsm(ctl_pmsm_esmo_fsm_t* fs
 
 /**
  * @brief Router: Dynamically selects and returns the active Rotation Interface.
- * 
- * @details Instead of exposing raw angles, the FSM acts as a router. The application 
- * layer calls this function to get a pointer to the correct `rotation_ift` 
+ *
+ * @details Instead of exposing raw angles, the FSM acts as a router. The application
+ * layer calls this function to get a pointer to the correct `rotation_ift`
  * (either from the IF slope generator or the SMO) based on the current state.
- * 
+ *
  * @param[in] fsm Pointer to the FSM instance.
  * @return const rotation_ift* Pointer to the active position sensor interface.
  */

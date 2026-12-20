@@ -61,15 +61,21 @@ typedef struct _tag_pwm_channel
     pwm_gt value;      /**< OUTPUT: The calculated raw compare value for the PWM timer. */
 } pwm_channel_t;
 
+/**
+ * @brief Initialize the PWM channel.
+ * @param[out] pwm_obj PWM channel instance.
+ * @param[in] phase Phase offset added to the compare value in timer ticks.
+ * @param[in] full_scale Positive timer period in ticks corresponding to 1 p.u. duty.
+ */
 void ctl_init_pwm_channel(pwm_channel_t* pwm_obj, pwm_gt phase, pwm_gt full_scale);
 
 /**
  * @brief Calculates the PWM compare value from a per-unit input.
  * @details The output is saturated between 0 and `full_scale`.
  * Assumes the input `raw` is a unipolar value from 0.0 to 1.0.
- * @param pwm_obj Pointer to the PWM channel object.
- * @param raw The raw per-unit duty cycle input.
- * @return The calculated PWM compare value.
+ * @param[in,out] pwm_obj Pointer to the PWM channel object.
+ * @param[in] raw Normalized duty command from 0 to 1 p.u.
+ * @return Compare register value in timer ticks.
  */
 GMP_STATIC_INLINE pwm_gt ctl_step_pwm_channel(pwm_channel_t* pwm_obj, ctrl_gt raw)
 {
@@ -86,8 +92,8 @@ GMP_STATIC_INLINE pwm_gt ctl_step_pwm_channel(pwm_channel_t* pwm_obj, ctrl_gt ra
 /**
  * @brief Calculates the PWM compare value with wrapping (modulo) behavior.
  * @details Useful for applications requiring phase wrapping, like resolvers.
- * @param pwm_obj Pointer to the PWM channel object.
- * @param raw The raw per-unit duty cycle input.
+ * @param[in,out] pwm_obj Pointer to the PWM channel object.
+ * @param[in] raw Normalized duty command from 0 to 1 p.u.
  * @return The calculated PWM compare value, wrapped by `full_scale`.
  */
 GMP_STATIC_INLINE pwm_gt ctl_step_pwm_channel_warp(pwm_channel_t* pwm_obj, ctrl_gt raw)
@@ -101,8 +107,8 @@ GMP_STATIC_INLINE pwm_gt ctl_step_pwm_channel_warp(pwm_channel_t* pwm_obj, ctrl_
 /**
  * @brief Calculates the inverted (complementary) PWM compare value.
  * @details Output = full_scale - (raw * full_scale). Useful for complementary PWM pairs.
- * @param pwm_obj Pointer to the PWM channel object.
- * @param raw The raw per-unit duty cycle input.
+ * @param[in,out] pwm_obj Pointer to the PWM channel object.
+ * @param[in] raw Normalized duty command from 0 to 1 p.u.
  * @return The calculated inverted PWM compare value.
  */
 GMP_STATIC_INLINE pwm_gt ctl_step_pwm_channel_inv(pwm_channel_t* pwm_obj, ctrl_gt raw)
@@ -115,7 +121,7 @@ GMP_STATIC_INLINE pwm_gt ctl_step_pwm_channel_inv(pwm_channel_t* pwm_obj, ctrl_g
 
 /**
  * @brief Gets a pointer to the control port interface of the PWM channel.
- * @param pwm Pointer to the PWM channel object.
+ * @param[in] pwm Pointer to the PWM channel object.
  * @return Pointer to the `pwm_ift` control port.
  */
 GMP_STATIC_INLINE pwm_ift* ctl_get_pwm_channel_ctrl_port(pwm_channel_t* pwm)
@@ -147,12 +153,18 @@ typedef struct _tag_pwm_dual_channel
     pwm_gt value[2];   /**< OUTPUT: The calculated raw compare values for the two PWM channels. */
 } pwm_dual_channel_t;
 
+/**
+ * @brief Initialize the PWM dual channel.
+ * @param[out] pwm_obj PWM dual channel instance.
+ * @param[in] phase Phase offset added to the compare value in timer ticks.
+ * @param[in] full_scale Positive timer period in ticks corresponding to 1 p.u. duty.
+ */
 void ctl_init_pwm_dual_channel(pwm_dual_channel_t* pwm_obj, pwm_gt phase, pwm_gt full_scale);
 
 /**
  * @brief Calculates the compare values for a dual PWM channel.
- * @param pwm_obj Pointer to the dual PWM channel object.
- * @param raw Pointer to a 2D vector containing the raw per-unit duty cycles.
+ * @param[in,out] pwm_obj Pointer to the dual PWM channel object.
+ * @param[in] raw Pointer to a 2D vector containing the raw per-unit duty cycles.
  */
 GMP_STATIC_INLINE void ctl_step_pwm_dual_channel(pwm_dual_channel_t* pwm_obj, ctl_vector2_t* raw)
 {
@@ -168,8 +180,8 @@ GMP_STATIC_INLINE void ctl_step_pwm_dual_channel(pwm_dual_channel_t* pwm_obj, ct
 
 /**
  * @brief Calculates the compare values for a dual PWM channel with wrapping behavior.
- * @param pwm_obj Pointer to the dual PWM channel object.
- * @param raw Pointer to a 2D vector containing the raw per-unit duty cycles.
+ * @param[in,out] pwm_obj Pointer to the dual PWM channel object.
+ * @param[in] raw Pointer to a 2D vector containing the raw per-unit duty cycles.
  */
 GMP_STATIC_INLINE void ctl_step_pwm_dual_channel_warp(pwm_dual_channel_t* pwm_obj, ctl_vector2_t* raw)
 {
@@ -185,8 +197,8 @@ GMP_STATIC_INLINE void ctl_step_pwm_dual_channel_warp(pwm_dual_channel_t* pwm_ob
 
 /**
  * @brief Calculates the inverted compare values for a dual PWM channel.
- * @param pwm_obj Pointer to the dual PWM channel object.
- * @param raw Pointer to a 2D vector containing the raw per-unit duty cycles.
+ * @param[in,out] pwm_obj Pointer to the dual PWM channel object.
+ * @param[in] raw Pointer to a 2D vector containing the raw per-unit duty cycles.
  */
 GMP_STATIC_INLINE void ctl_step_pwm_dual_channel_inv(pwm_dual_channel_t* pwm_obj, ctl_vector2_t* raw)
 {
@@ -202,7 +214,7 @@ GMP_STATIC_INLINE void ctl_step_pwm_dual_channel_inv(pwm_dual_channel_t* pwm_obj
 
 /**
  * @brief Gets a pointer to the control port interface of the dual PWM channel.
- * @param pwm Pointer to the dual PWM channel object.
+ * @param[in] pwm Pointer to the dual PWM channel object.
  * @return Pointer to the `dual_pwm_ift` control port.
  */
 GMP_STATIC_INLINE dual_pwm_ift* ctl_get_dual_pwm_channel_ctrl_port(pwm_dual_channel_t* pwm)
@@ -234,10 +246,17 @@ typedef struct _tag_pwm_tri_channel
     pwm_gt value[3];   /**< OUTPUT: The calculated raw compare values for the three PWM channels. */
 } pwm_tri_channel_t;
 
+/**
+ * @brief Initialize the PWM tri channel.
+ * @param[out] pwm_obj PWM tri channel instance.
+ * @param[in] phase Phase offset added to the compare value in timer ticks.
+ * @param[in] full_scale Positive timer period in ticks corresponding to 1 p.u. duty.
+ */
 void ctl_init_pwm_tri_channel(pwm_tri_channel_t* pwm_obj, pwm_gt phase, pwm_gt full_scale);
 
 /**
  * @brief Calculates the compare values for a three-phase PWM channel, without input raw.
+ * @param[in,out] pwm_obj PWM tri channel instance.
  */
 GMP_STATIC_INLINE void ctl_calc_pwm_tri_channel(pwm_tri_channel_t* pwm_obj)
 {
@@ -252,8 +271,8 @@ GMP_STATIC_INLINE void ctl_calc_pwm_tri_channel(pwm_tri_channel_t* pwm_obj)
 
 /**
  * @brief Calculates the compare values for a three-phase PWM channel.
- * @param pwm_obj Pointer to the triple PWM channel object.
- * @param raw Pointer to a 3D vector containing the raw per-unit duty cycles.
+ * @param[in,out] pwm_obj Pointer to the triple PWM channel object.
+ * @param[in] raw Pointer to a 3D vector containing the raw per-unit duty cycles.
  */
 GMP_STATIC_INLINE void ctl_step_pwm_tri_channel(pwm_tri_channel_t* pwm_obj, ctl_vector3_t* raw)
 {
@@ -269,8 +288,8 @@ GMP_STATIC_INLINE void ctl_step_pwm_tri_channel(pwm_tri_channel_t* pwm_obj, ctl_
 
 /**
  * @brief Calculates the compare values for a three-phase PWM channel with wrapping behavior.
- * @param pwm_obj Pointer to the triple PWM channel object.
- * @param raw Pointer to a 3D vector containing the raw per-unit duty cycles.
+ * @param[in,out] pwm_obj Pointer to the triple PWM channel object.
+ * @param[in] raw Pointer to a 3D vector containing the raw per-unit duty cycles.
  */
 GMP_STATIC_INLINE void ctl_step_pwm_tri_channel_warp(pwm_tri_channel_t* pwm_obj, ctl_vector3_t* raw)
 {
@@ -286,8 +305,8 @@ GMP_STATIC_INLINE void ctl_step_pwm_tri_channel_warp(pwm_tri_channel_t* pwm_obj,
 
 /**
  * @brief Calculates the inverted compare values for a three-phase PWM channel.
- * @param pwm_obj Pointer to the triple PWM channel object.
- * @param raw Pointer to a 3D vector containing the raw per-unit duty cycles.
+ * @param[in,out] pwm_obj Pointer to the triple PWM channel object.
+ * @param[in] raw Pointer to a 3D vector containing the raw per-unit duty cycles.
  */
 GMP_STATIC_INLINE void ctl_step_pwm_tri_channel_inv(pwm_tri_channel_t* pwm_obj, ctl_vector3_t* raw)
 {
@@ -303,7 +322,7 @@ GMP_STATIC_INLINE void ctl_step_pwm_tri_channel_inv(pwm_tri_channel_t* pwm_obj, 
 
 /**
  * @brief Gets a pointer to the control port interface of the triple PWM channel.
- * @param pwm Pointer to the triple PWM channel object.
+ * @param[in] pwm Pointer to the triple PWM channel object.
  * @return Pointer to the `tri_pwm_ift` control port.
  */
 GMP_STATIC_INLINE tri_pwm_ift* ctl_get_tri_pwm_channel_ctrl_port(pwm_tri_channel_t* pwm)

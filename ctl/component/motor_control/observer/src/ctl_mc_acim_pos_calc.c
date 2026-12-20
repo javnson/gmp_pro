@@ -1,5 +1,5 @@
 /**
- * @file im_pos_calc.c
+ * @file ctl_mc_acim_pos_calc.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implementation of the Rotor Flux Position & Slip Estimator (IFOC).
  *

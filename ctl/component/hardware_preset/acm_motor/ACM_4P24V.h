@@ -29,40 +29,58 @@ extern "C"
 //================================================================================
 // Motor & System Identification
 //================================================================================
-#define MOTOR_TYPE   INDUCTION_MOTOR ///< Specifies the motor type as an Induction Motor.
-#define ENCODER_TYPE QEP_INC_ENCODER ///< Specifies the type of encoder used with this motor.
+/** @brief Specifies the motor type as an Induction Motor. */
+#define MOTOR_TYPE   INDUCTION_MOTOR
+/** @brief Specifies the type of encoder used with this motor. */
+#define ENCODER_TYPE QEP_INC_ENCODER
 
 //================================================================================
 // Electrical Parameters
 //================================================================================
-#define MOTOR_PARAM_RS  ((0.329))  ///< Stator resistance per phase (Ohm).
-#define MOTOR_PARAM_L1S ((0.0003)) ///< Stator leakage inductance (H).
-#define MOTOR_PARAM_RR  ((0.44))   ///< Rotor resistance per phase, referred to the stator (Ohm).
-#define MOTOR_PARAM_L1R ((0.0005)) ///< Rotor leakage inductance, referred to the stator (H).
-#define MOTOR_PARAM_LM  ((0.0012)) ///< Main magnetizing inductance (H).
+/** @brief Stator resistance per phase (Ohm). */
+#define MOTOR_PARAM_RS  ((0.329))
+/** @brief Stator leakage inductance (H). */
+#define MOTOR_PARAM_L1S ((0.0003))
+/** @brief Rotor resistance per phase, referred to the stator (Ohm). */
+#define MOTOR_PARAM_RR  ((0.44))
+/** @brief Rotor leakage inductance, referred to the stator (H). */
+#define MOTOR_PARAM_L1R ((0.0005))
+/** @brief Main magnetizing inductance (H). */
+#define MOTOR_PARAM_LM  ((0.0012))
 
 //================================================================================
 // Mechanical Parameters
 //================================================================================
-#define MOTOR_PARAM_POLE_PAIRS ((2))       ///< Number of pole pairs in the motor.
-#define MOTOR_PARAM_INERTIA    ((0.001))   ///< Total rotor inertia (kg*m^2).
-#define MOTOR_PARAM_FRICTION   ((0.00001)) ///< Viscous friction coefficient (N*m*s/rad).
+/** @brief Number of pole pairs in the motor. */
+#define MOTOR_PARAM_POLE_PAIRS ((2))
+/** @brief Total rotor inertia (kg*m^2). */
+#define MOTOR_PARAM_INERTIA    ((0.001))
+/** @brief Viscous friction coefficient (N*m*s/rad). */
+#define MOTOR_PARAM_FRICTION   ((0.00001))
 
 //================================================================================
 // Rated Operating Parameters
 //================================================================================
-#define MOTOR_PARAM_RATED_VOLTAGE   ((24.0)) ///< Rated line-to-line voltage (V).
-#define MOTOR_PARAM_RATED_CURRENT   ((8.5))  ///< Rated phase current (A, RMS).
-#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.5))  ///< No-load phase current (A, RMS).
-#define MOTOR_PARAM_RATED_FREQUENCY ((50.0)) ///< Rated operating frequency (Hz).
-#define MOTOR_PARAM_MAX_SPEED       ((1450)) ///< Rated (or maximum continuous) speed (RPM).
+/** @brief Rated line-to-line voltage (V). */
+#define MOTOR_PARAM_RATED_VOLTAGE   ((24.0))
+/** @brief Rated phase current (A, RMS). */
+#define MOTOR_PARAM_RATED_CURRENT   ((8.5))
+/** @brief No-load phase current (A, RMS). */
+#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.5))
+/** @brief Rated electrical frequency in Hz. */
+#define MOTOR_PARAM_RATED_FREQUENCY ((50.0))
+/** @brief Rated (or maximum continuous) speed (mechanical RPM). */
+#define MOTOR_PARAM_MAX_SPEED       ((1450))
 
 //================================================================================
 // Absolute Maximum Ratings & Limits
 //================================================================================
-#define MOTOR_PARAM_MAX_TORQUE     ((0.981)) ///< Maximum intermittent torque (N*m).
-#define MOTOR_PARAM_MAX_DC_VOLTAGE ((36.0))  ///< Maximum allowable DC bus voltage (V).
-#define MOTOR_PARAM_MAX_PH_CURRENT ((10.0))  ///< Maximum allowable phase current (A, RMS).
+/** @brief Maximum intermittent torque (N*m). */
+#define MOTOR_PARAM_MAX_TORQUE     ((0.981))
+/** @brief Preset upper DC bus voltage in V. */
+#define MOTOR_PARAM_MAX_DC_VOLTAGE ((36.0))
+/** @brief Preset maximum phase current (A, RMS). */
+#define MOTOR_PARAM_MAX_PH_CURRENT ((10.0))
 
 /** @} */ // end of ACM_4P24V_PARAMETERS group
 

@@ -31,7 +31,7 @@ typedef struct _tag_inv_gfm_handover
  * @brief Initialize the state before standby or reuse it after a completed transfer.
  * @param[out] s Handover state for one converter.
  * @param[in] applied Actual limited d,q reference in p.u. May point to s->last.
- * @return Nothing. Clears the capture flag, sample and correction.
+ * @post Clears the capture flag, sample and correction.
  */
 GMP_STATIC_INLINE void ctl_reset_inv_gfm_handover(inv_gfm_handover_t* s, const ctl_vector2_t* applied)
 {
@@ -44,7 +44,7 @@ GMP_STATIC_INLINE void ctl_reset_inv_gfm_handover(inv_gfm_handover_t* s, const c
 
 /**
  * @brief Apply a reserve-angle mismatch once on the takeover edge.
- * @param[in] active Unwrapped working angle in rad or p.u. (1.0 equals 2*pi rad).
+ * @param[in] active Unwrapped working angle in rad or p.u. (1.0 == 2*pi rad).
  * @param[in] mismatch Reserve minus working angle in the same unit and orientation.
  * @return Unwrapped reserve angle in the input unit.
  * @note The caller remaps local vectors if continuity in the common frame is required.
@@ -60,7 +60,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_takeover_inv_gfm_angle(ctrl_gt active, ctrl_gt mis
  * @param[in] to Destination d,q command in p.u.
  * @param[in] progress Dimensionless fraction, clipped to [0, 1].
  * @param[out] out Blended d,q command in p.u. May alias either input.
- * @return Nothing. The endpoints copy the selected command exactly.
+ * @post The endpoints copy the selected command exactly.
  */
 GMP_STATIC_INLINE void ctl_mix_inv_gfm_reference(const ctl_vector2_t* from,
     const ctl_vector2_t* to,
@@ -86,7 +86,7 @@ GMP_STATIC_INLINE void ctl_mix_inv_gfm_reference(const ctl_vector2_t* from,
  * @param[in] applied Working command in p.u. after limiting.
  * @param[in] standby Uncorrected standby command in p.u.
  * @param[in] gain Dimensionless per-sample gain in [0, 1]. Use 0 for latching.
- * @return Nothing. Stores the applied command and updates the correction.
+ * @post Stores the applied command and updates the correction.
  * @pre Stop tracking on the trigger sample and use ctl_release_inv_gfm_reference().
  */
 GMP_STATIC_INLINE void ctl_track_inv_gfm_reference(inv_gfm_handover_t* s,
@@ -112,7 +112,7 @@ GMP_STATIC_INLINE void ctl_track_inv_gfm_reference(inv_gfm_handover_t* s,
  * @param[in] target Live target in p.u. of the same physical quantity.
  * @param[in] progress Dimensionless fraction from 0 at the trigger to 1 at completion.
  * @param[out] out Matched d,q command in p.u. before external limiting.
- * @return Nothing. The original measurement remains latched until reset.
+ * @post The original measurement remains latched until reset.
  */
 GMP_STATIC_INLINE void ctl_match_inv_gfm_reference(inv_gfm_handover_t* s,
     const ctl_vector2_t* measured,
@@ -136,7 +136,7 @@ GMP_STATIC_INLINE void ctl_match_inv_gfm_reference(inv_gfm_handover_t* s,
  * @param[in] progress Dimensionless fraction from 0 to 1 in either transfer direction.
  * @param[in] latch Keep constant throughout the transfer. Use 1 for latching, 0 for tracking.
  * @param[out] out Corrected d,q command in p.u. before external limiting.
- * @return Nothing. At progress 1 the output equals the live target exactly.
+ * @post At progress 1 the output equals the live target exactly.
  * @pre Start at progress 0. Do not interleave tracking, matching or reset until complete.
  */
 GMP_STATIC_INLINE void ctl_release_inv_gfm_reference(inv_gfm_handover_t* s,

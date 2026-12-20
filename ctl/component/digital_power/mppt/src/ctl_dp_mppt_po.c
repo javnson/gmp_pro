@@ -1,5 +1,5 @@
 /**
- * @file ctl_dp_mppt.c
+ * @file ctl_dp_mppt_po.c
  * @author javnson (javnson@zju.edu.cn)
  * @brief Implementation file for the MPPT algorithm modules.
  * @version 1.05
@@ -47,4 +47,3 @@ void ctl_init_mppt_PnO_algo(mppt_PnO_algo_t* _mppt_obj, parameter_gt voltage_0, 
     ctl_disable_mppt_PnO_algo(_mppt_obj);
     ctl_enable_adaptive_step_size(_mppt_obj);
 }
-

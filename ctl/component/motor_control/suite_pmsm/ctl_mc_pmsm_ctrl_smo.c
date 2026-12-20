@@ -1,12 +1,15 @@
-
+/**
+ * @file ctl_mc_pmsm_ctrl_smo.c
+ * @brief Initialize the sensorless PMSM field-oriented controller.
+ * @details Sample at fs Hz and use the configured divider for speed updates. Electrical angles are in turns
+ * (1.0 == 2*pi rad). Use the same pu bases throughout feedback, references and limits. Enable the ESMO during
+ * open-loop ramp operation. Validate its estimate before requesting the one-way transfer.
+ */
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl_smo.h>
 
-// #include "peripheral.h"
-
-// init pmsm_controller struct
 void ctl_init_pmsm_smo_bare_controller(pmsm_smo_controller_t* ctrl, pmsm_smo_controller_init_t* init)
 {
 #ifdef PMSM_CTRL_USING_DISCRETE_CTRL
@@ -79,31 +82,24 @@ void ctl_init_pmsm_smo_bare_controller(pmsm_smo_controller_t* ctrl, pmsm_smo_con
 
 #endif // PMSM_CTRL_USING_DISCRETE_CTRL
 
-    ctl_smo_init_t smo_init;
+    ctl_pmsm_esmo_init_t smo_init;
     smo_init.Rs = init->Rs;
     smo_init.Ld = init->Ld;
     smo_init.Lq = init->Lq;
-    smo_init.pole_pairs = init->pole_pairs;
+    smo_init.flux_linkage = init->flux_linkage;
+    smo_init.V_base = init->u_base;
+    smo_init.I_base = init->i_base;
+    smo_init.W_base = CTL_PARAM_CONST_2PI * init->speed_base_rpm * init->pole_pairs / real2param(60);
+    smo_init.fs = init->fs;
+    smo_init.fc_emf = init->smo_fc_e;
+    smo_init.ato_bw_hz = init->ato_bw_hz;
+    smo_init.fault_time_ms = init->fault_time_ms;
+    smo_init.current_err_limit_pu = init->current_err_limit_pu;
+    smo_init.z_margin_pu = init->z_margin_pu;
 
-    smo_init.speed_base_rpm = init->speed_base_rpm;
-
-    smo_init.f_ctrl = init->fs;
-
-    smo_init.u_base = init->u_base;
-    smo_init.i_base = init->i_base;
-
-    smo_init.fc_e = init->smo_fc_e;
-    smo_init.fc_omega = init->smo_fc_omega;
-    smo_init.pid_kp = init->smo_kp;
-    smo_init.pid_Ti = init->smo_Ti;
-    smo_init.pid_Td = init->smo_Td;
-    smo_init.k_slide = init->smo_k_slide;
-
-    smo_init.spd_max_limit = CTL_CTRL_CONST_1;
-    smo_init.spd_min_limit = (-CTL_CTRL_CONST_1);
-
-    // init SMO controller
-    ctl_init_pmsm_smo(&ctrl->smo, &smo_init);
+    ctl_init_pmsm_esmo(&ctrl->smo, &smo_init);
+    ctl_disable_pmsm_esmo_compensate(&ctrl->smo);
+    ctl_disable_pmsm_esmo_bias(&ctrl->smo);
 
     ctrl->ramp_freq_spd_set_sf = param2ctrl(init->fs / init->pole_pairs / init->speed_base_rpm * 60);
 
@@ -127,7 +123,7 @@ void ctl_init_pmsm_smo_bare_controller(pmsm_smo_controller_t* ctrl, pmsm_smo_con
     ctrl->speed_set = 0;
 
     // attach a speed encoder object with motor controller
-    ctl_attach_mtr_velocity(&ctrl->mtr_interface, &ctrl->smo.spdif);
+    ctl_attach_mtr_velocity(&ctrl->mtr_interface, &ctrl->smo.spd_out);
 
     // init slope f ramp generator
     ctl_init_const_slope_f_controller(&ctrl->ramp_gen, init->ramp_target_freq, init->ramp_target_freq_slope, init->fs);

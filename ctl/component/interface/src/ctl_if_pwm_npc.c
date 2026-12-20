@@ -1,3 +1,8 @@
+/**
+ * @file ctl_if_pwm_npc.c
+ * @brief Initialize current direction and compare registers for a three-phase NPC bridge.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

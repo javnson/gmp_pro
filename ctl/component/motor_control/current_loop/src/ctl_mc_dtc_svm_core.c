@@ -1,5 +1,5 @@
 /**
- * @file ctl_motor_init.c
+ * @file ctl_mc_dtc_svm_core.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief
  * @version 0.1
@@ -17,8 +17,8 @@
 
 #include <ctl/component/motor_control/current_loop/dtc_svm_core.h>
 
-/**
- * @brief Initializes the DTC-SVM core and rigorously maps all physics to PU.
+/*
+ * Initializes the DTC-SVM core and rigorously maps all physics to PU.
  */
 void ctl_init_dtc_svm(dtc_svm_ctrl_t* mc, const dtc_svm_init_t* init)
 {

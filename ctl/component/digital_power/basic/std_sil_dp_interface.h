@@ -37,6 +37,9 @@ extern "C"
  * @details This structure is packed to 1-byte alignment to ensure compatibility.
  */
 #pragma pack(1)
+/**
+ * @brief Packed command and diagnostic payload from controller to simulation host.
+ */
 typedef struct _tag_dp_sil_tx_buf
 {
     double enable;       /**< Master enable signal sent to the simulation. */
@@ -51,6 +54,9 @@ typedef struct _tag_dp_sil_tx_buf
  * @details This structure is packed to 1-byte alignment to ensure compatibility.
  */
 #pragma pack(1)
+/**
+ * @brief Packed measurement payload from simulation host to controller.
+ */
 typedef struct _tag_dp_sil_rx_buf
 {
     double time;             /**< Simulation time provided by the host. */

@@ -1,6 +1,7 @@
 /**
  * @file SM060R20B30MNAD.h
  * @brief Defines the parameters for the SM060R20B30MNAD Brushless Gimbal Motor (PMSM).
+ * @warning The stored current and voltage limits are below the rated values. Verify all four settings.
  * @details This file contains the electrical, mechanical, and operational parameters
  * for the specified Permanent Magnet Synchronous Motor. These macros are intended
  * to be used throughout the motor control application to configure various
@@ -33,45 +34,62 @@ extern "C"
 //================================================================================
 // Motor & System Identification
 //================================================================================
-#define MOTOR_TYPE PMSM_MOTOR ///< Specifies the motor type as a Permanent Magnet Synchronous Motor.
+/** @brief Specifies the motor type as a Permanent Magnet Synchronous Motor. */
+#define MOTOR_TYPE PMSM_MOTOR
 
 //================================================================================
 // Electrical Parameters
 //================================================================================
-#define MOTOR_PARAM_RS ((0.165f))     ///< Stator resistance per phase (Ohm).
-#define MOTOR_PARAM_LS ((0.45e-3f)) ///< Stator inductance per phase (H). Note: Ld = Lq = Ls for a non-salient PMSM.
+/** @brief Stator resistance per phase (Ohm). */
+#define MOTOR_PARAM_RS ((0.165f))
+/** @brief Stator inductance per phase (H). The non-salient model assumes Ld = Lq = Ls. */
+#define MOTOR_PARAM_LS ((0.45e-3f))
+/** @brief Permanent magnet flux linkage (Wb), calculated from Kv. */
 #define MOTOR_PARAM_FLUX                                                                                               \
     ((MOTOR_PARAM_CALCULATE_FLUX_BY_KV(                                                                                \
-        MOTOR_PARAM_KV, MOTOR_PARAM_POLE_PAIRS))) ///< Permanent magnet flux linkage (Wb), calculated from Kv.
+        MOTOR_PARAM_KV, MOTOR_PARAM_POLE_PAIRS)))
 
 //================================================================================
 // Mechanical Parameters
 //================================================================================
-#define MOTOR_PARAM_POLE_PAIRS ((4))     ///< Number of pole pairs in the motor.
-#define MOTOR_PARAM_INERTIA    ((497.0f)) ///< Total rotor inertia (g*cm^2).
-#define MOTOR_PARAM_FRICTION   ((755.0f)) ///< Viscous friction coefficient (uN*m*s/rad).
+/** @brief Number of pole pairs in the motor. */
+#define MOTOR_PARAM_POLE_PAIRS ((4))
+/** @brief Total rotor inertia (g*cm^2). */
+#define MOTOR_PARAM_INERTIA    ((497.0f))
+/** @brief Viscous friction coefficient (uN*m*s/rad). */
+#define MOTOR_PARAM_FRICTION   ((755.0f))
 
 //================================================================================
 // Characteristic Constants
 //================================================================================
-#define MOTOR_PARAM_KV  ((206.2f)) ///< Motor velocity constant (RPM/V).
-#define MOTOR_PARAM_EMF ((4.85f))  ///< Back-EMF constant (V/kRPM).
+/** @brief Motor velocity constant (mechanical RPM/V). */
+#define MOTOR_PARAM_KV  ((206.2f))
+/** @brief Back-EMF constant (V/kRPM). */
+#define MOTOR_PARAM_EMF ((4.85f))
 
 //================================================================================
 // Rated Operating Parameters
 //================================================================================
-#define MOTOR_PARAM_RATED_VOLTAGE   ((36.0f))  ///< Rated operating voltage (V).
-#define MOTOR_PARAM_RATED_CURRENT   ((7.5f))   ///< Rated phase current (A, Peak).
-#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.01f))  ///< No-load phase current (A, Peak).
-#define MOTOR_PARAM_RATED_FREQUENCY ((200.0f)) ///< Rated operating frequency (Hz).
+/** @brief Rated operating voltage (V). */
+#define MOTOR_PARAM_RATED_VOLTAGE   ((36.0f))
+/** @brief Rated phase current (A, Peak). */
+#define MOTOR_PARAM_RATED_CURRENT   ((7.5f))
+/** @brief No-load phase current (A, Peak). */
+#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.01f))
+/** @brief Rated electrical frequency in Hz. */
+#define MOTOR_PARAM_RATED_FREQUENCY ((200.0f))
 
 //================================================================================
 // Absolute Maximum Ratings & Limits
 //================================================================================
-#define MOTOR_PARAM_MAX_SPEED      ((3000.0f))  ///< Maximum allowable speed (RPM).
-#define MOTOR_PARAM_MAX_TORQUE     ((0.981f)) ///< Maximum intermittent torque (N*m).
-#define MOTOR_PARAM_MAX_DC_VOLTAGE ((14.2f))  ///< Maximum allowable DC bus voltage (V).
-#define MOTOR_PARAM_MAX_PH_CURRENT ((5.0f))   ///< Maximum allowable phase current (A, Peak).
+/** @brief Preset maximum speed (mechanical RPM). */
+#define MOTOR_PARAM_MAX_SPEED      ((3000.0f))
+/** @brief Maximum intermittent torque (N*m). */
+#define MOTOR_PARAM_MAX_TORQUE     ((0.981f))
+/** @brief Preset upper DC bus voltage in V. */
+#define MOTOR_PARAM_MAX_DC_VOLTAGE ((14.2f))
+/** @brief Preset maximum phase current (A, Peak). */
+#define MOTOR_PARAM_MAX_PH_CURRENT ((5.0f))
 
 /** @} */ // end of PMSM_SM060R20B30MNAD_PARAMETERS group
 

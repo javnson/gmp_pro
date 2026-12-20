@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 
-CODE_SUFFIXES = {".h", ".c", ".cc", ".cpp", ".inl", ".inc"}
+CODE_SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp", ".inl", ".inc"}
 INCLUDE_RE = re.compile(rb'^\s*#\s*include\s*[<\"]([^>\"]+)[>\"]', re.MULTILINE)
 
 
@@ -115,7 +115,7 @@ def main() -> int:
     unresolved: set[tuple[str, str, str, str]] = set()
 
     for module, module_files in files.items():
-        if not module.startswith("ctl|") or module == "ctl|portable|_internal":
+        if not module.startswith(("ctl|", "cctl|ctl_component|")) or module == "ctl|portable|_internal":
             continue
         available = dependency_closure(module, modules) | {module}
         for relative in module_files:
@@ -126,7 +126,7 @@ def main() -> int:
                 except UnicodeDecodeError:
                     continue
                 target = canonical_owner(include, owners, files)
-                if target is None or target in available:
+                if target is None or target in available or include in module_files:
                     continue
                 # GMP_CTL_PORTABLE selects an alternative type contract.  It is
                 # not an unconditional dependency of the normal math package.

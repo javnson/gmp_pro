@@ -1,14 +1,14 @@
 /**
- * @file pwm_modulator.h
+ * @file npc_modulator.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for three-phase bridge modulation with dead-time compensation.
+ * @brief Three-level neutral-point-clamped PWM with current-dependent dead-time compensation.
  * @version 1.0
  * @date 2026-01-15
  *
  * @copyright Copyright GMP(c) 2025
  */
 
-/** 
+/**
  * @defgroup CTL_TP_MODULATION_API Three-Phase Modulation API
  * @{
  * @ingroup GMP_CTL_COMMON_INTERFACES
@@ -31,21 +31,52 @@ extern "C"
 //
 
 // --- NPC Output Channel Mapping Macros ---
-// ÎïÀíº¬Òå£º0, 2, 4 ¶ÔÓ¦Íâ¹Ü(S1/S4)£¬1, 3, 5 ¶ÔÓ¦ÄÚ¹Ü(S2/S3)
-// Êµ¼ÊÉÏS1ºÍS3¹¹³É»¥²¹¹ØÏµ£¬S2ºÍS4¹¹³É»¥²¹¹ØÏµ¡£
-// ¼ÙÉèÓ²¼şÁ¬½ÓË³ĞòÎª£ºAÏà[S1, S2], BÏà[S1, S2], CÏà[S1, S2]
-// ×¢Òâ£ºÕâÀïµÄ¶¨ÒåÈ¡¾öÓÚÄúµÄ¾ßÌåÓ²¼şºÍPWM·Ö×é£¬ÒÔÏÂÎªÒ»ÖÖ³£¼û¶¨Òå
-#define NPC_IDX_PHASE_A_OUTER 0 // AÏà S1 (Top) / S4 (Bot) - È¡¾öÓÚ¼«ĞÔ£¬´Ë´¦Ö¸"Íâ²àÕ¶²¨¹Ü"
-#define NPC_IDX_PHASE_A_INNER 1 // AÏà S2 (Inner Top) / S3 (Inner Bot)
+// ç‰©ç†å«ä¹‰ï¼š0, 2, 4 å¯¹åº”å¤–ç®¡(S1/S4)ï¼Œ1, 3, 5 å¯¹åº”å†…ç®¡(S2/S3)
+// å®é™…ä¸ŠS1å’ŒS3æ„æˆäº’è¡¥å…³ç³»ï¼ŒS2å’ŒS4æ„æˆäº’è¡¥å…³ç³»ã€‚
+// å‡è®¾ç¡¬ä»¶è¿æ¥é¡ºåºä¸ºï¼šAç›¸[S1, S2], Bç›¸[S1, S2], Cç›¸[S1, S2]
+// æ³¨æ„ï¼šè¿™é‡Œçš„å®šä¹‰å–å†³äºæ‚¨çš„å…·ä½“ç¡¬ä»¶å’ŒPWMåˆ†ç»„ï¼Œä»¥ä¸‹ä¸ºä¸€ç§å¸¸è§å®šä¹‰
+/**
+ * @brief Compare array index for the outer switch pair of phase A.
+ */
+#define NPC_IDX_PHASE_A_OUTER 0 // Aç›¸ S1 (Top) / S4 (Bot) - å–å†³äºææ€§ï¼Œæ­¤å¤„æŒ‡"å¤–ä¾§æ–©æ³¢ç®¡"
+/**
+ * @brief Compare array index for the inner switch pair of phase A.
+ */
+#define NPC_IDX_PHASE_A_INNER 1 // Aç›¸ S2 (Inner Top) / S3 (Inner Bot)
+/**
+ * @brief Compare array index for the outer switch pair of phase B.
+ */
 #define NPC_IDX_PHASE_B_OUTER 2
+/**
+ * @brief Compare array index for the inner switch pair of phase B.
+ */
 #define NPC_IDX_PHASE_B_INNER 3
+/**
+ * @brief Compare array index for the outer switch pair of phase C.
+ */
 #define NPC_IDX_PHASE_C_OUTER 4
+/**
+ * @brief Compare array index for the inner switch pair of phase C.
+ */
 #define NPC_IDX_PHASE_C_INNER 5
 
-// »òÕßÊ¹ÓÃ¸üÍ¨ÓÃµÄ¼ÆËãºê
+// æˆ–è€…ä½¿ç”¨æ›´é€šç”¨çš„è®¡ç®—å®
+/**
+ * @brief Locate the outer switch pair for a given phase.
+ * @param[in] phase Phase number, from 0 for A through 2 for C.
+ * @return Zero-based index into the six PWM compare values.
+ */
 #define NPC_OUTER_IDX(phase) ((phase) * 2)
+/**
+ * @brief Locate the inner switch pair for a given phase.
+ * @param[in] phase Phase number, from 0 for A through 2 for C.
+ * @return Zero-based index into the six PWM compare values.
+ */
 #define NPC_INNER_IDX(phase) ((phase) * 2 + 1)
 
+/**
+ * @brief Neutral-point-clamped modulation inputs, state and six compare values.
+ */
 typedef struct _tag_npc_modulator
 {
     // --- Input ---
@@ -54,26 +85,26 @@ typedef struct _tag_npc_modulator
 
     // --- Output Ports ---
     // [0]=A_Outer, [1]=A_Inner, [2]=B_Outer, [3]=B_Inner...
-    pwm_gt pwm_out[6];
+    pwm_gt pwm_out[6]; //!< Switch compare values in timer ticks.
 
     // --- Parameters ---
     pwm_gt pwm_full_scale;        //!< ARR (Period)
     pwm_gt pwm_max_duty_limit;    //!< Bootstrap protection: Max allowed duty cycle (e.g., ARR - MinPulse)
     pwm_gt pwm_deadband_comp_val; //!< Dead-time compensation ticks
-    ctrl_gt current_deadband;
-    ctrl_gt current_hysteresis_band;
+    ctrl_gt current_deadband; //!< Zero-crossing threshold in phase-current units.
+    ctrl_gt current_hysteresis_band; //!< Width of the direction hysteresis in phase-current units.
 
     // --- Internal State ---
-    vector3_gt vabc_out;
-    signed short last_current_dir[3];
-    fast_gt flag_enable_deadband_compensator;
+    vector3_gt vabc_out; //!< Three phase modulation references in p.u.
+    signed short last_current_dir[3]; //!< Last detected current direction for each phase.
+    fast_gt flag_enable_deadband_compensator; //!< Nonzero to apply current-dependent dead-time compensation.
     //fast_gt flag_enable_bootstrap_protection; //!< Enable max duty limiting
 } npc_modulator_t;
 
 /**
  * @brief Clears the internal states of the modulation module.
  * @ingroup CTL_TP_MODULATION_API
- * @param[out] mod Pointer to the @ref npc_modulator_t structure.
+ * @param[in,out] mod Pointer to the @ref npc_modulator_t structure.
  */
 GMP_STATIC_INLINE void ctl_clear_npc_modulator(npc_modulator_t* mod)
 {
@@ -95,38 +126,39 @@ GMP_STATIC_INLINE void ctl_clear_npc_modulator(npc_modulator_t* mod)
  * @brief Initializes the three-phase NPC bridge modulation module.
  * @ingroup CTL_TP_MODULATION_API
  *
- * @param[out] bridge Pointer to the `three_phase_bridge_modulation_t` structure.
- * @param[in] pwm_full_scale The maximum value of the PWM counter.
- * @param[in] pwm_deadband The total dead-time value in PWM timer counts.
- * @param[in] iuvw a pointer to inverter output current, point to ADC module or main controller.
- * @param[in] current_deadband The current threshold to enable dead-time compensation.
- * @param[in] current_hysteresis The current hysteresis to enable dead-time compensation.
+ * @note Set the compensation enable flag explicitly before the first modulation step.
+ * @param[in,out] mod NPC compare outputs and current-direction state to initialize.
+ * @param[in] pwm_full_scale PWM counter period in timer ticks.
+ * @param[in] pwm_deadband_comp_val Dead-time correction magnitude in timer ticks.
+ * @param[in] iuvw Borrowed A/B/C current vector. Refresh it before each compensated PWM update.
+ * @param[in] current_deadband Zero-current deadband in phase-current units.
+ * @param[in] current_hysteresis Width of the direction hysteresis band in phase-current units.
  */
 void ctl_init_npc_modulator(npc_modulator_t* mod, pwm_gt pwm_full_scale, pwm_gt pwm_deadband_comp_val,
                             ctl_vector3_t* iuvw, ctrl_gt current_deadband, ctrl_gt current_hysteresis);
 
 /**
  * @brief Get the computed PWM compare value for a specific switch.
- * @param mod Pointer to the modulator.
- * @param phase Phase index (0=A, 1=B, 2=C).
- * @param is_inner 0 for Outer Switch (S1/S4-like), 1 for Inner Switch (S2/S3-like).
+ * @param[in] mod Pointer to the modulator.
+ * @param[in] phase Phase index (0=A, 1=B, 2=C).
+ * @param[in] is_inner 0 for Outer Switch (S1/S4-like), 1 for Inner Switch (S2/S3-like).
  * @return The PWM compare value to be written to the register.
  */
 GMP_STATIC_INLINE pwm_gt ctl_npc_get_pwm_cmp(const npc_modulator_t* mod, int phase, int is_inner)
 {
-    // ÕâÀïÊ¹ÓÃ¼òµ¥µÄÎ»ÔËËã»òÕß³Ë·¨À´¶¨Î»
-    // ¼ÙÉèË÷ÒıÅÅÁĞÊÇ: A_Out, A_In, B_Out, B_In, C_Out, C_In
+    // è¿™é‡Œä½¿ç”¨ç®€å•çš„ä½è¿ç®—æˆ–è€…ä¹˜æ³•æ¥å®šä½
+    // å‡è®¾ç´¢å¼•æ’åˆ—æ˜¯: A_Out, A_In, B_Out, B_In, C_Out, C_In
     int idx = (phase << 1) + (is_inner ? 1 : 0);
     return mod->pwm_out[idx];
 }
 
 /**
  * @brief Determines the current direction zone for dead-time compensation.
- * * @param i_sample Current sample value (Per-Unit or Amps).
- * @param deadband The inner deadband threshold (Zone 3 limit).
- * @param hysteresis The hysteresis band width (Zone 4 width).
- * @param last_dir Pointer to the memory of the last state (-1, 0, 1).
- * * @return int The new current direction state:
+ * @param[in] i_sample Current sample value (Per-Unit or Amps).
+ * @param[in] deadband The inner deadband threshold (Zone 3 limit).
+ * @param[in] hysteresis The hysteresis band width (Zone 4 width).
+ * @param[in] last_dir Pointer to the memory of the last state (-1, 0, 1).
+ * @return int The new current direction state:
  * 1 : Strong Positive (Current flows OUT)
  * -1: Strong Negative (Current flows IN)
  * 0 : Inside Deadband (Zero Crossing)
@@ -175,7 +207,7 @@ GMP_STATIC_INLINE int get_current_zone(ctrl_gt i_sample, ctrl_gt deadband, ctrl_
 
 /**
  * @brief Step to execute the modulator.
- * @param mod Pointer to the modulator.
+ * @param[in,out] mod Pointer to the modulator.
  */
 GMP_STATIC_INLINE void ctl_step_npc_modulator(npc_modulator_t* mod)
 {
@@ -188,8 +220,8 @@ GMP_STATIC_INLINE void ctl_step_npc_modulator(npc_modulator_t* mod)
 
     for (i = 0; i < 3; ++i)
     {
-        // ×¢Òâ£¬ÔÚDSPÖĞ£¬Èç¹ûA½ÓÉÏÇÅ£¬B½ÓÏÂÇÅ£¬ÒÔ±äÁ÷Æ÷Êä³ö·½ÏòÎªÕı
-        // Èç¹û²»È¡·´ÊäÈëÕıµçÑ¹²âÁ¿µÃµ½µÄÊÇ¸ºµçÑ¹£¬ÎªÁË±£Ö¤·ûºÅÍ³Ò»£¬ĞèÒªÊ¹ÓÃ¸ºµ÷ÖÆ¡£
+        // æ³¨æ„ï¼Œåœ¨DSPä¸­ï¼Œå¦‚æœAæ¥ä¸Šæ¡¥ï¼ŒBæ¥ä¸‹æ¡¥ï¼Œä»¥å˜æµå™¨è¾“å‡ºæ–¹å‘ä¸ºæ­£
+        // å¦‚æœä¸å–åè¾“å…¥æ­£ç”µå‹æµ‹é‡å¾—åˆ°çš„æ˜¯è´Ÿç”µå‹ï¼Œä¸ºäº†ä¿è¯ç¬¦å·ç»Ÿä¸€ï¼Œéœ€è¦ä½¿ç”¨è´Ÿè°ƒåˆ¶ã€‚
 #if PWM_MODULATOR_USING_NEGATIVE_LOGIC == 1
         ctrl_gt v_ref = -mod->vabc_out.dat[i];
 #else
@@ -200,7 +232,7 @@ GMP_STATIC_INLINE void ctl_step_npc_modulator(npc_modulator_t* mod)
         pwm_gt cmp_inner = 0;
 
         // -------------------------------------------------------------
-        // Step 1: Base Modulation (·Ö¶ÎÓ³Éä)
+        // Step 1: Base Modulation (åˆ†æ®µæ˜ å°„)
         // -------------------------------------------------------------
         if (v_ref >= 0)
         {
@@ -228,11 +260,11 @@ GMP_STATIC_INLINE void ctl_step_npc_modulator(npc_modulator_t* mod)
         }
 
         // ============================================================
-        // B. ËÀÇø²¹³¥Âß¼­ (Using get_current_zone)
+        // B. æ­»åŒºè¡¥å¿é€»è¾‘ (Using get_current_zone)
         // ============================================================
         if (mod->flag_enable_deadband_compensator)
         {
-            // µ÷ÓÃ·â×°ºÃµÄº¯Êı£¬´«Èëµ±Ç°ÏàµçÁ÷¡¢²ÎÊıºÍ×´Ì¬¼ÇÒä
+            // è°ƒç”¨å°è£…å¥½çš„å‡½æ•°ï¼Œä¼ å…¥å½“å‰ç›¸ç”µæµã€å‚æ•°å’ŒçŠ¶æ€è®°å¿†
             int dir = get_current_zone(mod->iuvw->dat[i], mod->current_deadband, mod->current_hysteresis_band,
                                        &mod->last_current_dir[i]);
 
@@ -257,33 +289,33 @@ GMP_STATIC_INLINE void ctl_step_npc_modulator(npc_modulator_t* mod)
 
         // -------------------------------------------------------------
         // Step 3: Bootstrap Protection (Saturation / Max Duty Limit)
-        // ÕâÒ»²½±ØĞëÔÚËÀÇø²¹³¥Ö®ºó¡¢×îÖÕ¸³ÖµÖ®Ç°½øĞĞ
+        // è¿™ä¸€æ­¥å¿…é¡»åœ¨æ­»åŒºè¡¥å¿ä¹‹åã€æœ€ç»ˆèµ‹å€¼ä¹‹å‰è¿›è¡Œ
         // -------------------------------------------------------------
         // if (mod->flag_enable_bootstrap_protection)
         // {
-        //     // ÏŞÖÆ Outer ¹Ü (S1) µÄ×î´óÕ¼¿Õ±È£¬È·±£ÓĞÊ±¼ä³äµç
+        //     // é™åˆ¶ Outer ç®¡ (S1) çš„æœ€å¤§å ç©ºæ¯”ï¼Œç¡®ä¿æœ‰æ—¶é—´å……ç”µ
         //     if (cmp_outer > mod->pwm_max_duty_limit)
         //     {
         //         cmp_outer = mod->pwm_max_duty_limit;
         //     }
 
-        //     // ÏŞÖÆ Inner ¹Ü (S2) µÄ×î´óÕ¼¿Õ±È
-        //     // ×¢Òâ£ºÔÚ¸º°ëÖÜ£¬S2 ¸ºÔğ²úÉú O ×´Ì¬¡£
-        //     // Èç¹û S2 Ò²ÊÇ¸¡µØÇı¶¯(È¡¾öÓÚÓ²¼ş)£¬Ò²ĞèÒªÏŞÖÆ¡£
-        //     // Í¨³£ S2 Ò²ÊÇĞèÒªÏŞÖÆµÄ£¬·ÀÖ¹ Inner Çı¶¯¹ıÈÈ»òµôµç¡£
+        //     // é™åˆ¶ Inner ç®¡ (S2) çš„æœ€å¤§å ç©ºæ¯”
+        //     // æ³¨æ„ï¼šåœ¨è´ŸåŠå‘¨ï¼ŒS2 è´Ÿè´£äº§ç”Ÿ O çŠ¶æ€ã€‚
+        //     // å¦‚æœ S2 ä¹Ÿæ˜¯æµ®åœ°é©±åŠ¨(å–å†³äºç¡¬ä»¶)ï¼Œä¹Ÿéœ€è¦é™åˆ¶ã€‚
+        //     // é€šå¸¸ S2 ä¹Ÿæ˜¯éœ€è¦é™åˆ¶çš„ï¼Œé˜²æ­¢ Inner é©±åŠ¨è¿‡çƒ­æˆ–æ‰ç”µã€‚
         //     if (cmp_inner > mod->pwm_max_duty_limit)
         //     {
         //         cmp_inner = mod->pwm_max_duty_limit;
         //     }
 
-        //     // ¿ÉÑ¡£º×îĞ¡Âö¿íÏŞÖÆ (·ÀÖ¹Õ­Âö³å¸ÉÈÅ)
+        //     // å¯é€‰ï¼šæœ€å°è„‰å®½é™åˆ¶ (é˜²æ­¢çª„è„‰å†²å¹²æ‰°)
         //     // if (cmp_outer < MIN_PULSE) cmp_outer = 0;
         // }
 
         // -------------------------------------------------------------
         // Step 4: Write Output (Saturation & Assignment)
         // -------------------------------------------------------------
-        // ×îÖÕµÄ°²È«Ç¯Î»£¬·ÀÖ¹Òç³ö ARR
+        // æœ€ç»ˆçš„å®‰å…¨é’³ä½ï¼Œé˜²æ­¢æº¢å‡º ARR
         mod->pwm_out[NPC_OUTER_IDX(i)] = pwm_sat(cmp_outer, mod->pwm_full_scale, 0);
         mod->pwm_out[NPC_INNER_IDX(i)] = pwm_sat(cmp_inner, mod->pwm_full_scale, 0);
     }
@@ -291,7 +323,7 @@ GMP_STATIC_INLINE void ctl_step_npc_modulator(npc_modulator_t* mod)
 
 /**
  * @brief Step to execute the modulator.
- * @param mod Pointer to the modulator.
+ * @param[in,out] mod Pointer to the modulator.
  */
 GMP_STATIC_INLINE void ctl_step_npc_svpwm_modulator(npc_modulator_t* mod)
 {
@@ -315,7 +347,7 @@ GMP_STATIC_INLINE void ctl_step_npc_svpwm_modulator(npc_modulator_t* mod)
         pwm_gt cmp_inner = 0;
 
         // -------------------------------------------------------------
-        // Step 1: Base Modulation (·Ö¶ÎÓ³Éä)
+        // Step 1: Base Modulation (åˆ†æ®µæ˜ å°„)
         // -------------------------------------------------------------
         if (v_ref >= 0)
         {
@@ -343,11 +375,11 @@ GMP_STATIC_INLINE void ctl_step_npc_svpwm_modulator(npc_modulator_t* mod)
         }
 
         // ============================================================
-        // B. ËÀÇø²¹³¥Âß¼­ (Using get_current_zone)
+        // B. æ­»åŒºè¡¥å¿é€»è¾‘ (Using get_current_zone)
         // ============================================================
         if (mod->flag_enable_deadband_compensator)
         {
-            // µ÷ÓÃ·â×°ºÃµÄº¯Êı£¬´«Èëµ±Ç°ÏàµçÁ÷¡¢²ÎÊıºÍ×´Ì¬¼ÇÒä
+            // è°ƒç”¨å°è£…å¥½çš„å‡½æ•°ï¼Œä¼ å…¥å½“å‰ç›¸ç”µæµã€å‚æ•°å’ŒçŠ¶æ€è®°å¿†
             int dir = get_current_zone(mod->iuvw->dat[i], mod->current_deadband, mod->current_hysteresis_band,
                                        &mod->last_current_dir[i]);
 
@@ -372,33 +404,33 @@ GMP_STATIC_INLINE void ctl_step_npc_svpwm_modulator(npc_modulator_t* mod)
 
         // -------------------------------------------------------------
         // Step 3: Bootstrap Protection (Saturation / Max Duty Limit)
-        // ÕâÒ»²½±ØĞëÔÚËÀÇø²¹³¥Ö®ºó¡¢×îÖÕ¸³ÖµÖ®Ç°½øĞĞ
+        // è¿™ä¸€æ­¥å¿…é¡»åœ¨æ­»åŒºè¡¥å¿ä¹‹åã€æœ€ç»ˆèµ‹å€¼ä¹‹å‰è¿›è¡Œ
         // -------------------------------------------------------------
         // if (mod->flag_enable_bootstrap_protection)
         // {
-        //     // ÏŞÖÆ Outer ¹Ü (S1) µÄ×î´óÕ¼¿Õ±È£¬È·±£ÓĞÊ±¼ä³äµç
+        //     // é™åˆ¶ Outer ç®¡ (S1) çš„æœ€å¤§å ç©ºæ¯”ï¼Œç¡®ä¿æœ‰æ—¶é—´å……ç”µ
         //     if (cmp_outer > mod->pwm_max_duty_limit)
         //     {
         //         cmp_outer = mod->pwm_max_duty_limit;
         //     }
 
-        //     // ÏŞÖÆ Inner ¹Ü (S2) µÄ×î´óÕ¼¿Õ±È
-        //     // ×¢Òâ£ºÔÚ¸º°ëÖÜ£¬S2 ¸ºÔğ²úÉú O ×´Ì¬¡£
-        //     // Èç¹û S2 Ò²ÊÇ¸¡µØÇı¶¯(È¡¾öÓÚÓ²¼ş)£¬Ò²ĞèÒªÏŞÖÆ¡£
-        //     // Í¨³£ S2 Ò²ÊÇĞèÒªÏŞÖÆµÄ£¬·ÀÖ¹ Inner Çı¶¯¹ıÈÈ»òµôµç¡£
+        //     // é™åˆ¶ Inner ç®¡ (S2) çš„æœ€å¤§å ç©ºæ¯”
+        //     // æ³¨æ„ï¼šåœ¨è´ŸåŠå‘¨ï¼ŒS2 è´Ÿè´£äº§ç”Ÿ O çŠ¶æ€ã€‚
+        //     // å¦‚æœ S2 ä¹Ÿæ˜¯æµ®åœ°é©±åŠ¨(å–å†³äºç¡¬ä»¶)ï¼Œä¹Ÿéœ€è¦é™åˆ¶ã€‚
+        //     // é€šå¸¸ S2 ä¹Ÿæ˜¯éœ€è¦é™åˆ¶çš„ï¼Œé˜²æ­¢ Inner é©±åŠ¨è¿‡çƒ­æˆ–æ‰ç”µã€‚
         //     if (cmp_inner > mod->pwm_max_duty_limit)
         //     {
         //         cmp_inner = mod->pwm_max_duty_limit;
         //     }
 
-        //     // ¿ÉÑ¡£º×îĞ¡Âö¿íÏŞÖÆ (·ÀÖ¹Õ­Âö³å¸ÉÈÅ)
+        //     // å¯é€‰ï¼šæœ€å°è„‰å®½é™åˆ¶ (é˜²æ­¢çª„è„‰å†²å¹²æ‰°)
         //     // if (cmp_outer < MIN_PULSE) cmp_outer = 0;
         // }
 
         // -------------------------------------------------------------
         // Step 4: Write Output (Saturation & Assignment)
         // -------------------------------------------------------------
-        // ×îÖÕµÄ°²È«Ç¯Î»£¬·ÀÖ¹Òç³ö ARR
+        // æœ€ç»ˆçš„å®‰å…¨é’³ä½ï¼Œé˜²æ­¢æº¢å‡º ARR
         mod->pwm_out[NPC_OUTER_IDX(i)] = pwm_sat(cmp_outer, mod->pwm_full_scale, 0);
         mod->pwm_out[NPC_INNER_IDX(i)] = pwm_sat(cmp_inner, mod->pwm_full_scale, 0);
     }
@@ -413,4 +445,3 @@ GMP_STATIC_INLINE void ctl_step_npc_svpwm_modulator(npc_modulator_t* mod)
 #endif // __cplusplus
 
 #endif // _FILE_THREE_PHASE_NPC_MODULATION_H_
-

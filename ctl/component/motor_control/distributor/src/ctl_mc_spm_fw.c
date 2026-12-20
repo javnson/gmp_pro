@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_spm_fw.c
+ * @brief Mc spm fw implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -7,18 +12,18 @@
 
 /**
  * @brief Auto-tunes the FW PI parameters based on Series-PI formulation.
- * * @details 
+ * @details
  * For a Series PI Controller defined as:
- * $$ C(s) = K_p \left( 1 + \frac{K_i}{s} \right) $$
- * * The plant from "Advance Angle (PU)" to "Voltage Amplitude (PU)" can be approximated 
- * by a static gain $G_{plant}$ at a given high speed. 
- * $$ G_{plant} = \frac{\Delta V_{pu}}{\Delta \alpha_{pu}} $$
- * * We design $K_p$ to cancel the plant gain and establish the voltage loop bandwidth $\omega_c$:
- * $$ K_p = \frac{\omega_c}{G_{plant}} $$
- * * Since the Series PI's $K_i$ term intrinsically acts as the inverse of the integration 
- * time constant ($1 / T_i$), it DOES NOT need to be multiplied by $K_p$ again 
+ * @f[ C(s) = K_p \left( 1 + \frac{K_i}{s} \right) @f]
+ * * The plant from "Advance Angle (PU)" to "Voltage Amplitude (PU)" can be approximated
+ * by a static gain @f$G_{plant}@f$ at a given high speed.
+ * @f[ G_{plant} = \frac{\Delta V_{pu}}{\Delta \alpha_{pu}} @f]
+ * * We design @f$K_p@f$ to cancel the plant gain and establish the voltage loop bandwidth @f$\omega_c@f$:
+ * @f[ K_p = \frac{\omega_c}{G_{plant}} @f]
+ * * Since the Series PI's @f$K_i@f$ term intrinsically acts as the inverse of the integration
+ * time constant (@f$1 / T_i@f$), it DOES NOT need to be multiplied by @f$K_p@f$ again
  * in the controller's parameter setup. We set it to match the desired zero frequency:
- * $$ K_i = \frac{1}{T_i} \approx \omega_{zero} $$
+ * @f[ K_i = \frac{1}{T_i} \approx \omega_{zero} @f]
  */
 void ctl_autotuning_spm_fw_distributor(ctl_spm_fw_distributor_init_t* init)
 {
@@ -32,6 +37,9 @@ void ctl_autotuning_spm_fw_distributor(ctl_spm_fw_distributor_init_t* init)
     init->ki_fw = 20.0f;
 }
 
+/**
+ * @brief Initialize the spm fw distributor.
+ */
 void ctl_init_spm_fw_distributor(ctl_spm_fw_distributor_t* dist, const ctl_spm_fw_distributor_init_t* init)
 {
     if (init->v_base > 1e-6f)

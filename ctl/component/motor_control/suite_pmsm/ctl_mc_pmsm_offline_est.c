@@ -1,6 +1,6 @@
 /**
- * @file offline_motor_param_est_handlers.c
- * @author Javnson 
+ * @file ctl_mc_pmsm_offline_est.c
+ * @author Javnson
  * @brief State machine handler implementations for the offline parameter estimator.
  * @version 0.8 (Fixed)
  * @date 2025-08-13
@@ -14,37 +14,68 @@
 #include <math.h>   // For sqrtf
 #include <stdlib.h> // For fabsf
 
-// ¶¨ÒåÁù²½·¨×¢Èë´Å³¡µÄµç½Ç¶È (U->V, W->V, W->U, V->U, V->W, U->W)
-// ¶ÔÓ¦ÓÚ 30, 90, 150, 210, 270, 330 ¶È (µ¥Î»: ¶È)
+// å®šä¹‰å…­æ­¥æ³•æ³¨å…¥ç£åœºçš„ç”µè§’åº¦ (U->V, W->V, W->U, V->U, V->W, U->W)
+// å¯¹åº”äº 30, 90, 150, 210, 270, 330 åº¦ (å•ä½: åº¦)
+/** @brief Six stationary excitation angles in electrical degrees, spaced by 60 degrees. */
 static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0f, 330.0f};
 
-// ¶¨Òå¸÷½×¶ÎµÄÑÓÊ±²ÎÊı
-#define RS_STABILIZE_TIME_MS     (1000) // Rs±æÊ¶£ºÃ¿²½ÎÈ¶¨Ê±¼ä1000ms
-#define RS_MEASURE_TIME_MS       (500)  // Rs±æÊ¶£ºÎÈ¶¨ºó²âÁ¿Ê±¼ä500ms
-#define L_DCBIAS_ALIGN_TIME_MS   (1500) // L±æÊ¶(Ö±Á÷Æ«ÖÃ·¨)£º×ª×Ó¶ÔÆëÊ±¼ä
-#define L_DCBIAS_MEASURE_TIME_MS (1000) // L±æÊ¶(Ö±Á÷Æ«ÖÃ·¨)£º²âÁ¿Ê±¼ä
-#define FLUX_RAMP_UP_TIME_S      (2.0f) // ´ÅÁ´±æÊ¶£ºĞ±ÆÂÉıËÙÊ±¼ä (Ãë)
-#define FLUX_STABILIZE_TIME_MS   (1000) // ´ÅÁ´±æÊ¶£ºÃ¿¸öËÙ¶ÈµãµÄÎÈ¶¨Ê±¼ä
-#define FLUX_MEASURE_TIME_MS     (1000) // ´ÅÁ´±æÊ¶£ºÃ¿¸öËÙ¶ÈµãµÄ²âÁ¿Ê±¼ä
-#define J_STABILIZE_TIME_MS      (500)  // ¹ßÁ¿±æÊ¶£º¾²Ö¹ÎÈ¶¨Ê±¼ä
-#define J_TORQUE_STEP_TIME_MS    (1000) // ¹ßÁ¿±æÊ¶£º×ª¾Ø½×Ô¾ºÍ²âÁ¿Ê±¼ä
+// å®šä¹‰å„é˜¶æ®µçš„å»¶æ—¶å‚æ•°
+/**
+ * @brief RS STABILIZE TIME MS.
+ */
+#define RS_STABILIZE_TIME_MS     (1000) // Rsè¾¨è¯†ï¼šæ¯æ­¥ç¨³å®šæ—¶é—´1000ms
+/**
+ * @brief RS MEASURE TIME MS.
+ */
+#define RS_MEASURE_TIME_MS       (500)  // Rsè¾¨è¯†ï¼šç¨³å®šåæµ‹é‡æ—¶é—´500ms
+/**
+ * @brief L DCBIAS ALIGN TIME MS.
+ */
+#define L_DCBIAS_ALIGN_TIME_MS   (1500) // Lè¾¨è¯†(ç›´æµåç½®æ³•)ï¼šè½¬å­å¯¹é½æ—¶é—´
+/**
+ * @brief L DCBIAS MEASURE TIME MS.
+ */
+#define L_DCBIAS_MEASURE_TIME_MS (1000) // Lè¾¨è¯†(ç›´æµåç½®æ³•)ï¼šæµ‹é‡æ—¶é—´
+/**
+ * @brief FLUX RAMP UP TIME S.
+ */
+#define FLUX_RAMP_UP_TIME_S      (2.0f) // ç£é“¾è¾¨è¯†ï¼šæ–œå¡å‡é€Ÿæ—¶é—´ (ç§’)
+/**
+ * @brief FLUX STABILIZE TIME MS.
+ */
+#define FLUX_STABILIZE_TIME_MS   (1000) // ç£é“¾è¾¨è¯†ï¼šæ¯ä¸ªé€Ÿåº¦ç‚¹çš„ç¨³å®šæ—¶é—´
+/**
+ * @brief FLUX MEASURE TIME MS.
+ */
+#define FLUX_MEASURE_TIME_MS     (1000) // ç£é“¾è¾¨è¯†ï¼šæ¯ä¸ªé€Ÿåº¦ç‚¹çš„æµ‹é‡æ—¶é—´
+/**
+ * @brief J STABILIZE TIME MS.
+ */
+#define J_STABILIZE_TIME_MS      (500)  // æƒ¯é‡è¾¨è¯†ï¼šé™æ­¢ç¨³å®šæ—¶é—´
+/**
+ * @brief J TORQUE STEP TIME MS.
+ */
+#define J_TORQUE_STEP_TIME_MS    (1000) // æƒ¯é‡è¾¨è¯†ï¼šè½¬çŸ©é˜¶è·ƒå’Œæµ‹é‡æ—¶é—´
 
-// ÓĞÒ»¸öÖØÒªÎÊÌâĞèÒªÔÚ¼ÆËãÂß¼­ÖĞĞŞÕı£¬Ä¿Ç°µÄ¼ÆËãÊ±»ùÓÚÊµ¼ÊÖµ¿ØÖÆµÄ£¬µ«ÊÇÊµ¼ÊÇé¿öÊÇ»ùÓÚ±êçÛÖµ¿ØÖÆµÄ¡£
-// ËùÒÔĞèÒªµ÷Õûµç»úµçÁ÷¿ØÖÆÆ÷µÄ´úÂë£¬ÈÃµç»úµÄµçÁ÷¿ØÖÆÆ÷µÄÊä³öÕıÈ·±êçÛ/»»Ëã¡£
+// æœ‰ä¸€ä¸ªé‡è¦é—®é¢˜éœ€è¦åœ¨è®¡ç®—é€»è¾‘ä¸­ä¿®æ­£ï¼Œç›®å‰çš„è®¡ç®—æ—¶åŸºäºå®é™…å€¼æ§åˆ¶çš„ï¼Œä½†æ˜¯å®é™…æƒ…å†µæ˜¯åŸºäºæ ‡å¹ºå€¼æ§åˆ¶çš„ã€‚
+// æ‰€ä»¥éœ€è¦è°ƒæ•´ç”µæœºç”µæµæ§åˆ¶å™¨çš„ä»£ç ï¼Œè®©ç”µæœºçš„ç”µæµæ§åˆ¶å™¨çš„è¾“å‡ºæ­£ç¡®æ ‡å¹º/æ¢ç®—ã€‚
 
-// ÔÚÃ¿Ò»¸ö²½ÖèµÄ¿ªÊ¼½×¶ÎĞèÒª³õÊ¼»¯µç»ú¿ØÖÆÆ÷¡£
+// åœ¨æ¯ä¸€ä¸ªæ­¥éª¤çš„å¼€å§‹é˜¶æ®µéœ€è¦åˆå§‹åŒ–ç”µæœºæ§åˆ¶å™¨ã€‚
 
-// ÏÈ¸Äµç»úµÄµçÁ÷¿ØÖÆÆ÷
+// å…ˆæ”¹ç”µæœºçš„ç”µæµæ§åˆ¶å™¨
 
-// µç»ú¹¤×÷ÔÚJ¹Û²âÊ±±£³ÖÊ¹ÓÃĞéÄâ½Ç¶È£¬¶ø²»ÊÇÊµ¼Ê½Ç¶È£¬ÒòÎªÊµ¼Ê½Ç¶ÈµÄ±Õ»·²»Ò»¶¨ÄÜ¹»ÎÈ¶¨ÔËĞĞ£¬ÕâÒ»ÌõĞèÒª¼ÓÒ»¸ö±êÖ¾Î»¡£
+// ç”µæœºå·¥ä½œåœ¨Jè§‚æµ‹æ—¶ä¿æŒä½¿ç”¨è™šæ‹Ÿè§’åº¦ï¼Œè€Œä¸æ˜¯å®é™…è§’åº¦ï¼Œå› ä¸ºå®é™…è§’åº¦çš„é—­ç¯ä¸ä¸€å®šèƒ½å¤Ÿç¨³å®šè¿è¡Œï¼Œè¿™ä¸€æ¡éœ€è¦åŠ ä¸€ä¸ªæ ‡å¿—ä½ã€‚
 
-// ÉÏÃæÕâĞ©ºêĞèÒª×÷Îª²ÎÊıĞ´ÔÚÀàÖĞ£¬Ö»²»¹ıÕâĞ©²ÎÊıÔÚ³õÊ¼»¯Ê±¶¼¸ø³öÄ¬ÈÏÖµ¡£
+// ä¸Šé¢è¿™äº›å®éœ€è¦ä½œä¸ºå‚æ•°å†™åœ¨ç±»ä¸­ï¼Œåªä¸è¿‡è¿™äº›å‚æ•°åœ¨åˆå§‹åŒ–æ—¶éƒ½ç»™å‡ºé»˜è®¤å€¼ã€‚
 
 // offline estimate module for PMSM, idling accelerate time, in [ms] unit.
+/**
+ * @brief CTL MC OFFLINE EST IDLING ACCELERATE TIME.
+ */
 #define CTL_MC_OFFLINE_EST_IDLING_ACCELERATE_TIME (100)
 
 /**
- * @brief RsºÍ±àÂëÆ÷Æ«ÖÃ±æÊ¶µÄÖ÷Ñ­»·´¦Àíº¯Êı.
+ * @brief Rså’Œç¼–ç å™¨åç½®è¾¨è¯†çš„ä¸»å¾ªç¯å¤„ç†å‡½æ•°.
  */
 //void est_loop_handle_rs(ctl_offline_est_t* est)
 //{
@@ -54,7 +85,7 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    switch (est->sub_state)
 //    {
 //    case OFFLINE_SUB_STATE_INIT: {
-//        // 1. ÅäÖÃµÍÍ¨ÂË²¨Æ÷ºÍĞ±ÆÂ·¢ÉúÆ÷
+//        // 1. é…ç½®ä½é€šæ»¤æ³¢å™¨å’Œæ–œå¡å‘ç”Ÿå™¨
 //        ctl_init_const_slope_f_controller(
 //            &est->speed_profile_gen, est->rs_est.idel_speed_hz,
 //            est->rs_est.idel_speed_hz * 1000.0f / CTL_MC_OFFLINE_EST_IDLING_ACCELERATE_TIME, est->fs);
@@ -70,12 +101,12 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //
 //        est->step_index = 0;
 //
-//        // 3. ¸ù¾İ±àÂëÆ÷ÀàĞÍ¾ö¶¨ÏÂÒ»²½ (QEP indexËÑË÷¹¦ÄÜÔİÎ´ÊµÏÖ)
+//        // 3. æ ¹æ®ç¼–ç å™¨ç±»å‹å†³å®šä¸‹ä¸€æ­¥ (QEP indexæœç´¢åŠŸèƒ½æš‚æœªå®ç°)
 //        if (est->encoder_type == ENCODER_TYPE_QEP)
 //        {
 //            // est->sub_state = OFFLINE_SUB_STATE_QEP_INDEX_SEARCH;
-//            // TODO: ÅäÖÃËÙ¶È·¢ÉúÆ÷ÒÔµÍËÙĞı×ªÑ°ÕÒZÂö³å
-//            est->sub_state = OFFLINE_SUB_STATE_EXEC; // ÔİÊ±Ìø¹ı
+//            // TODO: é…ç½®é€Ÿåº¦å‘ç”Ÿå™¨ä»¥ä½é€Ÿæ—‹è½¬å¯»æ‰¾Zè„‰å†²
+//            est->sub_state = OFFLINE_SUB_STATE_EXEC; // æš‚æ—¶è·³è¿‡
 //        }
 //        else
 //        {
@@ -87,7 +118,7 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //
 //    case OFFLINE_SUB_STATE_QEP_INDEX_SEARCH: {
-//        // TODO: ÊµÏÖÑ°ÕÒQEP indexµÄÂß¼­
+//        // TODO: å®ç°å¯»æ‰¾QEP indexçš„é€»è¾‘
 //        est->sub_state = OFFLINE_SUB_STATE_EXEC;
 //        break;
 //    }
@@ -155,20 +186,20 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //        }
 //        else
 //        {
-//            // ÇåÁãÀÛ¼ÓÆ÷, ÎªÏÂÒ»´Î²âÁ¿×ö×¼±¸
+//            // æ¸…é›¶ç´¯åŠ å™¨, ä¸ºä¸‹ä¸€æ¬¡æµ‹é‡åšå‡†å¤‡
 //            est->sample_count = 0;
 //            est->V_sum = 0;
 //            est->I_sum = 0;
 //            est->Pos_sum = 0;
 //            est->V_sq_sum = 0;
 //            est->I_sq_sum = 0;
-//            est->task_start_time = gmp_base_get_system_tick(); // ÖØÖÃ¼ÆÊ±Æ÷
+//            est->task_start_time = gmp_base_get_system_tick(); // é‡ç½®è®¡æ—¶å™¨
 //        }
 //        break;
 //    }
 //
 //    case OFFLINE_SUB_STATE_CALC: {
-//        // 1. ¼ÆËãÈı×éÏßµç×èµÄÆ½¾ùÖµ
+//        // 1. è®¡ç®—ä¸‰ç»„çº¿ç”µé˜»çš„å¹³å‡å€¼
 //        est->rs_est.Rs_line_to_line.dat[0] =
 //            (est->rs_est.step_results[0] + est->rs_est.step_results[3]) / 2.0f; // U-V vs V-U
 //        est->rs_est.Rs_line_to_line.dat[1] =
@@ -176,29 +207,29 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //        est->rs_est.Rs_line_to_line.dat[2] =
 //            (est->rs_est.step_results[2] + est->rs_est.step_results[5]) / 2.0f; // W-U vs U-W
 //
-//        // 2. ¼ÆËã×îÖÕµÄÆ½¾ùÏàµç×è R_phase = R_line_avg / 2
+//        // 2. è®¡ç®—æœ€ç»ˆçš„å¹³å‡ç›¸ç”µé˜» R_phase = R_line_avg / 2
 //        est->pmsm_params.Rs = (est->rs_est.Rs_line_to_line.dat[0] + est->rs_est.Rs_line_to_line.dat[1] +
 //                               est->rs_est.Rs_line_to_line.dat[2]) /
 //                              6.0f;
 //
-//        // 3. ¼ÆËãÆ½¾ùµçÁ÷ÔëÉù
+//        // 3. è®¡ç®—å¹³å‡ç”µæµå™ªå£°
 //        est->rs_est.current_noise_std_dev /= 6.0f;
 //
-//        // 4. ¼ÆËã±àÂëÆ÷Æ«ÖÃºÍ½¡¿µ¶È£¨±ê×¼²î£©
+//        // 4. è®¡ç®—ç¼–ç å™¨åç½®å’Œå¥åº·åº¦ï¼ˆæ ‡å‡†å·®ï¼‰
 //        if (est->encoder_type != ENCODER_TYPE_NONE)
 //        {
-//            // ÒÔµÚÒ»²½(U->V)Îª»ù×¼£¬ÀíÂÛµçÆø½Ç¶ÈÎª30¶È (0.0833 PU)
-//            // TODO ÀíÂÛÉÏÓ¦¸ÃÊ¹ÓÃÆ½¾ùÖµÀ´ÊµÏÖ
+//            // ä»¥ç¬¬ä¸€æ­¥(U->V)ä¸ºåŸºå‡†ï¼Œç†è®ºç”µæ°”è§’åº¦ä¸º30åº¦ (0.0833 PU)
+//            // TODO ç†è®ºä¸Šåº”è¯¥ä½¿ç”¨å¹³å‡å€¼æ¥å®ç°
 //            parameter_gt base_angle_pu = SIX_STEP_ANGLES_DEG[0] / 360.0f;
 //            est->encoder_offset = base_angle_pu - est->rs_est.enc_offset_results[0];
 //
-//            // ¹éÒ»»¯µ½ [0, 1.0)
+//            // å½’ä¸€åŒ–åˆ° [0, 1.0)
 //            if (est->encoder_offset < 0.0f)
 //                est->encoder_offset += 1.0f;
 //            if (est->encoder_offset >= 1.0f)
 //                est->encoder_offset -= 1.0f;
 //
-//            // ¼ì²é²½½øÒ»ÖÂĞÔ (ÀíÂÛ²½½ø60¶È)
+//            // æ£€æŸ¥æ­¥è¿›ä¸€è‡´æ€§ (ç†è®ºæ­¥è¿›60åº¦)
 //            parameter_gt step_diff_sum = 0;
 //            parameter_gt step_diff_sq_sum = 0;
 //            parameter_gt sixty_deg_pu = 60.0f / 360.0f;
@@ -206,9 +237,9 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //            {
 //                parameter_gt diff = est->rs_est.enc_offset_results[i + 1] - est->rs_est.enc_offset_results[i];
 //                if (diff < -0.5f)
-//                    diff += 1.0f; // ´¦Àí¸ºÏò»ØÈÆ
+//                    diff += 1.0f; // å¤„ç†è´Ÿå‘å›ç»•
 //                if (diff > 0.5f)
-//                    diff -= 1.0f; // ´¦ÀíÕıÏò»ØÈÆ
+//                    diff -= 1.0f; // å¤„ç†æ­£å‘å›ç»•
 //                parameter_gt error = diff - sixty_deg_pu;
 //                step_diff_sum += error;
 //                step_diff_sq_sum += error * error;
@@ -225,7 +256,7 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //        ctl_disable_current_controller(&est->current_ctrl);
 //        ctl_set_current_ref(&est->current_ctrl, 0.0f, 0.0f);
 //
-//        // ÇĞ»»µ½ÏÂÒ»¸öÖ÷×´Ì¬
+//        // åˆ‡æ¢åˆ°ä¸‹ä¸€ä¸ªä¸»çŠ¶æ€
 //        if (est->ldq_est.flag_enable)
 //            est->main_state = OFFLINE_MAIN_STATE_L;
 //        else if (est->psif_est.flag_enable)
@@ -242,22 +273,22 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //}
 //
 ///**
-// * @brief µç¸Ğ±æÊ¶µÄÖ÷·Ö·¢º¯Êı.
-// * @note FIX: Ã÷È·¸ù¾İflag_enable_ldqÑ¡Ôñ·½·¨. ÓÉÓÚÖ±Á÷Æ«ÖÃ·¨Î´ÊµÏÖ,
-// * ÈôÑ¡Ôñ¸Ã·½·¨ÔòÖ±½Ó±¨´í, Ä¬ÈÏÖ´ĞĞÒÑÊµÏÖµÄĞı×ªHFI·¨.
+// * @brief ç”µæ„Ÿè¾¨è¯†çš„ä¸»åˆ†å‘å‡½æ•°.
+// * @note FIX: æ˜ç¡®æ ¹æ®flag_enable_ldqé€‰æ‹©æ–¹æ³•. ç”±äºç›´æµåç½®æ³•æœªå®ç°,
+// * è‹¥é€‰æ‹©è¯¥æ–¹æ³•åˆ™ç›´æ¥æŠ¥é”™, é»˜è®¤æ‰§è¡Œå·²å®ç°çš„æ—‹è½¬HFIæ³•.
 // */
 //void est_loop_handle_l(ctl_offline_est_t* est)
 //{
-//    // NOTE: ±¾Ä£¿éÌá¹©ÁËÁ½ÖÖµç¸Ğ±æÊ¶·½·¨.
-//    // ·½·¨1 (flag_enable_ldq=1): Ö±Á÷Æ«ÖÃHFI·¨ (est_loop_handle_l_dcbias_hfi)
-//    //      ´Ë·½·¨µ±Ç°ÊµÏÖ²»ÍêÕû, ºËĞÄµÄIIRÂË²¨Æ÷ºÍRMS¼ÆËãÂß¼­±»×¢ÊÍµôÁË.
-//    //      ÔÚĞŞ¸´Ç°²»Ó¦Ê¹ÓÃ.
-//    // ·½·¨2 (flag_enable_ldq=2): Ğı×ªÊ¸Á¿HFI·¨ (est_loop_handle_l_rotating_hfi)
-//    //      ´Ë·½·¨ÒÑÕıÈ·ÊµÏÖ.
+//    // NOTE: æœ¬æ¨¡å—æä¾›äº†ä¸¤ç§ç”µæ„Ÿè¾¨è¯†æ–¹æ³•.
+//    // æ–¹æ³•1 (flag_enable_ldq=1): ç›´æµåç½®HFIæ³• (est_loop_handle_l_dcbias_hfi)
+//    //      æ­¤æ–¹æ³•å½“å‰å®ç°ä¸å®Œæ•´, æ ¸å¿ƒçš„IIRæ»¤æ³¢å™¨å’ŒRMSè®¡ç®—é€»è¾‘è¢«æ³¨é‡Šæ‰äº†.
+//    //      åœ¨ä¿®å¤å‰ä¸åº”ä½¿ç”¨.
+//    // æ–¹æ³•2 (flag_enable_ldq=2): æ—‹è½¬çŸ¢é‡HFIæ³• (est_loop_handle_l_rotating_hfi)
+//    //      æ­¤æ–¹æ³•å·²æ­£ç¡®å®ç°.
 //    if (est->ldq_est.flag_enable == 1)
 //    {
-//        // est_loop_handle_l_dcbias_hfi(est); // ²»µ÷ÓÃÎ´Íê³ÉµÄº¯Êı
-//        est->main_state = OFFLINE_MAIN_STATE_ERROR; // Ö±½Ó±ê¼Ç´íÎó
+//        // est_loop_handle_l_dcbias_hfi(est); // ä¸è°ƒç”¨æœªå®Œæˆçš„å‡½æ•°
+//        est->main_state = OFFLINE_MAIN_STATE_ERROR; // ç›´æ¥æ ‡è®°é”™è¯¯
 //    }
 //    else
 //    {
@@ -266,35 +297,35 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //}
 //
 ///**
-// * @brief [·½·¨Ò»] Ê¹ÓÃĞı×ªHFI·¨±æÊ¶µç¸Ğ.
+// * @brief [æ–¹æ³•ä¸€] ä½¿ç”¨æ—‹è½¬HFIæ³•è¾¨è¯†ç”µæ„Ÿ.
 // */
 //void est_loop_handle_l_rotating_hfi(ctl_offline_est_t* est)
 //{
 //    switch (est->sub_state)
 //    {
 //    case OFFLINE_SUB_STATE_INIT: {
-//        // 1. ³õÊ¼»¯¸ßÆµ×¢ÈëÕıÏÒĞÅºÅ·¢ÉúÆ÷
+//        // 1. åˆå§‹åŒ–é«˜é¢‘æ³¨å…¥æ­£å¼¦ä¿¡å·å‘ç”Ÿå™¨
 //        parameter_gt step_angle = est->ldq_est.hfi_freq_hz / est->fs;
 //        ctl_init_sine_generator(&est->hfi_signal_gen, 0.0f, step_angle);
 //
-//        // 2. ³õÊ¼»¯ÂıËÙĞı×ª·¢ÉúÆ÷
+//        // 2. åˆå§‹åŒ–æ…¢é€Ÿæ—‹è½¬å‘ç”Ÿå™¨
 //        ctl_init_const_slope_f_controller(&est->speed_profile_gen, est->ldq_est.hfi_rot_freq_hz,
-//                                          est->ldq_est.hfi_rot_freq_hz * 10.0f, // 0.1s ¼ÓËÙÊ±¼ä
+//                                          est->ldq_est.hfi_rot_freq_hz * 10.0f, // 0.1s åŠ é€Ÿæ—¶é—´
 //                                          est->fs);
 //
-//        // 3. ÅäÖÃµçÁ÷¿ØÖÆÆ÷Îª¿ª»·µçÑ¹Ä£Ê½ (Í¨¹ıÔÚISRÖĞÉèÖÃÇ°À¡µçÑ¹ÊµÏÖ)
+//        // 3. é…ç½®ç”µæµæ§åˆ¶å™¨ä¸ºå¼€ç¯ç”µå‹æ¨¡å¼ (é€šè¿‡åœ¨ISRä¸­è®¾ç½®å‰é¦ˆç”µå‹å®ç°)
 //        ctl_disable_current_controller(&est->current_ctrl);
 //
-//        // 4. ³õÊ¼»¯ÂË²¨Æ÷ºÍ²âÁ¿±äÁ¿
+//        // 4. åˆå§‹åŒ–æ»¤æ³¢å™¨å’Œæµ‹é‡å˜é‡
 //        ctl_init_lp_filter(&est->measure_flt[3], est->fs,
-//                           est->ldq_est.hfi_rot_freq_hz * 5.0f); // ÂË²¨HFIµçÁ÷ÏìÓ¦
+//                           est->ldq_est.hfi_rot_freq_hz * 5.0f); // æ»¤æ³¢HFIç”µæµå“åº”
 //
 //        est->ldq_est.hfi_i_max = -1.0f;
-//        est->ldq_est.hfi_i_min = 1e9; // Ò»¸öºÜ´óµÄ³õÊ¼Öµ
+//        est->ldq_est.hfi_i_min = 1e9; // ä¸€ä¸ªå¾ˆå¤§çš„åˆå§‹å€¼
 //        est->ldq_est.hfi_theta_d = 0.0f;
 //        est->ldq_est.hfi_theta_q = 0.0f;
 //
-//        // 5. ¼ÇÂ¼¿ªÊ¼Ê±¼ä²¢ÇĞ»»×´Ì¬
+//        // 5. è®°å½•å¼€å§‹æ—¶é—´å¹¶åˆ‡æ¢çŠ¶æ€
 //        est->task_start_time = gmp_base_get_system_tick();
 //        est->sub_state = OFFLINE_SUB_STATE_EXEC;
 //        break;
@@ -302,17 +333,17 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //
 //    case OFFLINE_SUB_STATE_EXEC: {
 //
-//        // ÔÚ¼õËÙ½×¶ÎÍê³Éºó£¬ÇĞ»»µ½ÏÂÒ»¸ö×´Ì¬
+//        // åœ¨å‡é€Ÿé˜¶æ®µå®Œæˆåï¼Œåˆ‡æ¢åˆ°ä¸‹ä¸€ä¸ªçŠ¶æ€
 //        if (gmp_base_get_diff_system_tick(est->task_start_time) >
 //            (est->ldq_est.stabilize_time + est->ldq_est.measure_time + est->ldq_est.ending_time))
 //        {
 //            est->sub_state = OFFLINE_SUB_STATE_CALC;
 //        }
-//        // ÔÚÍê³É²âÁ¿Ö®ºó£¬ĞèÒª½«Ä¿±ê×ªËÙÉèÖÃÎª0
+//        // åœ¨å®Œæˆæµ‹é‡ä¹‹åï¼Œéœ€è¦å°†ç›®æ ‡è½¬é€Ÿè®¾ç½®ä¸º0
 //        else if (gmp_base_get_diff_system_tick(est->task_start_time) >
 //                 (est->ldq_est.stabilize_time + est->ldq_est.measure_time))
 //        {
-//            // ½«Ä¿±ê×ªËÙÉèÖÃÎª0¼´¿É¡£
+//            // å°†ç›®æ ‡è½¬é€Ÿè®¾ç½®ä¸º0å³å¯ã€‚
 //            ctl_set_slope_f_freq(&est->speed_profile_gen, 0, est->fs);
 //        }
 //
@@ -320,14 +351,14 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //
 //    case OFFLINE_SUB_STATE_CALC: {
-//        // 1. ¼ÆËã×è¿¹
+//        // 1. è®¡ç®—é˜»æŠ—
 //        parameter_gt v_hfi_peak = ctl_consult_Vpeak_to_phy(est->pu_consultant, ctrl2param(est->ldq_est.hfi_v_pu));
 //
 //        // Z_d = V_hfi / I_hfi_min, Z_q = V_hfi / I_hfi_max
 //        parameter_gt z_d = (est->ldq_est.hfi_i_min > real2ctrl(0.001)) ? (v_hfi_peak / est->ldq_est.hfi_i_min) : 0.0f;
 //        parameter_gt z_q = (est->ldq_est.hfi_i_max > real2ctrl(0.001)) ? (v_hfi_peak / est->ldq_est.hfi_i_max) : 0.0f;
 //
-//        // 2. ¼ÆËãµç¸Ğ (ºöÂÔµç×è)
+//        // 2. è®¡ç®—ç”µæ„Ÿ (å¿½ç•¥ç”µé˜»)
 //        //tex:
 //        //$$ Z \approx \omega L $$
 //        parameter_gt omega_hfi = CTL_PARAM_CONST_2PI * est->ldq_est.hfi_freq_hz;
@@ -337,13 +368,13 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //            est->pmsm_params.Lq = z_q / omega_hfi;
 //        }
 //
-//        // 3. Èç¹ûÓĞ±àÂëÆ÷£¬¿ÉÒÔ½øÒ»²½Ğ£×¼±àÂëÆ÷ÁãÆ«
+//        // 3. å¦‚æœæœ‰ç¼–ç å™¨ï¼Œå¯ä»¥è¿›ä¸€æ­¥æ ¡å‡†ç¼–ç å™¨é›¶å
 //        if (est->encoder_type != ENCODER_TYPE_NONE)
 //        {
-//            // dÖá·½ÏòÊÇ hfi_theta_d£¬´ËÊ±×ª×ÓµÄÕæÊµdÖáÓ¦¸Ã¶ÔÆëÕâ¸ö·½Ïò
-//            // ¶ÁÈ¡´ËÊ±±àÂëÆ÷µÄÕæÊµÎ»ÖÃ
+//            // dè½´æ–¹å‘æ˜¯ hfi_theta_dï¼Œæ­¤æ—¶è½¬å­çš„çœŸå®dè½´åº”è¯¥å¯¹é½è¿™ä¸ªæ–¹å‘
+//            // è¯»å–æ­¤æ—¶ç¼–ç å™¨çš„çœŸå®ä½ç½®
 //            parameter_gt actual_pos = ctl_get_mtr_elec_theta(est->mtr_interface);
-//            // ĞÂµÄÁãÆ« = ÀíÂÛdÖá½Ç - Êµ¼ÊdÖá½Ç
+//            // æ–°çš„é›¶å = ç†è®ºdè½´è§’ - å®é™…dè½´è§’
 //            est->encoder_offset_ldq = est->ldq_est.hfi_theta_d - actual_pos;
 //            if (est->encoder_offset_ldq < 0.0f)
 //                est->encoder_offset_ldq += 1.0f;
@@ -356,11 +387,11 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //
 //    case OFFLINE_SUB_STATE_DONE: {
-//        // 1. ¹Ø±Õµç»úÀø´Å
+//        // 1. å…³é—­ç”µæœºåŠ±ç£
 //        ctl_set_voltage_ff(&est->current_ctrl, 0.0f, 0.0f);
-//        ctl_enable_current_controller(&est->current_ctrl); // »Ö¸´±Õ»·Ä£Ê½
+//        ctl_enable_current_controller(&est->current_ctrl); // æ¢å¤é—­ç¯æ¨¡å¼
 //
-//        // 2. ÇĞ»»µ½ÏÂÒ»¸öÖ÷×´Ì¬
+//        // 2. åˆ‡æ¢åˆ°ä¸‹ä¸€ä¸ªä¸»çŠ¶æ€
 //        if (est->psif_est.flag_enable)
 //        {
 //            est->main_state = OFFLINE_MAIN_STATE_FLUX;
@@ -379,32 +410,32 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //}
 //
-//#define LDQ_STABILIZE_TIME_MS   (1000) // Ê¾Àı: HFIÎÈ¶¨Ê±¼ä
-//#define LDQ_MEASUREMENT_TIME_MS (2000) // Ê¾Àı: ²âÁ¿Ê±¼ä (ÀıÈçĞı×ªÒ»È¦)
-//#define LDQ_DECELERATE_TIME_MS  (500)  // Ê¾Àı: ¼õËÙÊ±¼ä
+//#define LDQ_STABILIZE_TIME_MS   (1000) // ç¤ºä¾‹: HFIç¨³å®šæ—¶é—´
+//#define LDQ_MEASUREMENT_TIME_MS (2000) // ç¤ºä¾‹: æµ‹é‡æ—¶é—´ (ä¾‹å¦‚æ—‹è½¬ä¸€åœˆ)
+//#define LDQ_DECELERATE_TIME_MS  (500)  // ç¤ºä¾‹: å‡é€Ÿæ—¶é—´
 //
 ///**
-// * @brief [·½·¨¶ş] Ê¹ÓÃÖ±Á÷Æ«ÖÃHFI·¨±æÊ¶µç¸Ğ.
-// * @note  FIXME: ´Ëº¯Êıµ±Ç°ÊµÏÖ²»ÍêÕû, ÎŞ·¨Õı³£¹¤×÷.
-// * 1. ÒÀÀµÓÚÎ´ÊµÏÖµÄIIR¸ßÍ¨ÂË²¨Æ÷ (ctl_init_filter_iir1_hpf, ctl_step_filter_iir1).
-// * 2. ºËĞÄµÄRMSÖµ¼ÆËãºÍ×è¿¹/µç¸Ğ¼ÆËãÂß¼­±»×¢ÊÍµôÁË.
-// * ÔÚÍê³ÉÉÏÊöĞŞ¸´Ç°, ÇëÎğÊ¹ÓÃ´Ë·½·¨.
+// * @brief [æ–¹æ³•äºŒ] ä½¿ç”¨ç›´æµåç½®HFIæ³•è¾¨è¯†ç”µæ„Ÿ.
+// * @note  FIXME: æ­¤å‡½æ•°å½“å‰å®ç°ä¸å®Œæ•´, æ— æ³•æ­£å¸¸å·¥ä½œ.
+// * 1. ä¾èµ–äºæœªå®ç°çš„IIRé«˜é€šæ»¤æ³¢å™¨ (ctl_init_filter_iir1_hpf, ctl_step_filter_iir1).
+// * 2. æ ¸å¿ƒçš„RMSå€¼è®¡ç®—å’Œé˜»æŠ—/ç”µæ„Ÿè®¡ç®—é€»è¾‘è¢«æ³¨é‡Šæ‰äº†.
+// * åœ¨å®Œæˆä¸Šè¿°ä¿®å¤å‰, è¯·å‹¿ä½¿ç”¨æ­¤æ–¹æ³•.
 // */
 //void est_loop_handle_l_dcbias_hfi(ctl_offline_est_t* est)
 //{
-//    // ÓÉÓÚ´Ë·½·¨Î´Íê³É£¬±£ÁôÔ­´úÂë½á¹¹µ«Ìí¼Ó¾¯¸æ
-//    // Êµ¼ÊÏîÄ¿ÖĞÓ¦ÊµÏÖIIRÂË²¨Æ÷ºÍÏà¹Ø¼ÆËã
+//    // ç”±äºæ­¤æ–¹æ³•æœªå®Œæˆï¼Œä¿ç•™åŸä»£ç ç»“æ„ä½†æ·»åŠ è­¦å‘Š
+//    // å®é™…é¡¹ç›®ä¸­åº”å®ç°IIRæ»¤æ³¢å™¨å’Œç›¸å…³è®¡ç®—
 //    // ...
-//    // Îª±ÜÃâÖ´ĞĞ´íÎóÂß¼­£¬Ö±½ÓÇĞ»»µ½´íÎó×´Ì¬
+//    // ä¸ºé¿å…æ‰§è¡Œé”™è¯¯é€»è¾‘ï¼Œç›´æ¥åˆ‡æ¢åˆ°é”™è¯¯çŠ¶æ€
 //    est->main_state = OFFLINE_MAIN_STATE_ERROR;
 //}
 //
-//// ¶¨Òå´ÅÁ´²âÊÔµÄËÙ¶Èµã (ÒÔ¶î¶¨ÆµÂÊµÄ°Ù·Ö±È±íÊ¾)
+//// å®šä¹‰ç£é“¾æµ‹è¯•çš„é€Ÿåº¦ç‚¹ (ä»¥é¢å®šé¢‘ç‡çš„ç™¾åˆ†æ¯”è¡¨ç¤º)
 //#define FLUX_TEST_POINTS (4)
 //const float FLUX_TEST_SPEED_PU[FLUX_TEST_POINTS] = {0.25f, 0.5f, 0.75f, 1.0f};
 //
 ///**
-// * @brief ´ÅÁ´±æÊ¶µÄÖ÷Ñ­»·´¦Àíº¯Êı.
+// * @brief ç£é“¾è¾¨è¯†çš„ä¸»å¾ªç¯å¤„ç†å‡½æ•°.
 // */
 //void est_loop_handle_flux(ctl_offline_est_t* est)
 //{
@@ -414,19 +445,19 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    {
 //    case OFFLINE_SUB_STATE_INIT: {
 //
-//        // 1. FIX: ÅäÖÃµçÁ÷¿ØÖÆÆ÷ÎªId=0, Iq=Ò»¸öĞ¡µÄÕıÖµÒÔ²úÉú×ª¾ØÇı¶¯µç»úĞı×ª.
-//        //    Ô­´úÂëIq=0, µç»úÃ»ÓĞ×ª¾Ø, ½«ÎŞ·¨¸úËæËÙ¶ÈÇúÏßĞı×ª.
+//        // 1. FIX: é…ç½®ç”µæµæ§åˆ¶å™¨ä¸ºId=0, Iq=ä¸€ä¸ªå°çš„æ­£å€¼ä»¥äº§ç”Ÿè½¬çŸ©é©±åŠ¨ç”µæœºæ—‹è½¬.
+//        //    åŸä»£ç Iq=0, ç”µæœºæ²¡æœ‰è½¬çŸ©, å°†æ— æ³•è·Ÿéšé€Ÿåº¦æ›²çº¿æ—‹è½¬.
 //        parameter_gt iq_ref = ctl_consult_Ipeak_to_phy(pu, est->psif_est.flux_test_iq_pu);
 //        ctl_set_current_ref(&est->current_ctrl, 0.0f, iq_ref);
 //        ctl_enable_current_controller(&est->current_ctrl);
 //
-//        // 2. ÅäÖÃÂË²¨Æ÷
+//        // 2. é…ç½®æ»¤æ³¢å™¨
 //        ctl_init_lp_filter(&est->measure_flt[0], est->fs, 20.0f); // Uq
 //        ctl_init_lp_filter(&est->measure_flt[1], est->fs, 20.0f); // Omega_e
 //
-//        // 3. ³õÊ¼»¯±äÁ¿
-//        est->step_index = 0; // ÓÃÓÚ±éÀúËÙ¶Èµã
-//        // ¸´ÓÃ±äÁ¿ÓÃÓÚ×îĞ¡¶ş³Ë·¨:
+//        // 3. åˆå§‹åŒ–å˜é‡
+//        est->step_index = 0; // ç”¨äºéå†é€Ÿåº¦ç‚¹
+//        // å¤ç”¨å˜é‡ç”¨äºæœ€å°äºŒä¹˜æ³•:
 //        //tex:
 //        // $$ y = U_q,  x = \omega_e $$
 //        // $$ \text{V_sum} = \Sigma{U_q \omega _e} $$
@@ -435,11 +466,11 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //        est->I_sum = 0;
 //        est->sample_count = 0;
 //
-//        // 4. ½øÈëÖ´ĞĞ×´Ì¬, ²¢Á¢¼´ÅäÖÃµÚÒ»¸öËÙ¶Èµã
+//        // 4. è¿›å…¥æ‰§è¡ŒçŠ¶æ€, å¹¶ç«‹å³é…ç½®ç¬¬ä¸€ä¸ªé€Ÿåº¦ç‚¹
 //        est->sub_state = OFFLINE_SUB_STATE_EXEC;
 //        est->task_start_time = gmp_base_get_system_tick();
 //
-//        // ÅäÖÃµÚÒ»¸öËÙ¶ÈµãµÄËÙ¶È·¢ÉúÆ÷
+//        // é…ç½®ç¬¬ä¸€ä¸ªé€Ÿåº¦ç‚¹çš„é€Ÿåº¦å‘ç”Ÿå™¨
 //        parameter_gt target_speed_pu = FLUX_TEST_SPEED_PU[est->step_index];
 //        parameter_gt target_freq_hz = target_speed_pu * ctl_consult_base_frequency(pu);
 //        ctl_init_const_slope_f_controller(&est->speed_profile_gen, target_freq_hz, target_freq_hz / FLUX_RAMP_UP_TIME_S,
@@ -448,35 +479,35 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //
 //    case OFFLINE_SUB_STATE_EXEC: {
-//        // --- 1. ³ÖĞø²½½øËÙ¶È·¢ÉúÆ÷, ÎªISRÌá¹©¿ª»·Ğı×ª½Ç¶È ---
+//        // --- 1. æŒç»­æ­¥è¿›é€Ÿåº¦å‘ç”Ÿå™¨, ä¸ºISRæä¾›å¼€ç¯æ—‹è½¬è§’åº¦ ---
 //        ctl_step_slope_f(&est->speed_profile_gen);
 //
-//        // --- 2. µÈ´ıµç»ú´ïµ½Ä¿±êËÙ¶È²¢ÎÈ¶¨ ---
+//        // --- 2. ç­‰å¾…ç”µæœºè¾¾åˆ°ç›®æ ‡é€Ÿåº¦å¹¶ç¨³å®š ---
 //        uint32_t wait_time_ms = (uint32_t)(FLUX_RAMP_UP_TIME_S * 1000) + FLUX_STABILIZE_TIME_MS;
 //        if (!gmp_base_is_delay_elapsed(est->task_start_time, wait_time_ms))
 //        {
-//            return; // ÔÚĞ±ÆÂºÍÎÈ¶¨ÆÚ¼ä, ²»½øĞĞ²âÁ¿
+//            return; // åœ¨æ–œå¡å’Œç¨³å®šæœŸé—´, ä¸è¿›è¡Œæµ‹é‡
 //        }
 //
-//        // --- 3. ÔÚÎÈ¶¨×´Ì¬ÏÂ²âÁ¿Ö¸¶¨Ê±¼ä ---
+//        // --- 3. åœ¨ç¨³å®šçŠ¶æ€ä¸‹æµ‹é‡æŒ‡å®šæ—¶é—´ ---
 //        if (!gmp_base_is_delay_elapsed(est->task_start_time, wait_time_ms + FLUX_MEASURE_TIME_MS))
 //        {
-//            // »ñÈ¡qÖáµçÑ¹ºÍµç½ÇËÙ¶È
+//            // è·å–qè½´ç”µå‹å’Œç”µè§’é€Ÿåº¦
 ////            parameter_gt Uq = est->current_ctrl.vdq0.dat[1] * ctl_consult_base_voltage(pu);
 //            parameter_gt Uq = 0;
-//            // ËÙ¶ÈÓ¦´ÓËÙ¶È·¢ÉúÆ÷µÄÄ¿±êÆµÂÊ»ñÈ¡, ÒòÎªÕâÊÇ¿ª»·²âÊÔ, ÕæÊµËÙ¶ÈÎ´Öª»ò²»×¼
+//            // é€Ÿåº¦åº”ä»é€Ÿåº¦å‘ç”Ÿå™¨çš„ç›®æ ‡é¢‘ç‡è·å–, å› ä¸ºè¿™æ˜¯å¼€ç¯æµ‹è¯•, çœŸå®é€Ÿåº¦æœªçŸ¥æˆ–ä¸å‡†
 //            parameter_gt Omega_e = est->speed_profile_gen.current_freq * est->fs * CTL_PARAM_CONST_2PI;
 //
-//            // ÂË²¨
+//            // æ»¤æ³¢
 //            Uq = ctl_step_lowpass_filter(&est->measure_flt[0], Uq);
 //            Omega_e = ctl_step_lowpass_filter(&est->measure_flt[1], Omega_e);
 //
-//            // ÀÛ¼ÓÓÃÓÚÏßĞÔ»Ø¹é¼ÆËã (×îĞ¡¶ş³Ë·¨)
-//            // ´ÅÁ´·½³Ì
+//            // ç´¯åŠ ç”¨äºçº¿æ€§å›å½’è®¡ç®— (æœ€å°äºŒä¹˜æ³•)
+//            // ç£é“¾æ–¹ç¨‹
 //            //tex:
 //            // $$U_q = R_s I_q + \omega_e \psi_f $$
 //
-//            // µ±Iqºã¶¨Ê±,
+//            // å½“Iqæ’å®šæ—¶,
 //            //tex:
 //            // $$ U_q' = U_q - R_s I_q  = \omega_e \psi_f$$
 //            // $$ \psi_f = \frac{\Sigma{U_q'\omega_e}} {\Sigma{\omega_e^2}}$$
@@ -489,20 +520,20 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //            return;
 //        }
 //
-//        // --- 4. ×¼±¸ÏÂÒ»¸öËÙ¶Èµã ---
+//        // --- 4. å‡†å¤‡ä¸‹ä¸€ä¸ªé€Ÿåº¦ç‚¹ ---
 //        est->step_index++;
 //        if (est->step_index >= FLUX_TEST_POINTS)
 //        {
-//            // ËùÓĞËÙ¶Èµã²âÊÔÍê³É
+//            // æ‰€æœ‰é€Ÿåº¦ç‚¹æµ‹è¯•å®Œæˆ
 //            est->sub_state = OFFLINE_SUB_STATE_CALC;
 //
-//            // 1. ÈÃµç»úÍ£ÏÂÀ´
+//            // 1. è®©ç”µæœºåœä¸‹æ¥
 //            ctl_set_current_ref(&est->current_ctrl, 0.0f, 0.0f);
-//            // (µç»ú½«ÔÚÎŞÁ¦¾ØÏÂ×ÔÈ»¼õËÙÍ£Ö¹)
+//            // (ç”µæœºå°†åœ¨æ— åŠ›çŸ©ä¸‹è‡ªç„¶å‡é€Ÿåœæ­¢)
 //        }
 //        else
 //        {
-//            // ÖØÖÃ¼ÆÊ±Æ÷ºÍËÙ¶È·¢ÉúÆ÷, ½øÈëÏÂÒ»¸öËÙ¶ÈµãµÄ²âÊÔ
+//            // é‡ç½®è®¡æ—¶å™¨å’Œé€Ÿåº¦å‘ç”Ÿå™¨, è¿›å…¥ä¸‹ä¸€ä¸ªé€Ÿåº¦ç‚¹çš„æµ‹è¯•
 //            est->task_start_time = gmp_base_get_system_tick();
 //            parameter_gt target_speed_pu = FLUX_TEST_SPEED_PU[est->step_index];
 //            parameter_gt target_freq_hz = target_speed_pu * ctl_consult_base_frequency(pu);
@@ -513,16 +544,16 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //
 //    case OFFLINE_SUB_STATE_CALC: {
-//        // Ê¹ÓÃ×îĞ¡¶ş³Ë·¨¼ÆËãĞ±ÂÊ£¬¼´´ÅÁ´
+//        // ä½¿ç”¨æœ€å°äºŒä¹˜æ³•è®¡ç®—æ–œç‡ï¼Œå³ç£é“¾
 //        //tex:
 //        // $$ slope = \frac{\Sigma{xy}}{\Sigma{x^2}}, x = \omega_e , y = Uq' $$
 //        if (est->I_sum > real2ctrl(0.001))
-//        { // È·±£·ÖÄ¸²»ÎªÁã
+//        { // ç¡®ä¿åˆ†æ¯ä¸ä¸ºé›¶
 //            est->pmsm_params.flux = est->V_sum / est->I_sum;
 //        }
 //        else
 //        {
-//            est->pmsm_params.flux = 0.0f; // ´íÎóÇé¿ö
+//            est->pmsm_params.flux = 0.0f; // é”™è¯¯æƒ…å†µ
 //            est->main_state = OFFLINE_MAIN_STATE_ERROR;
 //        }
 //
@@ -532,7 +563,7 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //
 //    case OFFLINE_SUB_STATE_DONE: {
 //
-//        // 2. ÇĞ»»µ½ÏÂÒ»¸öÖ÷×´Ì¬
+//        // 2. åˆ‡æ¢åˆ°ä¸‹ä¸€ä¸ªä¸»çŠ¶æ€
 //        if (est->inertia_est.flag_enable)
 //        {
 //            est->main_state = OFFLINE_MAIN_STATE_J;
@@ -548,7 +579,7 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //}
 //
 ///**
-// * @brief ¹ßÁ¿±æÊ¶µÄÖ÷Ñ­»·´¦Àíº¯Êı.
+// * @brief æƒ¯é‡è¾¨è¯†çš„ä¸»å¾ªç¯å¤„ç†å‡½æ•°.
 // */
 //void est_loop_handle_j(ctl_offline_est_t* est)
 //{
@@ -557,27 +588,27 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    switch (est->sub_state)
 //    {
 //    case OFFLINE_SUB_STATE_INIT: {
-//        // 1. FIX: ¼ì²éÒÀÀµÏî: ´ÅÁ´ºÍ±àÂëÆ÷
+//        // 1. FIX: æ£€æŸ¥ä¾èµ–é¡¹: ç£é“¾å’Œç¼–ç å™¨
 //        if (est->pmsm_params.flux < real2ctrl(0.000001))
 //        {
-//            est->main_state = OFFLINE_MAIN_STATE_ERROR; // ÎŞ·¨¼ÆËã×ª¾Ø
+//            est->main_state = OFFLINE_MAIN_STATE_ERROR; // æ— æ³•è®¡ç®—è½¬çŸ©
 //            return;
 //        }
 //        if (est->encoder_type == ENCODER_TYPE_NONE)
 //        {
-//            est->main_state = OFFLINE_MAIN_STATE_ERROR; // ÎŞ±àÂëÆ÷ÎŞ·¨²âÁ¿ËÙ¶È
+//            est->main_state = OFFLINE_MAIN_STATE_ERROR; // æ— ç¼–ç å™¨æ— æ³•æµ‹é‡é€Ÿåº¦
 //            return;
 //        }
 //
-//        // 2. ÅäÖÃµçÁ÷¿ØÖÆÆ÷Îª Id=0, Iq=0 (³õÊ¼×´Ì¬)
+//        // 2. é…ç½®ç”µæµæ§åˆ¶å™¨ä¸º Id=0, Iq=0 (åˆå§‹çŠ¶æ€)
 //        ctl_set_current_ref(&est->current_ctrl, 0.0f, 0.0f);
 //        ctl_enable_current_controller(&est->current_ctrl);
 //
-//        // 3. ÅäÖÃÂË²¨Æ÷
+//        // 3. é…ç½®æ»¤æ³¢å™¨
 //        ctl_init_lp_filter(&est->measure_flt[0], est->fs, 50.0f); // Speed
 //        ctl_init_lp_filter(&est->measure_flt[1], est->fs, 50.0f); // Iq
 //
-//        // 4. ³õÊ¼»¯±äÁ¿ (ÓÃÓÚÏßĞÔ»Ø¹é: y=speed, x=time)
+//        // 4. åˆå§‹åŒ–å˜é‡ (ç”¨äºçº¿æ€§å›å½’: y=speed, x=time)
 //        //tex:
 //        // $$ \text{sum_x} = \Sigma t$$
 //        // $$ \text{sum_y} = \Sigma \omega $$
@@ -590,39 +621,39 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //        est->avg_torque = 0;
 //        est->sample_count = 0;
 //
-//        // 5. ½øÈëÖ´ĞĞ×´Ì¬
+//        // 5. è¿›å…¥æ‰§è¡ŒçŠ¶æ€
 //        est->sub_state = OFFLINE_SUB_STATE_EXEC;
 //        est->task_start_time = gmp_base_get_system_tick();
 //        break;
 //    }
 //
 //    case OFFLINE_SUB_STATE_EXEC: {
-//        // --- 1. µÈ´ıÒ»Ğ¡¶ÎÊ±¼äÒÔÈ·±£µç»ú¾²Ö¹ ---
+//        // --- 1. ç­‰å¾…ä¸€å°æ®µæ—¶é—´ä»¥ç¡®ä¿ç”µæœºé™æ­¢ ---
 //        if (!gmp_base_is_delay_elapsed(est->task_start_time, J_STABILIZE_TIME_MS))
 //        {
 //            return;
 //        }
 //
-//        // --- 2. Ê©¼Ó×ª¾Ø½×Ô¾²¢³ÖĞø²âÁ¿ ---
+//        // --- 2. æ–½åŠ è½¬çŸ©é˜¶è·ƒå¹¶æŒç»­æµ‹é‡ ---
 //        if (!gmp_base_is_delay_elapsed(est->task_start_time, J_STABILIZE_TIME_MS + J_TORQUE_STEP_TIME_MS))
 //        {
-//            // ÉèÖÃÄ¿±êIqÒÔ²úÉú×ª¾Ø
+//            // è®¾ç½®ç›®æ ‡Iqä»¥äº§ç”Ÿè½¬çŸ©
 //            parameter_gt iq_ref = ctl_consult_Ipeak_to_phy(pu, est->inertia_est.test_iq_pu);
 //            ctl_set_current_ref(&est->current_ctrl, 0.0f, iq_ref);
 //
-//            // »ñÈ¡²¢ÂË²¨²âÁ¿Öµ
-//            parameter_gt speed_rps = ctl_get_mtr_velocity(est->mtr_interface); // ¼ÙÉèµ¥Î»Îª rps
+//            // è·å–å¹¶æ»¤æ³¢æµ‹é‡å€¼
+//            parameter_gt speed_rps = ctl_get_mtr_velocity(est->mtr_interface); // å‡è®¾å•ä½ä¸º rps
 //            parameter_gt speed_rads = ctl_step_lowpass_filter(&est->measure_flt[0], speed_rps * CTL_PARAM_CONST_2PI);
 ////            parameter_gt iq_measured = ctl_step_lowpass_filter(&est->measure_flt[1], est->current_ctrl.idq0.dat[1]);
 //
 //            parameter_gt iq_measured = 0;
 //
-//            // »ñÈ¡µ±Ç°Ê±¼ä (Ãë)
+//            // è·å–å½“å‰æ—¶é—´ (ç§’)
 //            parameter_gt time_s = (gmp_base_get_system_tick() - (est->task_start_time + J_STABILIZE_TIME_MS)) / 1000.0f;
 //            if (time_s < 0)
 //                time_s = 0;
 //
-//            // ÀÛ¼ÓÓÃÓÚÏßĞÔ»Ø¹éºÍÆ½¾ù×ª¾Ø¼ÆËã
+//            // ç´¯åŠ ç”¨äºçº¿æ€§å›å½’å’Œå¹³å‡è½¬çŸ©è®¡ç®—
 //            est->sum_x += time_s;
 //            est->sum_y += speed_rads;
 //            est->sum_xy += time_s * speed_rads;
@@ -633,18 +664,18 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //            return;
 //        }
 //
-//        // --- 3. ²âÁ¿Ê±¼ä½áÊø£¬½øÈë¼ÆËã×´Ì¬ ---
+//        // --- 3. æµ‹é‡æ—¶é—´ç»“æŸï¼Œè¿›å…¥è®¡ç®—çŠ¶æ€ ---
 //        est->sub_state = OFFLINE_SUB_STATE_CALC;
 //        break;
 //    }
 //
 //    case OFFLINE_SUB_STATE_CALC: {
 //        if (est->sample_count > 10)
-//        { // È·±£ÓĞ×ã¹»µÄÊı¾İµã
-//            // 1. ¼ÆËãÆ½¾ù×ª¾Ø
+//        { // ç¡®ä¿æœ‰è¶³å¤Ÿçš„æ•°æ®ç‚¹
+//            // 1. è®¡ç®—å¹³å‡è½¬çŸ©
 //            est->avg_torque /= est->sample_count;
 //
-//            // 2. ¼ÆËã½Ç¼ÓËÙ¶È (ÏßĞÔ»Ø¹éĞ±ÂÊ: alpha)
+//            // 2. è®¡ç®—è§’åŠ é€Ÿåº¦ (çº¿æ€§å›å½’æ–œç‡: alpha)
 //            //tex:
 //            // $$ \alpha = \frac{N\Sigma(t\omega) - \Sigma t \Sigma \omega}{N\Sigma(t^2) - (\Sigma t)^2} $$
 //            parameter_gt N = est->sample_count;
@@ -654,24 +685,24 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //            if (fabsf(denominator) > real2ctrl(0.000001))
 //            {
 //                parameter_gt alpha = numerator / denominator;
-//                // 3. ¼ÆËã¹ßÁ¿ J = Te / alpha
+//                // 3. è®¡ç®—æƒ¯é‡ J = Te / alpha
 //                if (fabsf(alpha) > real2ctrl(0.001))
 //                {
 //                    est->pmsm_params.inertia = fabsf(est->avg_torque / alpha);
 //                }
 //                else
 //                {
-//                    est->main_state = OFFLINE_MAIN_STATE_ERROR; // ¼ÓËÙ¶È¹ıĞ¡, ÎŞ·¨¼ÆËã
+//                    est->main_state = OFFLINE_MAIN_STATE_ERROR; // åŠ é€Ÿåº¦è¿‡å°, æ— æ³•è®¡ç®—
 //                }
 //            }
 //            else
 //            {
-//                est->main_state = OFFLINE_MAIN_STATE_ERROR; // Êı¾İ´íÎó, ÎŞ·¨¼ÆËã»Ø¹é
+//                est->main_state = OFFLINE_MAIN_STATE_ERROR; // æ•°æ®é”™è¯¯, æ— æ³•è®¡ç®—å›å½’
 //            }
 //        }
 //        else
 //        {
-//            est->main_state = OFFLINE_MAIN_STATE_ERROR; // ²ÉÑùµã²»×ã
+//            est->main_state = OFFLINE_MAIN_STATE_ERROR; // é‡‡æ ·ç‚¹ä¸è¶³
 //        }
 //
 //        est->sub_state = OFFLINE_SUB_STATE_DONE;
@@ -679,12 +710,12 @@ static const float SIX_STEP_ANGLES_DEG[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0
 //    }
 //
 //    case OFFLINE_SUB_STATE_DONE: {
-//        // 1. Í£Ö¹µç»ú
+//        // 1. åœæ­¢ç”µæœº
 //        ctl_set_current_ref(&est->current_ctrl, 0.0f, 0.0f);
 //
-//        // 2. ÇĞ»»µ½×îÖÕÍê³É×´Ì¬
+//        // 2. åˆ‡æ¢åˆ°æœ€ç»ˆå®ŒæˆçŠ¶æ€
 //        est->main_state = OFFLINE_MAIN_STATE_DONE;
-//        est->sub_state = OFFLINE_SUB_STATE_INIT; // ÖØÖÃ×Ó×´Ì¬
+//        est->sub_state = OFFLINE_SUB_STATE_INIT; // é‡ç½®å­çŠ¶æ€
 //        break;
 //    }
 //    }

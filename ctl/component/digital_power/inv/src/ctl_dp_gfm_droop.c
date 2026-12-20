@@ -1,6 +1,6 @@
 /**
  * @file ctl_dp_gfm_droop.c
- * @brief Provides the translation unit for the header-defined GFM droop controller.
+ * @brief Combined grid-forming droop, voltage controller and angle generator.
  */
 
 #include <ctl/component/digital_power/inv/gfm_droop.h>

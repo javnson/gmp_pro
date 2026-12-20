@@ -1,5 +1,5 @@
 /**
- * @file consultant_mech.h
+ * @file mech_consultant.h
  * @brief Implements the Mechanical System physical models (1-Mass and 2-Mass).
  *
  * @version 1.0
@@ -24,14 +24,14 @@ extern "C"
 /**
  * @defgroup CONSULTANT_MECH Mechanical Model Consultant
  * @brief Manages the dynamic properties of the mechanical load.
- * @details Provides standardized models for simple rigid bodies (1-Mass) and 
- * complex flexible couplings (2-Mass). Derives critical frequencies for Notch 
+ * @details Provides standardized models for simple rigid bodies (1-Mass) and
+ * complex flexible couplings (2-Mass). Derives critical frequencies for Notch
  * Filter tuning and total inertia for LADRC/PI speed loop tuning.
  * @{
  */
 
 //================================================================================
-// 1-Mass Rigid Body Model (Ò»½×¸ÕÌåÄ£ĞÍ)
+// 1-Mass Rigid Body Model (ä¸€é˜¶åˆšä½“æ¨¡å‹)
 //================================================================================
 
 /**
@@ -49,7 +49,7 @@ typedef struct _tag_consultant_mech1
 } ctl_consultant_mech1_t;
 
 //================================================================================
-// 2-Mass Flexible Body Model (Ë«ÖÊÁ¿¿éÈáĞÔÄ£ĞÍ)
+// 2-Mass Flexible Body Model (åŒè´¨é‡å—æŸ”æ€§æ¨¡å‹)
 //================================================================================
 
 /**
@@ -80,18 +80,18 @@ typedef struct _tag_consultant_mech2
 /**
  * @brief Initializes the 1-Mass mechanical model.
  * @param[out] mech Pointer to the 1-Mass consultant instance.
- * @param[in]  j_tot Total inertia (kg*m^2).
- * @param[in]  b_vis Viscous friction (Nm/(rad/s)).
+ * @param[in] j_tot Total inertia (kg*m^2).
+ * @param[in] b_vis Viscous friction (Nm/(rad/s)).
  */
 void ctl_consultant_mech1_init(ctl_consultant_mech1_t* mech, parameter_gt j_tot, parameter_gt b_vis);
 
 /**
  * @brief Initializes the 2-Mass mechanical model and derives resonant frequencies.
  * @param[out] mech Pointer to the 2-Mass consultant instance.
- * @param[in]  j_m  Motor inertia (kg*m^2).
- * @param[in]  j_l  Load inertia (kg*m^2).
- * @param[in]  k_s  Shaft stiffness (Nm/rad).
- * @param[in]  c_d  Shaft damping (Nm/(rad/s)).
+ * @param[in] j_m Motor inertia (kg*m^2).
+ * @param[in] j_l Load inertia (kg*m^2).
+ * @param[in] k_s Shaft stiffness (Nm/rad).
+ * @param[in] c_d Shaft damping (Nm/(rad/s)).
  */
 void ctl_consultant_mech2_init(ctl_consultant_mech2_t* mech, parameter_gt j_m, parameter_gt j_l, parameter_gt k_s,
                                parameter_gt c_d);

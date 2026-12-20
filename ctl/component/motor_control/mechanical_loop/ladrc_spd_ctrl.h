@@ -28,8 +28,8 @@ extern "C"
 /**
  * @defgroup LADRC_SPD_CONTROLLER LADRC Speed Controller (PU System)
  * @brief A pure velocity loop controller using 1st-Order LADRC.
- * @details Replaces the traditional PI velocity loop. It automatically estimates 
- * and compensates for system friction and external load torques using a Linear 
+ * @details Replaces the traditional PI velocity loop. It automatically estimates
+ * and compensates for system friction and external load torques using a Linear
  * Extended State Observer (LESO). Operates entirely in the Per-Unit (PU) domain.
  * @{
  */
@@ -43,7 +43,7 @@ extern "C"
  */
 typedef enum
 {
-    LADRC_SPD_MODE_DISABLE = 0, //!< Controller is disabled, output is 0.
+    LADRC_SPD_MODE_DISABLE = 0, //!< Disable mechanical control and command zero torque.
     LADRC_SPD_MODE_ENABLE = 1   //!< Velocity control mode (LADRC active).
 } ctl_ladrc_spd_mode_e;
 
@@ -54,7 +54,7 @@ typedef struct _tag_ladrc_spd_init
 {
     // --- System & Hardware Configurations ---
     parameter_gt fs;        //!< Execution frequency of the inner current loop (Hz).
-    uint32_t mech_division; //!< Divider ratio for the mechanical loop.
+    uint32_t mech_division; //!< Number of current-loop updates per mechanical-loop update.
 
     parameter_gt inertia;      //!< Total system inertia J (kg*m^2).
     parameter_gt torque_const; //!< Motor torque constant Kt (Nm/A).
@@ -104,10 +104,17 @@ typedef struct _tag_ladrc_spd_ctrl
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Tune the LADRC speed controller.
+ * @param[in] init Motor data, per-unit bases, loop rates and tuning targets.
+ * @param[out] ctrl Destination for the initialized LADRC speed controller.
+ */
 void ctl_autotuning_ladrc_spd_ctrl(ctl_ladrc_spd_init_t* init, ctl_ladrc_spd_ctrl_t* ctrl);
 
 /**
  * @brief Attaches velocity feedback interface.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
  */
 GMP_STATIC_INLINE void ctl_attach_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl, velocity_ift* spd_if)
 {
@@ -116,6 +123,7 @@ GMP_STATIC_INLINE void ctl_attach_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl, vel
 
 /**
  * @brief Clears the internal states of the controller.
+ * @param[in,out] ctrl LADRC speed controller instance.
  */
 GMP_STATIC_INLINE void ctl_clear_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
 {
@@ -127,7 +135,9 @@ GMP_STATIC_INLINE void ctl_clear_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
 
 /**
  * @brief Sets the operating mode with Bumpless Transfer.
- * @param[in] current_iq_fbk The ACTUAL Iq current (PU) measured right now to pre-load the observer.
+ * @param[in] current_iq_fbk Measured q-axis current in p.u. used to preload the observer.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ * @param[in] mode Enable LADRC speed control or disable the torque output.
  */
 GMP_STATIC_INLINE void ctl_set_ladrc_spd_mode(ctl_ladrc_spd_ctrl_t* ctrl, ctl_ladrc_spd_mode_e mode,
                                               ctrl_gt current_iq_fbk)
@@ -158,6 +168,8 @@ GMP_STATIC_INLINE void ctl_set_ladrc_spd_mode(ctl_ladrc_spd_ctrl_t* ctrl, ctl_la
 
 /**
  * @brief Sets the target velocity.
+ * @param[in,out] ctrl LADRC speed controller instance.
+ * @param[in] spd_pu Speed in p.u.
  */
 GMP_STATIC_INLINE void ctl_set_ladrc_target_velocity(ctl_ladrc_spd_ctrl_t* ctrl, ctrl_gt spd_pu)
 {
@@ -166,6 +178,7 @@ GMP_STATIC_INLINE void ctl_set_ladrc_target_velocity(ctl_ladrc_spd_ctrl_t* ctrl,
 
 /**
  * @brief Executes one step of the LADRC speed control loop.
+ * @param[in,out] ctrl LADRC speed controller instance.
  */
 GMP_STATIC_INLINE void ctl_step_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
 {
@@ -177,7 +190,7 @@ GMP_STATIC_INLINE void ctl_step_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
 
     if (ctl_step_divider(&ctrl->div_mech))
     {
-        // ·ÀÓùÐÔ¶ÏÑÔ
+        // é˜²å¾¡æ€§æ–­è¨€
         gmp_ctl_assert(ctrl->spd_if != NULL);
 
         // 1. Smooth the velocity command
@@ -190,6 +203,8 @@ GMP_STATIC_INLINE void ctl_step_ladrc_spd_ctrl(ctl_ladrc_spd_ctrl_t* ctrl)
 
 /**
  * @brief Gets the calculated current/torque command (PU).
+ * @param[in] ctrl LADRC speed controller instance.
+ * @return Torque request in the controller output domain.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc_spd_cmd(const ctl_ladrc_spd_ctrl_t* ctrl)
 {
@@ -199,6 +214,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc_spd_cmd(const ctl_ladrc_spd_ctrl_t* ctrl
 /**
  * @brief Gets the estimated total disturbance equivalent current (PU).
  * @details Can be used to detect sudden load impacts or monitor friction.
+ * @param[in] ctrl LADRC speed controller instance.
+ * @return Estimated total speed-loop disturbance expressed as equivalent q-axis current in p.u.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc_spd_disturbance(const ctl_ladrc_spd_ctrl_t* ctrl)
 {

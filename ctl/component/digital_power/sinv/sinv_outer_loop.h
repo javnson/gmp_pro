@@ -1,6 +1,6 @@
 /**
  * @file sinv_outer_loop.h
- * @brief Cascaded active-power and DC-link voltage controllers for a single-phase converter.
+ * @brief Selectable active-power and DC-link voltage loops for a single-phase converter.
  */
 #ifndef _CTL_SINV_OUTER_LOOP_H_
 #define _CTL_SINV_OUTER_LOOP_H_
@@ -11,16 +11,33 @@
 extern "C" {
 #endif
 
+/**
+ * @brief Two parallel-form PI states sharing one scheduler and one active-power output.
+ */
 typedef struct _tag_sinv_outer_loop {
-    ctl_pi_t power_pi;
-    ctl_pi_t dc_bus_pi;
-    ctrl_gt active_power_cmd;
-    ctrl_gt dc_bus_ref;
-    ctrl_gt output_limit;
-    uint32_t execution_divider;
-    uint32_t execution_tick;
+    ctl_pi_t power_pi; /**< Regulator driven by active power error in p.u. */
+    ctl_pi_t dc_bus_pi; /**< Regulator converting DC voltage error to a power request in p.u. */
+    ctrl_gt active_power_cmd; /**< Signed active-power request in p.u. held between scheduled updates. */
+    ctrl_gt dc_bus_ref; /**< Most recent DC-link target in p.u. voltage. */
+    ctrl_gt output_limit; /**< Nonnegative bound in p.u. applied to both PI outputs and integrators. */
+    uint32_t execution_divider; /**< Number of controller calls per PI update, at least one. */
+    uint32_t execution_tick; /**< Elapsed controller calls since the last PI update. */
 } ctl_sinv_outer_loop_t;
 
+/**
+ * @brief Initialize both outer-loop PI regulators and their common divider.
+ * @details Choose an integer rate ratio. The divider truncates controller_frequency/execution_frequency
+ * and clamps the result to at least one. The PI gains use the requested execution_frequency.
+ * Call exactly one step function per controller tick. Both functions advance the same divider.
+ * @param[out] loop SINV outer loop instance.
+ * @param[in] power_kp Power-loop proportional gain in p.u. power per p.u. power.
+ * @param[in] power_ki Power-loop integral gain per second.
+ * @param[in] bus_kp Bus-loop proportional gain in p.u. power per p.u. voltage.
+ * @param[in] bus_ki Bus-loop integral gain in p.u. power per p.u. voltage per second.
+ * @param[in] execution_frequency Positive PI design frequency in Hz.
+ * @param[in] controller_frequency Rate in Hz at which the selected step function is called.
+ * @param[in] output_limit Nonnegative bound in p.u. applied to both PI outputs and integrators.
+ */
 GMP_STATIC_INLINE void ctl_init_sinv_outer_loop(ctl_sinv_outer_loop_t* loop,
     parameter_gt power_kp, parameter_gt power_ki,
     parameter_gt bus_kp, parameter_gt bus_ki,
@@ -42,6 +59,10 @@ GMP_STATIC_INLINE void ctl_init_sinv_outer_loop(ctl_sinv_outer_loop_t* loop,
     loop->active_power_cmd = CTL_CTRL_CONST_ZERO;
 }
 
+/**
+ * @brief Clear both PI states, divider phase and held command. Retain the DC-link reference and limits.
+ * @param[in,out] loop SINV outer loop instance.
+ */
 GMP_STATIC_INLINE void ctl_clear_sinv_outer_loop(ctl_sinv_outer_loop_t* loop)
 {
     ctl_clear_pi(&loop->power_pi);
@@ -84,6 +105,12 @@ GMP_STATIC_INLINE void ctl_preset_sinv_dc_bus_loop(ctl_sinv_outer_loop_t* loop,
                                   loop->dc_bus_pi.out_max, loop->dc_bus_pi.out_min);
 }
 
+/**
+ * @brief Advance the shared divider by one call and report whether the selected loop should run.
+ * @note Both step functions call this helper internally. A separate call advances the schedule again.
+ * @param[in,out] loop SINV outer loop instance.
+ * @return One on a scheduled outer-loop tick, otherwise zero.
+ */
 GMP_STATIC_INLINE fast_gt ctl_sinv_outer_loop_due(ctl_sinv_outer_loop_t* loop)
 {
     if (++loop->execution_tick >= loop->execution_divider) {
@@ -93,6 +120,13 @@ GMP_STATIC_INLINE fast_gt ctl_sinv_outer_loop_due(ctl_sinv_outer_loop_t* loop)
     return 0;
 }
 
+/**
+ * @brief Update the power PI on a scheduled tick and hold its previous command between ticks.
+ * @param[in,out] loop SINV outer loop instance.
+ * @param[in] power_ref Power reference in p.u.
+ * @param[in] power_feedback Measured power in p.u.
+ * @return Updated or held active-power request in p.u.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_step_sinv_power_loop(ctl_sinv_outer_loop_t* loop,
                                                     ctrl_gt power_ref, ctrl_gt power_feedback)
 {
@@ -101,6 +135,14 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_sinv_power_loop(ctl_sinv_outer_loop_t* loop,
     return loop->active_power_cmd;
 }
 
+/**
+ * @brief Sample the DC target on every call and update its signed power command on scheduled ticks.
+ * @param[in,out] loop SINV outer loop instance.
+ * @param[in] bus_ref DC bus voltage reference in p.u.
+ * @param[in] bus_feedback Measured DC bus voltage in p.u.
+ * @param[in] rectifier_polarity Sign multiplier, normally -1 for rectification and +1 for inversion.
+ * @return Updated or held active-power request in p.u.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_step_sinv_dc_bus_loop(ctl_sinv_outer_loop_t* loop,
                                                      ctrl_gt bus_ref, ctrl_gt bus_feedback,
                                                      ctrl_gt rectifier_polarity)

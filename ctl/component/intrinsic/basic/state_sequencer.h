@@ -2,8 +2,8 @@
  * @file state_sequencer.h
  * @defgroup state_sequencer Dual-Context State Sequencer
  * @brief Thread-safe state life-cycle manager for split ISR/Loop architectures.
- * @details Utilizes independent tracking mechanisms for high-frequency interrupts (ISR) 
- * and low-priority background tasks (Loop) to guarantee both contexts receive their 
+ * @details Utilizes independent tracking mechanisms for high-frequency interrupts (ISR)
+ * and low-priority background tasks (Loop) to guarantee both contexts receive their
  * respective FIRST_ENTRY triggers without race conditions.
  * @{
  */
@@ -38,10 +38,10 @@ typedef struct _tag_ctl_state_seq
 
 /**
  * @brief Clears and arms the state sequencer for a new state.
- * @details MUST be called exactly once before transitioning to the new state. 
+ * @details MUST be called exactly once before transitioning to the new state.
  * It resets the ISR counter and arms the independent loop flag.
- * @param[in,out] obj          Pointer to the state sequencer instance.
- * @param[in]     target_ticks The total duration the state should dwell (in ISR ticks).
+ * @param[in,out] obj Pointer to the state sequencer instance.
+ * @param[in] target_ticks The total duration the state should dwell (in ISR ticks).
  */
 GMP_STATIC_INLINE void ctl_clear_state_seq(ctl_state_seq_t* obj, time_gt target_ticks)
 {
@@ -56,7 +56,7 @@ GMP_STATIC_INLINE void ctl_clear_state_seq(ctl_state_seq_t* obj, time_gt target_
 
 /**
  * @brief Steps the state sequencer (Intended for HIGH-FREQUENCY ISR).
- * @details Increments the internal counter and evaluates the lifecycle phase. 
+ * @details Increments the internal counter and evaluates the lifecycle phase.
  * Safely consumes the ISR-specific first entry condition without affecting the main loop.
  * @param[in,out] obj Pointer to the state sequencer instance.
  * @return ctl_state_seq_e Lifecycle phase for the ISR context.
@@ -87,7 +87,7 @@ GMP_STATIC_INLINE ctl_state_seq_e ctl_step_state_seq(ctl_state_seq_t* obj)
 
 /**
  * @brief Evaluates the state sequencer (Intended for LOW-PRIORITY MAIN LOOP).
- * @details Does NOT increment the counter. Consumes the independent loop flag 
+ * @details Does NOT increment the counter. Consumes the independent loop flag
  * to safely guarantee a FIRST_ENTRY trigger in the background task.
  * @param[in,out] obj Pointer to the state sequencer instance.
  * @return ctl_state_seq_e Lifecycle phase for the Main Loop context.

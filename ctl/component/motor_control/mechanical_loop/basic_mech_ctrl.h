@@ -28,10 +28,10 @@ extern "C"
 /**
  * @defgroup MECHANICAL_CONTROLLER Mechanical Loop Controller (PU System)
  * @brief Cascaded P-PI controller for Position and Velocity regulation using Per-Unit values.
- * @details Implements a standard Servo P-PI architecture completely in the PU domain. 
- * The position loop takes PU position error and generates PU velocity reference. 
+ * @details Implements a standard Servo P-PI architecture completely in the PU domain.
+ * The position loop takes PU position error and generates PU velocity reference.
  * The velocity loop takes PU velocity error and generates PU current/torque reference.
- * * @par Example Usage:
+ * @par Example Usage:
  * @code
  * ctl_mech_ctrl_init_t mech_init;
  * ctl_mech_ctrl_t mech_ctrl;
@@ -56,9 +56,9 @@ extern "C"
  */
 typedef enum
 {
-    MECH_MODE_DISABLE = 0,  //!< Controller is disabled, output is 0.
-    MECH_MODE_VELOCITY = 1, //!< Velocity mode (PI).
-    MECH_MODE_POSITION = 2  //!< Position mode (Cascaded P-PI).
+    MECH_MODE_DISABLE = 0,  //!< Disable mechanical control and command zero torque.
+    MECH_MODE_VELOCITY = 1, //!< Generate the torque command with the speed PI controller.
+    MECH_MODE_POSITION = 2  //!< Feed the outer position P controller into the speed PI loop.
 } ctl_mech_mode_e;
 
 /**
@@ -127,11 +127,23 @@ typedef struct _tag_mech_ctrl
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Tune the mechanical controller.
+ * @param[in,out] init Initialization parameters read during configuration.
+ */
 void ctl_autotuning_mech_ctrl(ctl_mech_init_t* init);
+/**
+ * @brief Initialize the mechanical controller.
+ * @param[out] ctrl Mechanical controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_mech_ctrl(ctl_mech_ctrl_t* ctrl, const ctl_mech_init_t* init);
 
 /**
  * @brief Attaches feedback interfaces to the mechanical controller.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
  */
 GMP_STATIC_INLINE void ctl_attach_mech_ctrl(ctl_mech_ctrl_t* ctrl, rotation_ift* pos_if, velocity_ift* spd_if)
 {
@@ -141,6 +153,7 @@ GMP_STATIC_INLINE void ctl_attach_mech_ctrl(ctl_mech_ctrl_t* ctrl, rotation_ift*
 
 /**
  * @brief Clears the internal states of the mechanical loop.
+ * @param[in,out] ctrl Mechanical controller instance.
  */
 GMP_STATIC_INLINE void ctl_clear_mech_ctrl(ctl_mech_ctrl_t* ctrl)
 {
@@ -153,7 +166,9 @@ GMP_STATIC_INLINE void ctl_clear_mech_ctrl(ctl_mech_ctrl_t* ctrl)
 
 /**
  * @brief Sets the operating mode with Bumpless Transfer.
- * @param[in] current_feedback The ACTUAL Iq current (PU) measured right now to pre-load the integrator.
+ * @param[in] current_feedback Measured q-axis current in p.u. used to preload the speed PI integrator.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] mode Select disabled, PI speed control or cascaded position and speed control.
  */
 GMP_STATIC_INLINE void ctl_set_mech_mode_rt(ctl_mech_ctrl_t* ctrl, ctl_mech_mode_e mode, ctrl_gt current_feedback)
 {
@@ -188,6 +203,8 @@ GMP_STATIC_INLINE void ctl_set_mech_mode_rt(ctl_mech_ctrl_t* ctrl, ctl_mech_mode
 
 /**
  * @brief Sets the target velocity for Velocity Mode.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] spd_pu Speed in p.u.
  */
 GMP_STATIC_INLINE void ctl_set_mech_target_velocity(ctl_mech_ctrl_t* ctrl, ctrl_gt spd_pu)
 {
@@ -196,6 +213,8 @@ GMP_STATIC_INLINE void ctl_set_mech_target_velocity(ctl_mech_ctrl_t* ctrl, ctrl_
 
 /**
  * @brief Sets the operating mode.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] mode Select disabled, PI speed control or cascaded position and speed control.
  */
 GMP_STATIC_INLINE void ctl_set_mech_ctrl_mode(ctl_mech_ctrl_t* ctrl, ctl_mech_mode_e mode)
 {
@@ -204,6 +223,9 @@ GMP_STATIC_INLINE void ctl_set_mech_ctrl_mode(ctl_mech_ctrl_t* ctrl, ctl_mech_mo
 
 /**
  * @brief Sets the target position for Position Mode.
+ * @param[in,out] ctrl Mechanical controller instance.
+ * @param[in] revs Signed whole mechanical revolutions of the position target.
+ * @param[in] angle_pu Fractional mechanical turn of the target, from zero up to one turn.
  */
 GMP_STATIC_INLINE void ctl_set_mech_target_position(ctl_mech_ctrl_t* ctrl, int32_t revs, ctrl_gt angle_pu)
 {
@@ -213,6 +235,7 @@ GMP_STATIC_INLINE void ctl_set_mech_target_position(ctl_mech_ctrl_t* ctrl, int32
 
 /**
  * @brief Executes one step of the mechanical control loop using standard P-PI.
+ * @param[in,out] ctrl Mechanical controller instance.
  */
 GMP_STATIC_INLINE void ctl_step_mech_ctrl(ctl_mech_ctrl_t* ctrl)
 {
@@ -245,6 +268,7 @@ GMP_STATIC_INLINE void ctl_step_mech_ctrl(ctl_mech_ctrl_t* ctrl)
 
 /**
  * @brief Executes one step of the mechanical control loop using PIP (P-IPD) architecture.
+ * @param[in,out] ctrl Mechanical controller instance.
  */
 GMP_STATIC_INLINE void ctl_step_mech_ctrl_pip(ctl_mech_ctrl_t* ctrl)
 {
@@ -277,6 +301,8 @@ GMP_STATIC_INLINE void ctl_step_mech_ctrl_pip(ctl_mech_ctrl_t* ctrl)
 
 /**
  * @brief Gets the calculated current/torque command (in PU).
+ * @param[in] ctrl Mechanical controller instance.
+ * @return Torque request in the controller output domain.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mech_cmd(const ctl_mech_ctrl_t* ctrl)
 {

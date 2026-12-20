@@ -1,7 +1,15 @@
+/**
+ * @file detail.hpp
+ * @brief One-sample PI, synchronizer, handover and damping calculations shared by PV and ESS.
+ * @details Each call advances one PWM interval at PVESS_CONTROL_HZ. Use converter pu bases for voltage, power
+ * and current. Angles are relative electrical radians, rates are rad/s, and a positive current leaves the
+ * bridge toward the PCC.
+ */
+
 #pragma once
 
 #include "control.hpp"
-#include "dual_loop.hpp"
+#include <cctl/ctl_component/intrinsic/complex/dq_pi.hpp>
 #include <cmath>
 #include <ctl/component/digital_power/inv/inv_gfm_transition.h>
 #include <ctl/component/digital_power/inv/inv_gfm_vsm_ctrl.h>
@@ -14,10 +22,24 @@ static_assert(sizeof(Real) == sizeof(float), "Centered VSM requires GMP float");
 #else
 static_assert(sizeof(Real) == sizeof(double), "SIL reference requires GMP double");
 #endif
+/** @brief Typed split-axis PI operations shared with the CTL d-q controller. */
+using DqPi = cctl::ctl_component::dq_pi<Real>;
+/** @brief Electrical radians per full turn. */
 constexpr Real two_pi = Real(6.28318530717958647693);
+/** @brief Synchronous frame frequency in Hz. */
 constexpr Real fbase = Real(PVESS_GRID_HZ);
+/** @brief Time per control and PWM sample in seconds. */
 constexpr Real dt = Real(1.0) / Real(PVESS_CONTROL_HZ);
 
+/**
+ * @brief Prepare gains, initial operating point and optional damping poles before the first sample.
+ * @details For the current PI, Kp = X fc / fbase and Ki Ts = Kp 2 pi fzero dt. The damping filter prewarps
+ * its center frequency and checks discrete pole stability.
+ * @tparam storage True selects storage with bidirectional handover. False selects the grid-following PV path.
+ * @param[in,out] destination State replaced only after validation succeeds.
+ * @param[in] config Host parameters with time in s and frequencies in Hz.
+ * @return True when all enabled paths are valid. On failure the previous destination remains usable.
+ */
 template <bool storage> inline bool init(State& destination, const Params& config) noexcept
 {
     const auto p = config.cast<Real>();
@@ -81,6 +103,13 @@ template <bool storage> inline bool init(State& destination, const Params& confi
     return true;
 }
 
+/**
+ * @brief Advance a first-order PCC voltage filter.
+ * @param[in] v Present axis voltage in pu.
+ * @param[in] old Previous filtered voltage in pu.
+ * @param[in] pole Discrete pole exp(-dt/tau).
+ * @return Filtered voltage in pu for this sample.
+ */
 inline Real lowpass(Real v, Real old, Real pole)
 {
     ctl_filter_IIR1_t filter{};
@@ -90,6 +119,13 @@ inline Real lowpass(Real v, Real old, Real pole)
     return ctl_step_filter_iir1(&filter, v);
 }
 
+/**
+ * @brief Apply a radial limit while preserving the d-q direction.
+ * @param[in,out] d Direct-axis value in pu.
+ * @param[in,out] q Quadrature-axis value on the same base.
+ * @param[in] bound Positive maximum magnitude in pu.
+ * @return True only when the original magnitude exceeds the radius.
+ */
 inline bool limit_vector(Real& d, Real& q, Real bound)
 {
     const Real energy = d * d + q * q;
@@ -101,8 +137,18 @@ inline bool limit_vector(Real& d, Real& q, Real bound)
     return true;
 }
 
-// Form the current increment in local dq by explicitly inverting R I + X J.
-// a Y(1) and a (a R I + X J)^-1 are equal at a=0,1 only.
+/**
+ * @brief Invert virtual impedance to form the local current request.
+ * @details The scheduled and linearly blended admittances agree at a = 0 and a = 1 but generally differ
+ * between them.
+ * @param[in] p Validated parameters on this converter base.
+ * @param[in] a Forming fraction in [0, 1], zero for GFL and one for GFM.
+ * @param[in] ed Internal d voltage minus measured d voltage in pu.
+ * @param[in] eq Internal q voltage minus measured q voltage in pu.
+ * @param[out] rd Direct current command in pu including the operating bias.
+ * @param[out] rq Quadrature current command in pu.
+ * @post The resulting reference is still unlimited.
+ */
 inline void reference(const NativeParams& p, Real a, Real ed, Real eq, Real& rd, Real& rq)
 {
     const Real r = p.linear ? p.rv : p.rv * a;
@@ -111,9 +157,17 @@ inline void reference(const NativeParams& p, Real a, Real ed, Real eq, Real& rd,
     rq = scale * (r * eq - p.xv * ed);
 }
 
-// All candidates use the same *local* dq coordinates and the same current PI.
-// Input a is scheduled in the GFM direction. Edge transfers use it only to
-// release a stored value, not to interpolate PLL / VSM rates.
+/**
+ * @brief Form the live, captured or tracked reference in local d-q.
+ * @details The edge laws change synchronization source when fired. Only release of the stored mismatch
+ * follows the continuous progress variable. A reverse transition releases with 1-a.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] x Boundary sample in common d-q, with positive current toward the PCC.
+ * @param[in] v Filtered local PCC voltage in pu.
+ * @param[in] i Boundary bridge current in local coordinates in pu.
+ * @param[in,out] o Input synchronization weight and output current and mismatch vectors in pu.
+ * @post The handover history and diagnostic record are updated.
+ */
 inline void transfer_reference(State& s,
     const NativeInput& x,
     const ctl_vector2_t& v,
@@ -162,12 +216,24 @@ inline void transfer_reference(State& s,
     o.rq = cmd.dat[1];
 }
 
+/**
+ * @brief Interpolate the release gate with zero slope at both ends.
+ * @param[in] t Dimensionless progress, clipped to [0, 1].
+ * @return Cubic gate value from zero to one.
+ */
 inline Real smooth(Real t)
 {
     t = ctl_sat(t, Real(1.), Real(0.));
     return t * t * (3 - 2 * t);
 }
 
+/**
+ * @brief Advance one axis of the supplementary voltage band-pass filter.
+ * @param[in] s Controller with coefficients obtained from fd and bw in Hz.
+ * @param[in,out] memory Two-sample history belonging to this axis only.
+ * @param[in] v Local voltage deviation in pu.
+ * @return Filtered deviation in pu at the current sample.
+ */
 inline Real bandpass(const State& s, State::Biquad& memory, Real v)
 {
     ctl_biquad_filter_t f{};
@@ -184,8 +250,16 @@ inline Real bandpass(const State& s, State::Biquad& memory, Real v)
     return y;
 }
 
-// The inputs and the injected current are LOCAL dq. Filtering runs before
-// scheduling, never freezes at a closed window and never receives clamp error.
+/**
+ * @brief Inject a scheduled correction before the common current limiter.
+ * @details While enabled the filters run even at a closed transition window. Mode 3 caps the injection at the
+ * remaining current reserve. A full protection hold resets filter memory at the caller.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] a Forming fraction in [0, 1], zero for GFL and one for GFM.
+ * @param[in] vloc Filtered local d-q PCC voltage in pu.
+ * @param[in,out] o Local current command, gate, window and injected current in pu.
+ * @post Writes the local correction and advances both filter histories.
+ */
 inline void damping(State& s, Real a, const ctl_vector2_t& vloc, NativeOutput& o)
 {
     const auto& p = s.p;
@@ -220,8 +294,15 @@ inline void damping(State& s, Real a, const ctl_vector2_t& vloc, NativeOutput& o
     o.rq += o.add_q;
 }
 
-// The detector sees the last period mean voltage and the boundary current,
-// never the experiment's event clock, future samples or true grid strength.
+/**
+ * @brief Detect voltage sag or overcurrent using measurements available at this sample.
+ * @details The trigger uses the previous mean PCC voltage and present bridge current. The actual grid
+ * strength and experiment event time are not inputs.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] x Boundary sample in common d-q, with positive current toward the PCC.
+ * @param[in,out] o Fault weight and transient virtual resistance in pu.
+ * @post The hold counter and release fraction update once per sample.
+ */
 inline void fault_update(State& s, const NativeInput& x, NativeOutput& o)
 {
     const auto& p = s.p;
@@ -240,6 +321,15 @@ inline void fault_update(State& s, const NativeInput& x, NativeOutput& o)
         o.tvi = std::fmin(Real(.55), p.kr * (cur - p.tvi_on));
 }
 
+/**
+ * @brief Blend in a fault command with q-axis priority.
+ * @details Negative local q current supplies positive reactive power when the PCC lies on +d.
+ * @param[in] s Controller state with filtered PCC voltage.
+ * @param[in] x Boundary sample in common d-q, with positive current toward the PCC.
+ * @param[in] ph Local orientation [sin(theta), cos(theta)] computed from relative electrical radians.
+ * @param[in,out] o Local reference in pu and active fault weight.
+ * @post The d-axis request uses the current radius remaining after q support.
+ */
 inline void reactive_priority(const State& s, const NativeInput& x, const ctl_vector2_t& ph, NativeOutput& o)
 {
     const auto& p = s.p;
@@ -258,8 +348,16 @@ inline void reactive_priority(const State& s, const NativeInput& x, const ctl_ve
     o.rq += weight * (iq - o.rq);
 }
 
-// GMP VSM uses Hz, the paper uses pu speed. P is unfiltered; the Q filter
-// advances by forward Euler. No control state or pointer is shared across calls.
+/**
+ * @brief Advance the virtual swing and reactive-power droop at the control rate.
+ * @details The GMP VSM expects Hz. Single precision centers the frequency around zero to preserve small
+ * increments. Only reactive power is filtered in this model.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] h Common-frame filtered PCC voltage in pu.
+ * @param[in] i Common-frame bridge current in pu, positive toward the PCC.
+ * @post Stores virtual speed deviation in pu, filtered reactive power in pu and internal voltage
+ * in pu.
+ */
 inline void vsm_step(State& s, ctl_vector2_t& h, ctl_vector2_t& i)
 {
     const auto& p = s.p;
@@ -295,9 +393,95 @@ inline void vsm_step(State& s, ctl_vector2_t& h, ctl_vector2_t& i)
     s.emf = vsm.vdq_ref.dat[0];
 }
 
-// Low band uses common synchronous coordinates for BOTH integrators. The
-// physical inductance accounts for R*i and -X*J*i. Add +X*J*i once here.
-// A local PI would add a spurious linear term R*I0*theta to the q command.
+/**
+ * @brief Commit both voltage-loop integrals after limiting the current request.
+ * @details Use the same axes for errors and residuals. In low mode they are common d-q. In dual mode they are
+ * local d-q.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] a Forming fraction in [0, 1], zero for GFL and one for GFM.
+ * @param[in] gain Integral gain per second, including the standby policy.
+ * @param[in] ed Effective direct voltage error in pu.
+ * @param[in] eq Effective quadrature voltage error in pu.
+ * @param[in] rd Applied minus requested d current in pu.
+ * @param[in] rq Applied minus requested q current in pu.
+ * @post The stored integral current for the next sample includes standby decay at (1-a)*2*pi*fx
+ * per second.
+ */
+inline void update_voltage_integral(State& s, Real a, Real gain, Real ed, Real eq, Real rd, Real rq)
+{
+    const Real leak = (Real(1) - a) * two_pi * s.p.fx;
+    s.zvd = DqPi::ctl_step_dq_pi_axis_integral(s.zvd, ed, rd, s.p.kv, gain, leak, dt);
+    s.zvq = DqPi::ctl_step_dq_pi_axis_integral(s.zvq, eq, rq, s.p.kv, gain, leak, dt);
+}
+
+/**
+ * @brief Apply PI back-calculation after the voltage limiter.
+ * @details The stored gain already contains the sample interval, so the split PI receives a unit time
+ * increment and zero leakage.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] ed Direct current error in pu.
+ * @param[in] eq Quadrature current error in pu.
+ * @param[in] rd Applied minus requested d voltage projected into the PI frame (pu).
+ * @param[in] rq Applied minus requested q voltage in that frame (pu).
+ * @post Both integral voltage states advance exactly once.
+ */
+inline void update_current_integral(State& s, Real ed, Real eq, Real rd, Real rq)
+{
+    s.zd = DqPi::ctl_step_dq_pi_axis_integral(s.zd, ed, rd, s.kp, s.ki_dt, Real(0), Real(1));
+    s.zq = DqPi::ctl_step_dq_pi_axis_integral(s.zq, eq, rq, s.kp, s.ki_dt, Real(0), Real(1));
+}
+
+/**
+ * @brief Form the high-frequency storage voltage-loop command in local coordinates.
+ * @details Use the instantaneous capacitor voltage at the PWM boundary. The series-resistance correction is
+ * valid at the fundamental. Mode 1 schedules the virtual reactance from 5 Xv to Xv and mode 2 holds Xv fixed.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] x Boundary sample in common d-q, with positive current toward the PCC.
+ * @param[in] a Forming fraction in [0, 1], zero for GFL and one for GFM.
+ * @param[in] ph Local orientation [sin(theta), cos(theta)] computed from relative electrical radians.
+ * @param[in] iloc Local bridge current in pu.
+ * @param[in,out] o Local d-q current request in pu before the common limiter.
+ * @post Updates the voltage PI using its own circular current limit.
+ */
+inline void dual_reference(State& s,
+    const NativeInput& x,
+    Real a,
+    const ctl_vector2_t& ph,
+    const ctl_vector2_t& iloc,
+    NativeOutput& o)
+{
+    const auto& p = s.p;
+    const Real vd = ph.dat[1] * x.vcd + ph.dat[0] * x.vcq;
+    const Real vq = ph.dat[1] * x.vcq - ph.dat[0] * x.vcd;
+    // The fixed fundamental ESR correction (1 + j Bc Rc) maps the nominal
+    // capacitor phasor to 1 + j0. This is not broadband ESR cancellation.
+    const Real id = iloc.dat[0] - p.i0, iq = iloc.dat[1];
+    const Real xv = p.xv * (p.dual == 1 ? Real(5.) - Real(4.) * a : Real(1.));
+    const Real ed = s.emf - (vd - p.bc_rc * vq) - p.rv * id + xv * iq;
+    const Real eq = -(vq + p.bc_rc * vd) - p.rv * iq - xv * id;
+    o.rd = p.i0 + a * DqPi::ctl_dq_pi_axis_command(p.kv, ed, s.zvd, Real(0));
+    o.rq = a * DqPi::ctl_dq_pi_axis_command(p.kv, eq, s.zvq, Real(0));
+
+    // Back-calculate the outer PI against its own circular current limit.
+    // Actual limiting, supplementary damping and inner-loop anti-windup are
+    // applied in the shared path. The leaky standby PI needs no division by a.
+    const Real mag = std::hypot(o.rd, o.rq);
+    const Real residual = mag > p.imax ? p.imax / mag - Real(1.) : Real(0.);
+    update_voltage_integral(s, a, p.kiv, ed, eq, residual * o.rd, residual * o.rq);
+}
+
+/**
+ * @brief Evaluate the low-frequency voltage and current loops in the common frame.
+ * @details Use common axes for both integrals. Account for X J i only once. At zero forming weight the
+ * disconnected voltage integrator decays without tracking a clipped GFL bias.
+ * @tparam storage True selects storage with bidirectional handover. False selects the grid-following PV path.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] x Boundary sample in common d-q, with positive current toward the PCC.
+ * @param[in] a Forming fraction in [0, 1], zero for GFL and one for GFM.
+ * @param[in] ph Local orientation [sin(theta), cos(theta)] computed from relative electrical radians.
+ * @param[in,out] o Common-frame d-q current and voltage requests in pu and limiter flags.
+ * @post Updates the active integrators after their respective limiters.
+ */
 template <bool storage>
 inline void low_current(State& s, const NativeInput& x, Real a, const ctl_vector2_t& ph, NativeOutput& o)
 {
@@ -311,34 +495,40 @@ inline void low_current(State& s, const NativeInput& x, Real a, const ctl_vector
         // Virtual impedance acts on i - I0*n, preserving both equilibria.
         const Real vd = s.emf * ph.dat[1] - s.hd - p.rv * (x.id - bd) + p.xv * (x.iq - bq);
         const Real vq = s.emf * ph.dat[0] - s.hq - p.rv * (x.iq - bq) - p.xv * (x.id - bd);
-        const Real rd = bd + a * (p.kv * vd + s.zvd);
-        const Real rq = bq + a * (p.kv * vq + s.zvq);
+        const Real rd = bd + a * DqPi::ctl_dq_pi_axis_command(p.kv, vd, s.zvd, Real(0));
+        const Real rq = bq + a * DqPi::ctl_dq_pi_axis_command(p.kv, vq, s.zvq, Real(0));
         o.rd = rd;
         o.rq = rq;
         if (limit_vector(o.rd, o.rq, p.imax))
             o.limit |= 1;
         // At a=0 only the GFL bias may clip. Never feed its residual into
         // the disconnected voltage regulator, even when imax < |I0|.
-        const Real leak = (1 - a) * two_pi * p.fx;
         const Real gain = a > Real(0.) ? p.kiv : Real(0.);
-        s.zvd += dt * (gain * (a * vd + (o.rd - rd) / p.kv) - leak * s.zvd);
-        s.zvq += dt * (gain * (a * vq + (o.rq - rq) / p.kv) - leak * s.zvq);
+        update_voltage_integral(s, a, gain, a * vd, a * vq, o.rd - rd, o.rq - rq);
     }
     else if (limit_vector(o.rd, o.rq, p.imax))
         o.limit |= 1;
 
     const Real ed = o.rd - x.id;
     const Real eq = o.rq - x.iq;
-    const Real ud = s.hd - p.x * x.iq + s.kp * ed + s.zd;
-    const Real uq = s.hq + p.x * x.id + s.kp * eq + s.zq;
+    const Real ud = DqPi::ctl_dq_pi_axis_command(s.kp, ed, s.zd, s.hd - p.x * x.iq);
+    const Real uq = DqPi::ctl_dq_pi_axis_command(s.kp, eq, s.zq, s.hq + p.x * x.id);
     o.ud = ud;
     o.uq = uq;
     if (limit_vector(o.ud, o.uq, p.vmax))
         o.limit |= 2;
-    s.zd += s.ki_dt * (ed + (o.ud - ud) / s.kp);
-    s.zq += s.ki_dt * (eq + (o.uq - uq) / s.kp);
+    update_current_integral(s, ed, eq, o.ud - ud, o.uq - uq);
 }
 
+/**
+ * @brief Advance one controller using only measurements available at this boundary.
+ * @details Call once per control tick after initialization. Capture angle, swing and inner PI telemetry
+ * before integration. The angle remains unwrapped so that a cycle slip stays observable.
+ * @tparam storage True selects storage with bidirectional handover. False selects the grid-following PV path.
+ * @param[in,out] s Local state of one converter.
+ * @param[in] sample Host measurements and commanded forming fraction for this PWM interval.
+ * @return Requested common-frame bridge voltage and diagnostics before PWM delay.
+ */
 template <bool storage> inline Output step(State& s, const Input& sample) noexcept
 {
     const auto x = sample.cast<Real>();
@@ -418,7 +608,8 @@ template <bool storage> inline Output step(State& s, const Input& sample) noexce
 
         const Real ed = o.rd - iloc.dat[0];
         const Real eq = o.rq - iloc.dat[1];
-        const ctl_vector2_t pi_output{{s.zd + s.kp * ed, s.zq + s.kp * eq}};
+        const ctl_vector2_t pi_output{{DqPi::ctl_dq_pi_axis_command(s.kp, ed, s.zd, Real(0)),
+            DqPi::ctl_dq_pi_axis_command(s.kp, eq, s.zq, Real(0))}};
         ctl_vector2_t corr{};
         ctl_ct_ipark2(&pi_output, &ph, &corr);
         const Real ud = s.hd - p.x * x.iq + corr.dat[0];
@@ -437,8 +628,7 @@ template <bool storage> inline Output step(State& s, const Input& sample) noexce
         const ctl_vector2_t residual{{o.ud - ud, o.uq - uq}};
         ctl_vector2_t tracking{};
         ctl_ct_park2(&residual, &ph, &tracking);
-        s.zd += s.ki_dt * (ed + tracking.dat[0] / s.kp);
-        s.zq += s.ki_dt * (eq + tracking.dat[1] / s.kp);
+        update_current_integral(s, ed, eq, tracking.dat[0], tracking.dat[1]);
     }
 
     Real rate = o.pll;

@@ -4,7 +4,7 @@ import json
 import shutil
 from pathlib import Path
 
-from framework_registry import RegistrySelectionError, resolve_selected_modules
+from framework_registry import RegistrySelectionError, portable_float, resolve_selected_modules
 
 def run_inc_sync():
     print("\n" + "=" * 60)
@@ -50,6 +50,10 @@ def run_inc_sync():
     except RegistrySelectionError as error:
         print(f"[ERROR] Cannot resolve Facility dependencies: {error}")
         return False
+    if portable_float(selected_modules):
+        float_dir = "gmp_inc/ctl/component_f"
+        local_include_dirs = [float_dir, *(d for d in local_include_dirs if d != float_dir)]
+        print("[INFO] Compile every C translation unit with -DGMP_CTL_PORTABLE.")
     for root, module in selected_modules:
         module_data = global_registry["modules"][root][module]
         all_inc_patterns.extend(module_data.get("inc_patterns", []))

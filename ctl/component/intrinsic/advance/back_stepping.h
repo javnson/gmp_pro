@@ -1,20 +1,20 @@
 /**
- * @file backstepping_ctrl.h
+ * @file back_stepping.h
  * @brief Implements a Backstepping controller for Single-Input Single-Output (SISO) systems.
- * @note **Typical Application Scenarios (典型应用场景):**
- * The Backstepping controller is highly effective in systems where linear controllers (like PI) 
+ * @note **Typical Application Scenarios (鍏稿瀷搴旂敤鍦烘櫙):**
+ * The Backstepping controller is highly effective in systems where linear controllers (like PI)
  * struggle with parameter variations, nonlinear dynamics, or strict-feedback structures.
  * Typical applications in power electronics and motor drives include:
- * * 1. **High-Performance PMSM Speed/Position Control:** * Replacing the traditional PI speed loop. Backstepping guarantees global asymptotic stability 
- * under severe load torque steps and inertia variations, especially when combined with a 
+ * * 1. **High-Performance PMSM Speed/Position Control:** * Replacing the traditional PI speed loop. Backstepping guarantees global asymptotic stability
+ * under severe load torque steps and inertia variations, especially when combined with a
  * disturbance observer (such as an Extended State Observer, ESO) providing `disturbance_est`.
- * * 2. **DC-DC Converter Voltage Regulation (Buck/Boost/Buck-Boost):** * Handling the non-minimum phase characteristics and severe nonlinearity of power converters. 
- * It provides much faster transient response to input voltage drops or load shedding 
+ * * 2. **DC-DC Converter Voltage Regulation (Buck/Boost/Buck-Boost):** * Handling the non-minimum phase characteristics and severe nonlinearity of power converters.
+ * It provides much faster transient response to input voltage drops or load shedding
  * compared to small-signal linearized PI controllers.
- * * 3. **Grid-Tied Inverter Current Control:** * Robustly tracking the reference current `y_ref` even when grid impedance parameters 
- * (represented by `tau_p` and `K_p`) vary, and effectively suppressing grid voltage harmonics 
+ * * 3. **Grid-Tied Inverter Current Control:** * Robustly tracking the reference current `y_ref` even when grid impedance parameters
+ * (represented by `tau_p` and `K_p`) vary, and effectively suppressing grid voltage harmonics
  * fed as `disturbance_est`.
- * 
+ *
  * @version 1.1
  * @date 2025-08-07
  *
@@ -42,16 +42,16 @@ extern "C"
  * first-order model. The controller systematically constructs a control law
  * using a Lyapunov function to guarantee stability and tracking performance,
  * offering a robust alternative to traditional linear controllers like PI.
- * 
- *  The design is based on a generic first-order plant model: 
+ *
+ *  The design is based on a generic first-order plant model:
  *          @f[ \tau_p \dot{y} = -y + K_p u + d @f]
  *  where u is the control input, y is the output, and d is an external disturbance.
- * 
+ *
  *  Step 1: Define the tracking error: @f[ z_1 = y_{ref} - y @f]
- * 
+ *
  *  Step 2: Define a Lyapunov function @f[ V = \frac{1}{2}z_1^2 @f]. Its derivative is
  *          @f[ \dot{V} = z_1 \dot{z}_1 = z_1(\dot{y}_{ref} - \dot{y}) @f]
- * 
+ *
  *  Step 3: Substitute the system dynamics and design the control law for u
  *          such that @f[ \dot{V} = -k_1 z_1^2 \le 0 @f] to ensure stability. This yields:
  *          @f[ u^* = \frac{1}{K_p} ( \tau_p(\dot{y}_{ref} + k_1 z_1) + y - d ) @f]
@@ -101,8 +101,8 @@ typedef struct
 
 /**
  * @brief Initializes the Backstepping controller module.
- * @param[out] bc   Pointer to the Backstepping controller structure.
- * @param[in]  init Pointer to the initialization parameters.
+ * @param[out] bc Pointer to the Backstepping controller structure.
+ * @param[in] init Pointer to the initialization parameters.
  */
 void ctl_init_backstepping(ctl_backstepping_controller_t* bc, const ctl_backstepping_init_t* init);
 
@@ -119,11 +119,11 @@ GMP_STATIC_INLINE void ctl_clear_backstepping(ctl_backstepping_controller_t* bc)
  * @brief Executes one step of the Backstepping control algorithm.
  * @details This function calculates the required control input to
  * make the plant's output track the reference signal.
- * @param[out] bc              Pointer to the Backstepping controller structure.
- * @param[in]  y_ref           The reference command for the system.
- * @param[in]  y_ref_dot       The time derivative of the reference command.
- * @param[in]  y_actual        The measured output from the plant.
- * @param[in]  disturbance_est An estimate of an additive output disturbance.
+ * @param[out] bc Pointer to the Backstepping controller structure.
+ * @param[in] y_ref The reference command for the system.
+ * @param[in] y_ref_dot The time derivative of the reference command.
+ * @param[in] y_actual The measured output from the plant.
+ * @param[in] disturbance_est An estimate of an additive output disturbance.
  * @return The calculated control signal `u` to be sent to the plant.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_backstepping(ctl_backstepping_controller_t* bc, ctrl_gt y_ref, ctrl_gt y_ref_dot,

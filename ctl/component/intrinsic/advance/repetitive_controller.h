@@ -28,7 +28,7 @@ extern "C"
 
 /**
  * @brief Data structure for the Constant-Q Repetitive Controller core.
- * @details A simplified version of FDRC where the Q(z) filter is replaced 
+ * @details A simplified version of FDRC where the Q(z) filter is replaced
  * by a constant attenuation scalar (q_gain < 1.0).
  */
 typedef struct _tag_repetitive_controller_t
@@ -43,9 +43,9 @@ typedef struct _tag_repetitive_controller_t
 
     parameter_gt fs;          //!< Controller frequency, Hz
     parameter_gt f_min_rated; //!< Rated minimum frequency, Hz
-    parameter_gt tracked_freq;
-    uint32_t delay_integer;
-    ctrl_gt delay_fraction;
+    parameter_gt tracked_freq; //!< Tracked frequency.
+    uint32_t delay_integer; //!< Delay integer.
+    ctrl_gt delay_fraction; //!< Delay fraction.
 
     // Output Limits
     ctrl_gt out_max; //!< Maximum output limit for anti-windup.
@@ -61,19 +61,21 @@ typedef struct _tag_repetitive_controller_t
 /* Inline Helper Functions                                                   */
 /*---------------------------------------------------------------------------*/
 
-/**
- * @brief Macro to calculate the absolute minimum required buffer capacity.
- * @details Adds a margin of 10 elements to prevent index boundary overflow 
- * during extreme frequency deviations and phase lead calculations.
- * @param fs System sampling frequency (Hz).
- * @param f_min Minimum expected grid/fundamental frequency (Hz).
- */
 #ifndef CTL_RC_CALC_MIN_CAPACITY
+/**
+ * @brief Size the repetitive-control delay line with a ten-sample indexing margin.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] f_min Minimum tracked fundamental frequency in Hz, strictly positive.
+ * @return Whole samples in the longest period plus ten extra elements.
+ */
 #define CTL_RC_CALC_MIN_CAPACITY(fs, f_min) ((uint32_t)((fs) / (f_min)) + 10U)
 #endif // CTL_RC_CALC_MIN_CAPACITY
 
 /**
  * @brief Fast circular buffer index wrapping for ctl_rc_t.
+ * @param[in] index Zero-based element index.
+ * @param[in] capacity Storage capacity in sample elements.
+ * @return Ctl repetitive controller wrap index result.
  */
 GMP_STATIC_INLINE uint32_t _ctl_rc_wrap_index(int32_t index, uint32_t capacity)
 {
@@ -108,6 +110,7 @@ void ctl_init_rc(ctl_rc_t* obj, ctrl_gt* buffer, uint32_t capacity, parameter_gt
 
 /**
  * @brief Clears the internal states and memory buffer of the RC.
+ * @param[in,out] obj Repetitive controller instance.
  */
 GMP_STATIC_INLINE void ctl_clear_rc(ctl_rc_t* obj)
 {
@@ -127,6 +130,9 @@ GMP_STATIC_INLINE void ctl_clear_rc(ctl_rc_t* obj)
 
 /**
  * @brief Executes one step of the Constant-Q Repetitive Controller.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] error Signed difference between reference and feedback.
+ * @return Repetitive compensation for this sample.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_rc(ctl_rc_t* obj, ctrl_gt error)
 {
@@ -192,23 +198,47 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_rc(ctl_rc_t* obj, ctrl_gt error)
     return obj->output;
 }
 
+/**
+ * @brief Enable the repetitive controller integrating.
+ * @param[in,out] obj Repetitive controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_rc_integrating(ctl_rc_t* obj)
 {
     obj->flag_enable_rc_integrating = 1;
 }
+/**
+ * @brief Disable the repetitive controller integrating.
+ * @param[in,out] obj Repetitive controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_rc_integrating(ctl_rc_t* obj)
 {
     obj->flag_enable_rc_integrating = 0;
 }
+/**
+ * @brief Read the repetitive controller output.
+ * @param[in] obj Repetitive controller instance.
+ * @return Repetitive controller output result.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_get_rc_output(ctl_rc_t* obj)
 {
     return obj->output;
 }
+/**
+ * @brief Set the repetitive controller saturation.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] out_min Lower clamp in output units.
+ * @param[in] out_max Upper clamp in output units.
+ */
 GMP_STATIC_INLINE void ctl_set_rc_saturation(ctl_rc_t* obj, ctrl_gt out_min, ctrl_gt out_max)
 {
     obj->out_min = out_min;
     obj->out_max = out_max;
 }
+/**
+ * @brief Set the repetitive controller frequency.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] measured_freq Measured fundamental frequency in Hz.
+ */
 GMP_STATIC_INLINE void ctl_set_rc_frequency(ctl_rc_t* obj, parameter_gt measured_freq)
 {
     parameter_gt n_real;
@@ -224,15 +254,17 @@ GMP_STATIC_INLINE void ctl_set_rc_frequency(ctl_rc_t* obj, parameter_gt measured
     obj->delay_fraction = real2ctrl(n_real - (parameter_gt)n_int);
 }
 
+/**
+ * @brief Set the repetitive controller fs.
+ * @param[in,out] obj Repetitive controller instance.
+ * @param[in] fs Control update rate in Hz.
+ */
 GMP_STATIC_INLINE void ctl_set_rc_fs(ctl_rc_t* obj, parameter_gt fs)
 {
     obj->fs = fs;
     ctl_set_rc_frequency(obj, obj->tracked_freq);
 }
 
-/**
- * @}
- */ // end of repetitive_controller group
 
 #ifdef __cplusplus
 }

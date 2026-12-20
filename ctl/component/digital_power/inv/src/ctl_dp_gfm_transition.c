@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_gfm_transition.c
+ * @brief PLL-to-forming angle tracking and command blending.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/inv_gfm_transition.h>
 
+/**
+ * @brief Start in PLL tracking with zero forming weight and set the increment per control tick.
+ * @param[in,out] transition Angle-source selector, phase accumulator and ramp state.
+ * @param[in] init Control rate and nominal frequency in Hz, positive transfer duration in seconds.
+ */
 void ctl_init_inv_gfm_transition(inv_gfm_transition_t* transition,
                                  const inv_gfm_transition_init_t* init)
 {

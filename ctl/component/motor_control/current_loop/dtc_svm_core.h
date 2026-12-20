@@ -29,7 +29,7 @@ extern "C"
  * @brief Direct Torque Control with fixed switching frequency using SVM.
  * @details Directly controls stator flux magnitude and electromagnetic torque.
  * Includes a robust voltage-model flux observer with DC-drift compensation.
- * Operates entirely in Per-Unit (PU) space, completely eliminating trigonometric 
+ * Operates entirely in Per-Unit (PU) space, completely eliminating trigonometric
  * functions (atan2/sin/cos) from the real-time execution path.
  * @{
  */
@@ -97,7 +97,7 @@ typedef struct _tag_dtc_svm_ctrl
     ctl_vector2_t vab_out;  //!< Output voltage in stationary frame (alpha-beta) to feed SVPWM.
 
     // --- Flags ---
-    fast_gt flag_enable; //!< Enable switch.
+    fast_gt flag_enable; //!< Nonzero enables torque and flux control.
 
 } dtc_svm_ctrl_t;
 
@@ -105,12 +105,25 @@ typedef struct _tag_dtc_svm_ctrl
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Initialize the DTC SVM.
+ * @param[out] mc DTC SVM controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_dtc_svm(dtc_svm_ctrl_t* mc, const dtc_svm_init_t* init);
 
+/**
+ * @brief Enable the DTC SVM.
+ * @param[in,out] mc DTC SVM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_dtc_svm(dtc_svm_ctrl_t* mc)
 {
     mc->flag_enable = 1;
 }
+/**
+ * @brief Disable the DTC SVM.
+ * @param[in,out] mc DTC SVM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_dtc_svm(dtc_svm_ctrl_t* mc)
 {
     mc->flag_enable = 0;
@@ -120,6 +133,9 @@ GMP_STATIC_INLINE void ctl_disable_dtc_svm(dtc_svm_ctrl_t* mc)
 
 /**
  * @brief Sets the torque and flux references.
+ * @param[in,out] mc DTC SVM controller instance.
+ * @param[in] torque_ref Electromagnetic torque command in p.u.
+ * @param[in] flux_ref Stator flux magnitude command in p.u.
  */
 GMP_STATIC_INLINE void ctl_set_dtc_svm_ref(dtc_svm_ctrl_t* mc, ctrl_gt torque_ref, ctrl_gt flux_ref)
 {
@@ -129,8 +145,9 @@ GMP_STATIC_INLINE void ctl_set_dtc_svm_ref(dtc_svm_ctrl_t* mc, ctrl_gt torque_re
 
 /**
  * @brief Executes one step of the DTC-SVM Controller.
- * @details Executed entirely in PU space. Uses the previous voltage command 
+ * @details Executed entirely in PU space. Uses the previous voltage command
  * for the flux observer (Delay compensation).
+ * @param[in,out] mc DTC SVM controller instance.
  */
 GMP_STATIC_INLINE void ctl_step_dtc_svm(dtc_svm_ctrl_t* mc)
 {

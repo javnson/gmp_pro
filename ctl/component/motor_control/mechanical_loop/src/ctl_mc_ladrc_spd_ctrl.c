@@ -1,29 +1,29 @@
 /**
- * @file motion_init.c
+ * @file ctl_mc_ladrc_spd_ctrl.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief 
+ * @brief
  * @version 0.1
  * @date 2024-09-30
- * 
+ *
  * @copyright Copyright GMP(c) 2024
- * 
+ *
  */
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/mechanical_loop/ladrc_spd_ctrl.h>
 
-/**
- * @brief Auto-tunes and Initializes the LADRC Speed Controller.
- * * @details
- * **Per-Unit Gain Calculation ($b_{0\_pu}$):**
- * The physical plant is modeled as: $J \dot{\omega} = K_t I_q + T_L$
- * In standard 1st-order form: $\dot{\omega} = \frac{K_t}{J} I_q + f$  => $b_{0\_phy} = \frac{K_t}{J}$
+/*
+ * Auto-tunes and Initializes the LADRC Speed Controller.
+ * @details
+ * **Per-Unit Gain Calculation (@f$b_{0\_pu}@f$):**
+ * The physical plant is modeled as: @f$J \dot{\omega} = K_t I_q + T_L@f$
+ * In standard 1st-order form: @f$\dot{\omega} = \frac{K_t}{J} I_q + f@f$  => @f$b_{0\_phy} = \frac{K_t}{J}@f$
  * * To operate strictly in PU domain:
- * $\dot{\omega}_{pu} \cdot \Omega_{base} = b_{0\_phy} \cdot (I_{pu} \cdot I_{base}) + f$
- * $\dot{\omega}_{pu} = \left( b_{0\_phy} \cdot \frac{I_{base}}{\Omega_{base}} \right) I_{pu} + f_{pu}$
+ * @f$\dot{\omega}_{pu} \cdot \Omega_{base} = b_{0\_phy} \cdot (I_{pu} \cdot I_{base}) + f@f$
+ * @f$\dot{\omega}_{pu} = \left( b_{0\_phy} \cdot \frac{I_{base}}{\Omega_{base}} \right) I_{pu} + f_{pu}@f$
  * * Thus, the PU system gain is:
- * $$ b_{0\_pu} = \frac{K_t}{J} \cdot \frac{I_{base}}{\Omega_{base}} $$
+ * @f[ b_{0\_pu} = \frac{K_t}{J} \cdot \frac{I_{base}}{\Omega_{base}} @f]
  */
 void ctl_autotuning_ladrc_spd_ctrl(ctl_ladrc_spd_init_t* init, ctl_ladrc_spd_ctrl_t* ctrl)
 {

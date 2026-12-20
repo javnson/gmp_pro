@@ -2,11 +2,11 @@
  * @file pmsm_fo.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implements the State-Feedback Flux Observer (FO) for PMSM.
- * @details This module utilizes standard PID controllers acting as Extended 
- * State Observers (ESO) to directly estimate the Back-EMF. By employing a 
- * linear state-feedback tracking law, it eliminates the need for low-pass 
- * filtering on the EMF, achieving naturally zero-phase-lag estimation. It 
- * strictly adheres to the Per-Unit (PU) normalization and scale factor (sf_) 
+ * @details This module utilizes standard PID controllers acting as Extended
+ * State Observers (ESO) to directly estimate the Back-EMF. By employing a
+ * linear state-feedback tracking law, it eliminates the need for low-pass
+ * filtering on the EMF, achieving naturally zero-phase-lag estimation. It
+ * strictly adheres to the Per-Unit (PU) normalization and scale factor (sf_)
  * naming conventions.
  * @version 1.2
  * @date 2024-10-02
@@ -63,7 +63,7 @@ extern "C"
 
 /**
  * @brief Raw initialization structure for the State-Feedback Flux Observer.
- * @details Used when supplying bare physical parameters directly rather than 
+ * @details Used when supplying bare physical parameters directly rather than
  * using the high-level Consultant objects.
  */
 typedef struct _tag_pmsm_fo_init_t
@@ -95,7 +95,7 @@ typedef struct _tag_pmsm_fo_init_t
 
 /**
  * @brief Main state structure for the PMSM FO controller.
- * @details Encapsulates all state variables, PID trackers, pre-calculated constants, 
+ * @details Encapsulates all state variables, PID trackers, pre-calculated constants,
  * scale factors, and safety mechanisms required for the observer.
  */
 typedef struct _tag_pmsm_fo_t
@@ -138,23 +138,23 @@ typedef struct _tag_pmsm_fo_t
 
 /**
  * @brief Core initialization function using the bare physical parameters.
- * @param[out] fo   Pointer to the FO instance to be initialized.
- * @param[in]  init Pointer to the raw initialization structure.
+ * @param[out] fo Pointer to the FO instance to be initialized.
+ * @param[in] init Pointer to the raw initialization structure.
  */
 void ctl_init_pmsm_fo(ctl_pmsm_fo_t* fo, const ctl_pmsm_fo_init_t* init);
 
 /**
  * @brief Advanced initialization function utilizing the Consultant models.
- * @details Automatically calculates the optimal state-feedback PI gains based on 
- * the target observer bandwidth using Luenberger pole placement, eliminating 
+ * @details Automatically calculates the optimal state-feedback PI gains based on
+ * the target observer bandwidth using Luenberger pole placement, eliminating
  * complex manual tuning.
- * @param[out] fo            Pointer to the FO instance.
- * @param[in]  motor         Pointer to the PMSM physical model consultant.
- * @param[in]  pu            Pointer to the Per-Unit base model consultant.
- * @param[in]  fs            Controller execution frequency (Hz).
- * @param[in]  obs_bw_hz     Target tracking bandwidth for the State-Feedback observer (Hz).
- * @param[in]  ato_bw_hz     Target tracking bandwidth for the ATO/PLL (Hz).
- * @param[in]  fault_time_ms Divergence confirmation debounce time (ms).
+ * @param[out] fo Pointer to the FO instance.
+ * @param[in] motor Pointer to the PMSM physical model consultant.
+ * @param[in] pu Pointer to the Per-Unit base model consultant.
+ * @param[in] fs Controller execution frequency (Hz).
+ * @param[in] obs_bw_hz Target tracking bandwidth for the State-Feedback observer (Hz).
+ * @param[in] ato_bw_hz Target tracking bandwidth for the ATO/PLL (Hz).
+ * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
  */
 void ctl_init_pmsm_fo_consultant(ctl_pmsm_fo_t* fo, const ctl_consultant_pmsm_t* motor,
                                  const ctl_consultant_pu_pmsm_t* pu, parameter_gt fs, parameter_gt obs_bw_hz,
@@ -162,7 +162,7 @@ void ctl_init_pmsm_fo_consultant(ctl_pmsm_fo_t* fo, const ctl_consultant_pmsm_t*
 
 /**
  * @brief Safely clears all history states, integrators, and health flags.
- * @details Does not alter the enable/disable state. Ensures a bumpless restart 
+ * @details Does not alter the enable/disable state. Ensures a bumpless restart
  * when switching from closed-loop sensor mode to sensorless mode.
  * @param[in,out] fo Pointer to the FO instance.
  */
@@ -201,14 +201,14 @@ GMP_STATIC_INLINE void ctl_disable_pmsm_fo(ctl_pmsm_fo_t* fo)
 
 /**
  * @brief Executes one high-frequency step of the State-Feedback Flux Observer.
- * @details Solves the physics-accurate difference equations, applies the PI 
- * state-feedback tracking law to estimate Back-EMF, assesses tracking health, 
+ * @details Solves the physics-accurate difference equations, applies the PI
+ * state-feedback tracking law to estimate Back-EMF, assesses tracking health,
  * and updates the Angle Tracking Observer (ATO).
- * @param[in,out] fo      Pointer to the FO instance.
- * @param[in]     v_alpha Applied alpha-axis stator voltage (PU).
- * @param[in]     v_beta  Applied beta-axis stator voltage (PU).
- * @param[in]     i_alpha Measured alpha-axis stator current (PU).
- * @param[in]     i_beta  Measured beta-axis stator current (PU).
+ * @param[in,out] fo Pointer to the FO instance.
+ * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
+ * @param[in] v_beta Applied beta-axis stator voltage (PU).
+ * @param[in] i_alpha Measured alpha-axis stator current (PU).
+ * @param[in] i_beta Measured beta-axis stator current (PU).
  */
 GMP_STATIC_INLINE void ctl_step_pmsm_fo(ctl_pmsm_fo_t* fo, ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_alpha,
                                         ctrl_gt i_beta)
@@ -303,9 +303,6 @@ GMP_STATIC_INLINE void ctl_step_pmsm_fo(ctl_pmsm_fo_t* fo, ctrl_gt v_alpha, ctrl
     fo->pos_out.elec_position = fo->ato_pll.elec_angle_pu; // Already modulo'd inside ATO
     fo->spd_out.speed = fo->ato_pll.elec_speed_pu;
 }
-/**
- * @}
- */
 
 #ifdef __cplusplus
 }

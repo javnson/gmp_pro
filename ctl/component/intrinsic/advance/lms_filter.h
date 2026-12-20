@@ -14,7 +14,6 @@
 
 #include <ctl/math_block/gmp_math.h>
 #include <stdint.h>
-#include <stdlib.h> // Required for malloc and free
 
 #ifdef __cplusplus
 extern "C"
@@ -55,19 +54,20 @@ typedef struct _tag_lms_filter_t
 
 /**
  * @brief Initializes the LMS adaptive filter.
- * @details This function allocates memory for the filter's weights and data buffer.
- * The user is responsible for calling ctl_destroy_lms_filter to free this memory.
+ * @details Both arrays are owned by the caller and must outlive the active filter.
+ * @param[out] external_weights Storage for order coefficients.
+ * @param[out] external_buffer Storage for order history samples.
  * @param[out] lms Pointer to the LMS filter instance.
  * @param[in] order The number of filter taps (coefficients).
  * @param[in] mu The step-size (learning rate). Must be chosen carefully to ensure stability.
- * @return fast_gt Returns 1 on success (memory allocated), 0 on failure.
+ * @return fast_gt Returns 1 after initialization.
  */
 fast_gt ctl_init_lms_filter(ctl_lms_filter_t* lms, uint32_t order, parameter_gt mu,
                             ctrl_gt* external_weights,
                             ctrl_gt* external_buffer);
 
 /**
- * @brief Frees the memory allocated for the LMS filter.
+ * @brief Detaches both caller-owned arrays. Reinitialize before the next step.
  * @param[in,out] lms Pointer to the LMS filter instance.
  */
 void ctl_destroy_lms_filter(ctl_lms_filter_t* lms);

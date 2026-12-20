@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_gfl_pq_droop_ctrl.c
+ * @brief Frequency and voltage droop for grid-following power dispatch.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/gfl_pq_droop_ctrl.h>
 
+/**
+ * @brief Configure and clear the frequency and voltage filters for P/Q droop.
+ * @param[in,out] droop Droop-loop state for one converter.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_gfl_pq_droop(gfl_pq_droop_ctrl_t* droop,
                            const gfl_pq_droop_init_t* init)
 {

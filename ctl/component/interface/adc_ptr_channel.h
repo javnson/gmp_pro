@@ -32,7 +32,7 @@ extern "C"
  * @details This implementation is an alternative to `adc_channel.h` and is useful
  * when raw ADC values are stored in a contiguous memory block (like a DMA buffer),
  * as it avoids copying data for each processing step.
- * 
+ *
  * This module converts a raw ADC value, accessed via a pointer, into a calibrated control value.
  * @f[
  * \text{value} = \text{gain} \cdot (\text{raw}_{\text{scaled}} - \text{bias})
@@ -75,7 +75,7 @@ typedef struct _tag_ptr_adc_channel_t
 
 #if defined CTRL_GT_IS_FIXED
     fast_gt shift_index; /**< The bit-shift required to convert the raw value to the target IQ format. */
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     ctrl_gt per_unit_base; /**< The base value for converting the raw integer to a per-unit float. */
 #endif
 
@@ -83,14 +83,23 @@ typedef struct _tag_ptr_adc_channel_t
     ctrl_gt gain; /**< The gain of the ADC data. Negative gain is permitted. */
 } ptr_adc_channel_t;
 
+/**
+ * @brief Bind one ADC result register and compute its normalization scale.
+ * @param[out] adc Ptr ADC channel instance.
+ * @param[in] adc_target Borrowed storage for one consecutive ADC result code. Keep valid across sampling calls.
+ * @param[in] gain Gain applied after removing the normalized input bias.
+ * @param[in] bias Zero-input ADC code divided by 2 raised to the converter resolution.
+ * @param[in] resolution Converter resolution in bits.
+ * @param[in] iqn Number of fractional bits for a fixed-point target.
+ */
 void ctl_init_ptr_adc_channel(ptr_adc_channel_t* adc, adc_gt* adc_target, ctrl_gt gain, ctrl_gt bias,
                               fast_gt resolution, fast_gt iqn);
 
 /**
  * @brief Processes the raw ADC input (via pointer) and computes the final scaled value.
  * @details This function must be called every control cycle to update the value.
- * @param adc_obj Pointer to the pointer-based ADC channel object.
- * @return The final, calibrated ADC value.
+ * @param[in,out] adc_obj Pointer to the pointer-based ADC channel object.
+ * @return Gain times the difference between the normalized code and input bias.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ptr_adc_channel(ptr_adc_channel_t* adc_obj)
 {
@@ -103,11 +112,11 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ptr_adc_channel(ptr_adc_channel_t* adc_obj)
 #if defined CTRL_GT_IS_FIXED
     // For fixed-point, shift the raw data to the correct IQ format.
     raw_data = raw << adc_obj->shift_index;
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     // For floating-point, scale the raw data to a per-unit value.
     raw_data = (ctrl_gt)raw * adc_obj->per_unit_base;
 #else
-#error "The system does not specify ctrl_gt is float or fixed. You should define CTRL_GT_IS_FLOAT or CTRL_GT_IS_FIXED."
+#error "Expected a float, double or fixed-point ctrl_gt configuration."
 #endif // CTRL_GT_IS_XXX
 
     ctrl_gt raw_without_bias = raw_data - adc_obj->bias;
@@ -118,8 +127,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ptr_adc_channel(ptr_adc_channel_t* adc_obj)
 
 /**
  * @brief Gets the most recently calculated ADC value.
- * @param adc Pointer to the ADC channel object.
- * @return The last computed ADC value.
+ * @param[in] adc Pointer to the ADC channel object.
+ * @return Most recent calibrated sample retained by the control port.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ptr_adc_data(ptr_adc_channel_t* adc)
 {
@@ -128,8 +137,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_ptr_adc_data(ptr_adc_channel_t* adc)
 
 /**
  * @brief Sets the bias for the ADC channel.
- * @param adc Pointer to the ADC channel object.
- * @param bias The new bias value to set.
+ * @param[in,out] adc Pointer to the ADC channel object.
+ * @param[in] bias Zero-input ADC offset as a fraction of full scale.
  */
 GMP_STATIC_INLINE void ctl_set_ptr_adc_channel_bias(ptr_adc_channel_t* adc, ctrl_gt bias)
 {
@@ -138,7 +147,7 @@ GMP_STATIC_INLINE void ctl_set_ptr_adc_channel_bias(ptr_adc_channel_t* adc, ctrl
 
 /**
  * @brief Gets the current bias of the ADC channel.
- * @param adc Pointer to the ADC channel object.
+ * @param[in] adc Pointer to the ADC channel object.
  * @return The current bias value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ptr_adc_channel_bias(ptr_adc_channel_t* adc)
@@ -148,7 +157,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_ptr_adc_channel_bias(ptr_adc_channel_t* adc)
 
 /**
  * @brief Gets a pointer to the control port interface of the ADC channel.
- * @param adc Pointer to the ADC channel object.
+ * @param[in] adc Pointer to the ADC channel object.
  * @return Pointer to the `adc_ift` control port.
  */
 GMP_STATIC_INLINE adc_ift* ctl_get_ptr_adc_channel_ctrl_port(ptr_adc_channel_t* adc)
@@ -184,7 +193,7 @@ typedef struct _tag_adc_ptr_dual_channel_t
 
 #if defined CTRL_GT_IS_FIXED
     fast_gt shift_index; /**< The bit-shift required to convert raw values to the target IQ format. */
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     ctrl_gt per_unit_base; /**< The base value for converting raw integers to per-unit floats. */
 #endif
 
@@ -192,12 +201,21 @@ typedef struct _tag_adc_ptr_dual_channel_t
     ctrl_gt gain[2]; /**< The gain of the ADC data for each channel. */
 } dual_ptr_adc_channel_t;
 
+/**
+ * @brief Bind two consecutive ADC results and initialize both channel scales.
+ * @param[out] adc Dual ptr ADC channel instance.
+ * @param[in] adc_target Borrowed storage for two consecutive ADC result codes. Keep valid across sampling calls.
+ * @param[in] gain Gain applied after removing the normalized input bias.
+ * @param[in] bias Zero-input ADC code divided by 2 raised to the converter resolution.
+ * @param[in] resolution Converter resolution in bits.
+ * @param[in] iqn Number of fractional bits for a fixed-point target.
+ */
 void ctl_init_dual_ptr_adc_channel(dual_ptr_adc_channel_t* adc, adc_gt* adc_target, ctrl_gt gain, ctrl_gt bias,
                                    fast_gt resolution, fast_gt iqn);
 
 /**
  * @brief Processes the raw inputs for both ADC channels from the pointer source.
- * @param adc_obj Pointer to the dual pointer-based ADC channel object.
+ * @param[in,out] adc_obj Pointer to the dual pointer-based ADC channel object.
  */
 GMP_STATIC_INLINE void ctl_step_dual_ptr_adc_channel(dual_ptr_adc_channel_t* adc_obj)
 {
@@ -210,10 +228,10 @@ GMP_STATIC_INLINE void ctl_step_dual_ptr_adc_channel(dual_ptr_adc_channel_t* adc
         ctrl_gt raw_data;
 #if defined CTRL_GT_IS_FIXED
         raw_data = adc_obj->raw[i] << adc_obj->shift_index;
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
         raw_data = (ctrl_gt)adc_obj->raw[i] * adc_obj->per_unit_base;
 #else
-#error "The system does not specify ctrl_gt is float or fixed. You should define CTRL_GT_IS_FLOAT or CTRL_GT_IS_FIXED."
+#error "Expected a float, double or fixed-point ctrl_gt configuration."
 #endif // CTRL_GT_IS_XXX
 
         ctrl_gt raw_without_bias = raw_data - adc_obj->bias[i];
@@ -223,9 +241,9 @@ GMP_STATIC_INLINE void ctl_step_dual_ptr_adc_channel(dual_ptr_adc_channel_t* adc
 
 /**
  * @brief Gets the processed data from both channels.
- * @param adc Pointer to the dual ADC channel object.
- * @param dat1 Pointer to store the value of channel 1.
- * @param dat2 Pointer to store the value of channel 2.
+ * @param[in] adc Pointer to the dual ADC channel object.
+ * @param[out] dat1 Pointer to store the value of channel 1.
+ * @param[out] dat2 Pointer to store the value of channel 2.
  */
 GMP_STATIC_INLINE void ctl_get_dual_ptr_adc_channel(dual_ptr_adc_channel_t* adc, ctrl_gt* dat1, ctrl_gt* dat2)
 {
@@ -235,7 +253,7 @@ GMP_STATIC_INLINE void ctl_get_dual_ptr_adc_channel(dual_ptr_adc_channel_t* adc,
 
 /**
  * @brief Gets the processed data from channel 1.
- * @param adc Pointer to the dual ADC channel object.
+ * @param[in] adc Pointer to the dual ADC channel object.
  * @return The processed value of channel 1.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel1(dual_ptr_adc_channel_t* adc)
@@ -245,7 +263,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel1(dual_ptr_adc_channel_t* 
 
 /**
  * @brief Gets the processed data from channel 2.
- * @param adc Pointer to the dual ADC channel object.
+ * @param[in] adc Pointer to the dual ADC channel object.
  * @return The processed value of channel 2.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel2(dual_ptr_adc_channel_t* adc)
@@ -255,7 +273,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel2(dual_ptr_adc_channel_t* 
 
 /**
  * @brief Calculates the differential value between the two channels (ch1 - ch2).
- * @param adc Pointer to the dual ADC channel object.
+ * @param[in] adc Pointer to the dual ADC channel object.
  * @return The result of `channel_1 - channel_2`.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel_diff(dual_ptr_adc_channel_t* adc)
@@ -265,7 +283,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel_diff(dual_ptr_adc_channel
 
 /**
  * @brief Calculates the common-mode value of the two channels ((ch1 + ch2) / 2).
- * @param adc Pointer to the dual ADC channel object.
+ * @param[in] adc Pointer to the dual ADC channel object.
  * @return The result of `(channel_1 + channel_2) / 2`.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel_comm(dual_ptr_adc_channel_t* adc)
@@ -275,8 +293,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_dual_ptr_adc_channel_comm(dual_ptr_adc_channel
 
 /**
  * @brief Gets the processed data from both channels as a 2D vector.
- * @param adc Pointer to the dual ADC channel object.
- * @param vector Pointer to a `ctl_vector2_t` to store the result.
+ * @param[in] adc Pointer to the dual ADC channel object.
+ * @param[out] vector Pointer to a `ctl_vector2_t` to store the result.
  */
 GMP_STATIC_INLINE void ctl_get_dual_ptr_adc_channel_via_vector2(dual_ptr_adc_channel_t* adc, ctl_vector2_t* vector)
 {
@@ -286,7 +304,7 @@ GMP_STATIC_INLINE void ctl_get_dual_ptr_adc_channel_via_vector2(dual_ptr_adc_cha
 
 /**
  * @brief Gets a pointer to the control port interface of the dual ADC channel.
- * @param adc Pointer to the dual ADC channel object.
+ * @param[in] adc Pointer to the dual ADC channel object.
  * @return Pointer to the `dual_adc_ift` control port.
  */
 GMP_STATIC_INLINE dual_adc_ift* ctl_get_dual_ptr_adc_channel_ctrl_port(dual_ptr_adc_channel_t* adc)
@@ -322,7 +340,7 @@ typedef struct _tag_tri_ptr_adc_channel_t
 
 #if defined CTRL_GT_IS_FIXED
     fast_gt shift_index; /**< The bit-shift required to convert raw values to the target IQ format. */
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
     ctrl_gt per_unit_base; /**< The base value for converting raw integers to per-unit floats. */
 #endif
 
@@ -330,12 +348,21 @@ typedef struct _tag_tri_ptr_adc_channel_t
     ctrl_gt gain[3]; /**< The gain of the ADC data for each channel. */
 } tri_ptr_adc_channel_t;
 
+/**
+ * @brief Bind three consecutive ADC results and initialize the channel scales.
+ * @param[out] adc Tri ptr ADC channel instance.
+ * @param[in] adc_target Borrowed storage for three consecutive ADC result codes. Keep valid across sampling calls.
+ * @param[in] gain Gain applied after removing the normalized input bias.
+ * @param[in] bias Zero-input ADC code divided by 2 raised to the converter resolution.
+ * @param[in] resolution Converter resolution in bits.
+ * @param[in] iqn Number of fractional bits for a fixed-point target.
+ */
 void ctl_init_tri_ptr_adc_channel(tri_ptr_adc_channel_t* adc, adc_gt* adc_target, ctrl_gt gain, ctrl_gt bias,
                                   fast_gt resolution, fast_gt iqn);
 
 /**
  * @brief Processes the raw inputs for all three ADC channels from the pointer source.
- * @param adc_obj Pointer to the triple pointer-based ADC channel object.
+ * @param[in,out] adc_obj Pointer to the triple pointer-based ADC channel object.
  */
 GMP_STATIC_INLINE void ctl_step_tri_ptr_adc_channel(tri_ptr_adc_channel_t* adc_obj)
 {
@@ -348,10 +375,10 @@ GMP_STATIC_INLINE void ctl_step_tri_ptr_adc_channel(tri_ptr_adc_channel_t* adc_o
         ctrl_gt raw_data;
 #if defined CTRL_GT_IS_FIXED
         raw_data = adc_obj->raw[i] << adc_obj->shift_index;
-#elif defined CTRL_GT_IS_FLOAT
+#elif defined(CTRL_GT_IS_FLOAT) || defined(CTRL_GT_IS_DOUBLE)
         raw_data = (ctrl_gt)adc_obj->raw[i] * adc_obj->per_unit_base;
 #else
-#error "The system does not specify ctrl_gt is float or fixed. You should define CTRL_GT_IS_FLOAT or CTRL_GT_IS_FIXED."
+#error "Expected a float, double or fixed-point ctrl_gt configuration."
 #endif // CTRL_GT_IS_XXX
 
         ctrl_gt raw_without_bias = raw_data - adc_obj->bias[i];
@@ -361,8 +388,8 @@ GMP_STATIC_INLINE void ctl_step_tri_ptr_adc_channel(tri_ptr_adc_channel_t* adc_o
 
 /**
  * @brief Gets the processed data from all three channels as a 3D vector.
- * @param adc Pointer to the triple ADC channel object.
- * @param vec Pointer to a `ctl_vector3_t` to store the result.
+ * @param[in] adc Pointer to the triple ADC channel object.
+ * @param[out] vec Pointer to a `ctl_vector3_t` to store the result.
  */
 GMP_STATIC_INLINE void ctl_get_tri_ptr_adc_channel_via_vector3(tri_ptr_adc_channel_t* adc, ctl_vector3_t* vec)
 {
@@ -373,9 +400,9 @@ GMP_STATIC_INLINE void ctl_get_tri_ptr_adc_channel_via_vector3(tri_ptr_adc_chann
 
 /**
  * @brief Sets the bias for a specific channel in the triple ADC object.
- * @param adc Pointer to the triple ADC channel object.
- * @param index The channel index (0, 1, or 2).
- * @param bias The new bias value to set.
+ * @param[in,out] adc Pointer to the triple ADC channel object.
+ * @param[in] index The channel index (0, 1, or 2).
+ * @param[in] bias Zero-input ADC offset as a fraction of full scale.
  */
 GMP_STATIC_INLINE void ctl_set_tri_ptr_adc_channel_bias(tri_ptr_adc_channel_t* adc, fast_gt index, ctrl_gt bias)
 {
@@ -385,9 +412,9 @@ GMP_STATIC_INLINE void ctl_set_tri_ptr_adc_channel_bias(tri_ptr_adc_channel_t* a
 
 /**
  * @brief Gets the bias of a specific channel.
- * @param adc Pointer to the triple ADC channel object.
- * @param index The channel index (0, 1, or 2).
- * @return The current bias value of the specified channel.
+ * @param[in] adc Pointer to the triple ADC channel object.
+ * @param[in] index The channel index (0, 1, or 2).
+ * @return Zero-input offset in full-scale p.u. for the selected channel.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_tri_ptr_adc_bias(tri_ptr_adc_channel_t* adc, fast_gt index)
 {
@@ -397,7 +424,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_tri_ptr_adc_bias(tri_ptr_adc_channel_t* adc, f
 
 /**
  * @brief Gets a pointer to the control port interface of the triple ADC channel.
- * @param adc Pointer to the triple ADC channel object.
+ * @param[in] adc Pointer to the triple ADC channel object.
  * @return Pointer to the `tri_adc_ift` control port.
  */
 GMP_STATIC_INLINE tri_adc_ift* ctl_get_tri_ptr_adc_channel_ctrl_port(tri_ptr_adc_channel_t* adc)

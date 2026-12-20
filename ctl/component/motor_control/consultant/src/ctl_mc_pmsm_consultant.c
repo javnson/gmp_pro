@@ -1,11 +1,16 @@
+/**
+ * @file ctl_mc_pmsm_consultant.c
+ * @brief Mc PMSM consultant implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/consultant/pmsm_consultant.h>
 
-/**
- * @brief Initializes and validates the PMSM physical model.
- * @details Derives critical operational constraints such as the characteristic 
+/*
+ * Initializes and validates the PMSM physical model.
+ * @details Derives critical operational constraints such as the characteristic
  * current, which dictates the infinite-speed field weakening capability.
  */
 void ctl_consultant_pmsm_init(ctl_consultant_pmsm_t* motor, uint32_t pp, parameter_gt rs, parameter_gt ld,

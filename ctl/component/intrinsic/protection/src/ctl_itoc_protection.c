@@ -1,3 +1,8 @@
+/**
+ * @file ctl_itoc_protection.c
+ * @brief Itoc protection implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////
@@ -8,7 +13,7 @@ void ctl_init_trip_protector(ctl_trip_protector_t* prot, const ctrl_gt* source, 
                              parameter_gt delay_ltd_ms, parameter_gt level_std, parameter_gt delay_std_ms,
                              parameter_gt level_inst, parameter_gt fs)
 {
-    gmp_ctl_assert(fs > 0.0f); // ·À´ô±£»¤
+    gmp_ctl_assert(fs > 0.0f); // é˜²å‘†ä¿æŠ¤
 
     prot->source = source;
 

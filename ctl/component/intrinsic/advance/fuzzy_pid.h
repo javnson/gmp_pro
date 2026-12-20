@@ -97,7 +97,11 @@ GMP_STATIC_INLINE void ctl_clear_fuzzy_pid(ctl_fuzzy_pid_t* fp)
 
 /**
  * @brief Executes one step of the fuzzy PID controller.
- * @details ¾­¹ý¼«ÖÂµÄ¶¨µãÓÅ»¯£¬ISR ÖÐÃ»ÓÐÈÎºÎ¸¡µã×ª»»ºÍ³ý·¨¡£
+ * @details ç»è¿‡æžè‡´çš„å®šç‚¹ä¼˜åŒ–ï¼ŒISR ä¸­æ²¡æœ‰ä»»ä½•æµ®ç‚¹è½¬æ¢å’Œé™¤æ³•ã€‚
+ * @param[in,out] fp Fuzzy PID instance.
+ * @param[in] target Reference for this control sample.
+ * @param[in] feedback Measured output on the same scale as the reference.
+ * @return Controller output after the fuzzy gain adjustment.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_fuzzy_pid(ctl_fuzzy_pid_t* fp, ctrl_gt target, ctrl_gt feedback)
 {
@@ -106,7 +110,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_fuzzy_pid(ctl_fuzzy_pid_t* fp, ctrl_gt target
     ctrl_gt error_change = error - fp->last_error;
     fp->last_error = error;
 
-    // 2. Quantize inputs for the fuzzy LUTs (´¿¶¨µã³Ë·¨)
+    // 2. Quantize inputs for the fuzzy LUTs (çº¯å®šç‚¹ä¹˜æ³•)
     ctrl_gt e_quantized = ctl_mul(error, fp->e_q_factor);
     ctrl_gt ec_quantized = ctl_mul(error_change, fp->ec_q_factor);
 
@@ -134,7 +138,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_fuzzy_pid(ctl_fuzzy_pid_t* fp, ctrl_gt target
     if (fp->pid.kd < zero_ctrl)
         fp->pid.kd = zero_ctrl;
 
-    // 5. Execute the underlying Parallel PID controller! (±ØÐëÓÃ par ¶ø·Ç ser)
+    // 5. Execute the underlying Parallel PID controller! (å¿…é¡»ç”¨ par è€Œéž ser)
     return ctl_step_pid_par(&fp->pid, error);
 }
 

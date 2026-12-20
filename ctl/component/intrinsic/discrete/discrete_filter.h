@@ -69,14 +69,10 @@ typedef struct _tag_low_pass_filter_t
 void ctl_init_lp_filter(ctl_low_pass_filter_t* lpf, parameter_gt fs, parameter_gt fc);
 
 /**
- * @brief Helper function to calculate the filter coefficient 'a'.
- * @details This calculates the approximate coefficient using @f$ a \approx \omega_c T_s = 2\pi f_c / f_s @f$.
- * @param fs Sample frequency (Hz).
- * @param fc Cutoff frequency (Hz).
- * @return ctrl_gt The calculated filter coefficient.
- */
-/**
  * @brief Helper function to calculate the filter coefficient 'a' with safety clamping.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] fc Cutoff frequency in Hz.
+ * @return Clamped discrete pole coefficient computed from 2*pi*fc/fs.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_helper_lp_filter(parameter_gt fs, parameter_gt fc)
 {
@@ -95,8 +91,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_helper_lp_filter(parameter_gt fs, parameter_gt fc)
 
 /**
  * @brief Calculates the approximate phase lag introduced by the filter at a given frequency.
- * @param fc Filter cutoff frequency (Hz).
- * @param finput Input signal frequency (Hz).
+ * @param[in] fc Filter cutoff frequency (Hz).
+ * @param[in] finput Input signal frequency (Hz).
  * @return parameter_gt The phase lag in radians.
  */
 GMP_STATIC_INLINE parameter_gt ctl_helper_get_lp_filter_lag_phase(parameter_gt fc, parameter_gt finput)
@@ -145,7 +141,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_lowpass_filter_result(ctl_low_pass_filter_t* l
  * @brief A first-order infinite impulse response (IIR) general filter.
  * @details This module implements a standard first-order filter. The specific
  * filter type is determined by the coefficients calculated in the initializers.
- * The Z-domain transfer function is: 
+ * The Z-domain transfer function is:
  * @f[ H(z) = (b0 + b1*z^-1) / (1 + a1*z^-1) @f]
  */
 typedef struct _tag_filter_IIR1_t
@@ -212,10 +208,10 @@ void ctl_init_filter_iir1_apf(ctl_filter_IIR1_t* obj, parameter_gt fs, parameter
 
 /**
  * @brief Initializes the 1st-order IIR filter as a simple first-order lag (exponential smoothing) filter.
- * @details This initializer configures the IIR1 filter to emulate a standard discrete-time 
+ * @details This initializer configures the IIR1 filter to emulate a standard discrete-time
  * first-order low-pass filter with the transfer function: y[n] = a*x[n] + (1-a)*y[n-1].
- * Unlike the bilinear transform method, this approach does not introduce a transmission zero 
- * at the Nyquist frequency, making it highly robust for filtering high-frequency switching 
+ * Unlike the bilinear transform method, this approach does not introduce a transmission zero
+ * at the Nyquist frequency, making it highly robust for filtering high-frequency switching
  * signals such as hysteresis control outputs or PWM ripples.
  *
  * @param[out] obj Pointer to the IIR filter instance.

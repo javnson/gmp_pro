@@ -30,7 +30,7 @@ extern "C"
  *  The continuous-time transfer function is:
  * @f[ H(s) = \frac{(\tau_D + K_D)s + 1}{\tau_D s + 1} @f]
  * After discretization, it becomes a 1-Pole-1-Zero (1P1Z) filter.
- * 
+ *
  * @{
  */
 
@@ -52,7 +52,8 @@ extern "C"
  */
 typedef struct _tag_ctrl_lead_t
 {
-    ctrl_gt b0, b1;   //!< Numerator (zero) coefficients.
+    ctrl_gt b0; //!< Numerator (zero) coefficients. (b0)
+    ctrl_gt b1; //!< Numerator (zero) coefficients. (b1)
     ctrl_gt a1;       //!< Denominator (pole) coefficient.
     ctrl_gt input_1;  //!< Previous input, e(n-1).
     ctrl_gt output_1; //!< Previous output, u(n-1).
@@ -128,7 +129,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_lead(ctrl_lead_t* obj, ctrl_gt input)
  */
 typedef struct _tag_ctrl_lag_t
 {
-    ctrl_gt b0, b1;   //!< Numerator (zero) coefficients.
+    ctrl_gt b0; //!< Numerator (zero) coefficients. (b0)
+    ctrl_gt b1; //!< Numerator (zero) coefficients. (b1)
     ctrl_gt a1;       //!< Denominator (pole) coefficient.
     ctrl_gt input_1;  //!< Previous input, e(n-1).
     ctrl_gt output_1; //!< Previous output, u(n-1).

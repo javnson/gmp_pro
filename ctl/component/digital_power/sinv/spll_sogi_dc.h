@@ -1,5 +1,5 @@
 /**
- * @file spll.h
+ * @file spll_sogi_dc.h
  * @author javnson (javnson@zju.edu.cn)
  * @brief Implements a Single-Phase Phase-Locked Loop (SPLL) using a Second-Order Generalized Integrator (SOGI).
  * @version 1.05
@@ -41,18 +41,18 @@ typedef struct _tag_single_phase_dc_pll
 {
     /*-- Outputs --*/
     ctrl_gt frequency;    /**< Estimated grid frequency in per-unit (1.0 = nominal frequency). */
-    ctrl_gt theta;        /**< Estimated grid phase angle in per-unit (0 to 1.0 represents 0 to 2*pi). */
-    ctl_vector2_t phasor; /**< Output phasor containing sin(theta) and cos(theta). */
-    ctrl_gt v_mag;        /**< Estimated Grid Voltage Amplitude (Peak Value). */
-    ctrl_gt v_dc_est;     /**< [NEW] Estimated Grid Voltage DC Offset. */
+    ctrl_gt theta;        /**< Electrical phase in turns, 1.0 == 2*pi rad. */
+    ctl_vector2_t phasor; /**< Sine and cosine evaluated before advancing the phase. */
+    ctrl_gt v_mag;        /**< Signed d-axis voltage in p.u., equal to the peak estimate at lock. */
+    ctrl_gt v_dc_est;     /**< DC offset estimated by the SOGI in p.u. voltage. */
 
     /*-- Internal Variables --*/
-    ctl_vector2_t uab;  /**< Alpha-Beta voltage (SOGI output). */
-    ctl_vector2_t udq;  /**< The input voltage transformed into the d-q rotating frame. */
-    ctrl_gt freq_error; /**< The frequency error term from the loop filter (PI controller output). */
+    ctl_vector2_t uab;  /**< SOGI quadrature voltage components in p.u. after alpha sign reversal. */
+    ctl_vector2_t udq;  /**< Rotating-frame voltage in p.u. at the previous electrical phase. */
+    ctrl_gt freq_error; /**< PI correction in p.u. of nominal grid frequency. */
 
     /*-- Parameters --*/
-    ctrl_gt freq_sf; /**< Scaling factor to convert per-unit frequency to per-step phase increment. */
+    ctrl_gt freq_sf; /**< Electrical turns per sample at nominal frequency, fg/fs. */
 
     /*-- Submodules --*/
     discrete_sogi_dc_t sogi_dc;      /**< The SOGI-DC based orthogonal signal generator. */
@@ -64,8 +64,8 @@ typedef struct _tag_single_phase_dc_pll
 /**
  * @brief Initializes the Single-Phase SOGI-DC PLL module.
  * @param[out] spll Pointer to the Single-Phase PLL instance.
- * @param[in] loop_kp Proportional gain (Kp) for the PLL's PI loop filter.
- * @param[in] loop_ki Integral time constant (s) for the PLL's PI loop filter.
+ * @param[in] loop_kp PI gain in p.u. frequency correction per p.u. quadrature voltage.
+ * @param[in] loop_ki Series PI integral gain in inverse seconds.
  * @param[in] k_sogi SOGI damping gain (typically 1.414).
  * @param[in] k_dc DC rejection gain (typically 0.5 - 1.0).
  * @param[in] fc_uq Cutoff frequency (Hz) for the q-axis low-pass filter.
@@ -78,6 +78,7 @@ void ctl_init_single_phase_dc_pll(ctl_single_phase_dc_pll* spll, parameter_gt lo
 
 /**
  * @brief Clears the internal states of the PLL.
+ * @param[in,out] spll SOGI-DC, low-pass, PI, electrical phase and frequency states.
  */
 GMP_STATIC_INLINE void ctl_clear_single_phase_dc_pll(ctl_single_phase_dc_pll* spll)
 {
@@ -97,9 +98,12 @@ GMP_STATIC_INLINE void ctl_clear_single_phase_dc_pll(ctl_single_phase_dc_pll* sp
 }
 
 /**
- * @brief Executes one step of the Single-Phase SOGI-DC PLL algorithm.
+ * @brief Update the single-phase PLL once per voltage sample at fs.
+ * @details The Park transform uses the phase at the start of the tick. The PI corrects frequency in p.u.
+ * of fg. The final angle advances by frequency times fg/fs in turns, 1.0 == 2*pi rad.
+ * The stored phasor still represents the start of the tick.
  * @param[in,out] spll Pointer to the Single-Phase PLL instance.
- * @param[in] ac_input The instantaneous value of the single-phase AC input signal.
+ * @param[in] ac_input Instantaneous terminal voltage in p.u. at the PLL sample rate.
  */
 GMP_STATIC_INLINE void ctl_step_single_phase_dc_pll(ctl_single_phase_dc_pll* spll, ctrl_gt ac_input)
 {
@@ -107,12 +111,7 @@ GMP_STATIC_INLINE void ctl_step_single_phase_dc_pll(ctl_single_phase_dc_pll* spl
     // This step removes DC from input and generates v_alpha, v_beta
     ctl_step_discrete_sogi_dc(&spll->sogi_dc, ac_input);
 
-    // Retrieve SOGI outputs
-    // Note: SOGI-DC Alpha is aligned with input (BandPass), Beta is lagging 90 (LowPass)
-    // Applying the same convention as standard PLL: Alpha -> -Alpha to align frames if necessary,
-    // or keep standard.
-    // Convention check: Park transform expects Vd aligned with V_alpha if theta=0.
-    // If we use standard: Vd = Valpha*cos + Vbeta*sin.
+    // Invert the in-phase SOGI output and keep the quadrature output for the Park convention.
     spll->uab.dat[phase_alpha] = -ctl_get_discrete_sogi_dc_alpha(&spll->sogi_dc);
     spll->uab.dat[phase_beta] = ctl_get_discrete_sogi_dc_beta(&spll->sogi_dc);
 
@@ -141,14 +140,14 @@ GMP_STATIC_INLINE void ctl_step_single_phase_dc_pll(ctl_single_phase_dc_pll* spl
     // 6. VCO (Frequency & Angle Update)
     spll->frequency = CTL_CTRL_CONST_1 + spll->freq_error;
 
-    // Integrate: theta += freq * (2pi * Ts_normalized)
+    // Integrate electrical turns using frequency in p.u. times fg/fs.
     spll->theta += ctl_mul(spll->frequency, spll->freq_sf);
 
     // Wrap
     spll->theta = ctrl_mod_1(spll->theta);
 }
 
-/** @} */ // end of spll_api group
+/** @} */ // end of spll_dc_api group
 
 #ifdef __cplusplus
 }

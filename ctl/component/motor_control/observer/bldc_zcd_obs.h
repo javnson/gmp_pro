@@ -2,10 +2,10 @@
  * @file bldc_zcd_obs.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implements a Sensorless Back-EMF Zero-Crossing Detection (ZCD) Observer for BLDC.
- * @details This module performs sensorless commutation for BLDC motors using the 
- * standard 120-degree six-step commutation scheme. It detects the Back-EMF zero-crossing 
- * event on the floating phase, calculates the real-time electrical speed, and rigorously 
- * integrates the speed to achieve a perfect 30-degree electrical phase delay for the 
+ * @details This module performs sensorless commutation for BLDC motors using the
+ * standard 120-degree six-step commutation scheme. It detects the Back-EMF zero-crossing
+ * event on the floating phase, calculates the real-time electrical speed, and rigorously
+ * integrates the speed to achieve a perfect 30-degree electrical phase delay for the
  * next commutation, maintaining optimal torque output even during harsh acceleration.
  * * * **Core Mathematical Architecture (Per-Unitized):**
  * - **Speed Estimation:** @f$ \omega_{pu} = \frac{1/6}{N_{ticks} \cdot T_s \cdot f_{base}} @f$
@@ -97,13 +97,14 @@ typedef struct _tag_bldc_zcd_obs_t
 
 /**
  * @brief Initializes the BLDC ZCD Observer.
- * @param[out] obs  Pointer to the ZCD Observer instance.
- * @param[in]  init Pointer to the initialization structure.
+ * @param[out] obs Pointer to the ZCD Observer instance.
+ * @param[in] init Pointer to the initialization structure.
  */
 void ctl_init_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs, const ctl_bldc_zcd_obs_init_t* init);
 
 /**
  * @brief Safely clears internal state machines, timers, and flags.
+ * @param[in,out] obs BLDC zero crossing observer instance.
  */
 GMP_STATIC_INLINE void ctl_clear_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
 {
@@ -121,10 +122,18 @@ GMP_STATIC_INLINE void ctl_clear_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
     ctl_clear_filter_iir1(&obs->filter_spd);
 }
 
+/**
+ * @brief Enable the BLDC zero crossing observer.
+ * @param[in,out] obs BLDC zero crossing observer instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
 {
     obs->flag_enable = 1;
 }
+/**
+ * @brief Disable the BLDC zero crossing observer.
+ * @param[in,out] obs BLDC zero crossing observer instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
 {
     obs->flag_enable = 0;
@@ -132,15 +141,15 @@ GMP_STATIC_INLINE void ctl_disable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
 
 /**
  * @brief Executes one high-frequency step of the BLDC BEMF Observer.
- * @details Identifies the floating phase, applies flyback blanking, detects the ZCD 
- * with digital debouncing, integrates the angle for a 30-degree delay, and generates 
+ * @details Identifies the floating phase, applies flyback blanking, detects the ZCD
+ * with digital debouncing, integrates the angle for a 30-degree delay, and generates
  * the commutation trigger.
- * @param[in,out] obs        Pointer to the Observer instance.
- * @param[in]     v_u_pu     Measured Phase U voltage (PU).
- * @param[in]     v_v_pu     Measured Phase V voltage (PU).
- * @param[in]     v_w_pu     Measured Phase W voltage (PU).
- * @param[in]     v_bus_pu   Measured DC Bus voltage (PU). Used for Virtual Neutral Point.
- * @param[in]     curr_state Current 6-step commutation state (1-6).
+ * @param[in,out] obs Pointer to the Observer instance.
+ * @param[in] v_u_pu Measured Phase U voltage (PU).
+ * @param[in] v_v_pu Measured Phase V voltage (PU).
+ * @param[in] v_w_pu Measured Phase W voltage (PU).
+ * @param[in] v_bus_pu Measured DC Bus voltage (PU). Used for Virtual Neutral Point.
+ * @param[in] curr_state Current 6-step commutation state (1-6).
  */
 void ctl_step_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs, ctrl_gt v_u_pu, ctrl_gt v_v_pu, ctrl_gt v_w_pu, ctrl_gt v_bus_pu,
                            byte_gt curr_state);

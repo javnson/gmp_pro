@@ -1,14 +1,14 @@
 /**
- * @file ctl_protection.h
+ * @file protection_slot.h
  * @author GMP Library Contributors
  * @brief Specialized Power Electronics Protection Library.
- * 
+ *
  * @details
- * This module provides highly memory-optimized, strongly-typed protection nodes 
- * for power electronic systems. By categorizing protections into Single-threshold, 
- * Window, Vector, and Thermal/Inverse-time structures, it achieves 100% spatial 
+ * This module provides highly memory-optimized, strongly-typed protection nodes
+ * for power electronic systems. By categorizing protections into Single-threshold,
+ * Window, Vector, and Thermal/Inverse-time structures, it achieves 100% spatial
  * utilization and maximum DSP execution efficiency.
- * 
+ *
  * @version 2.0 (Specialized Node Architecture)
  * @copyright Copyright GMP(c) 2024-2026
  */
@@ -42,11 +42,18 @@ typedef struct _tag_prot_single_t
 
 /**
  * @brief Initializes a single-threshold protection node.
+ * @param[out] node Prot single instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] threshold Trip level in the monitored signal units.
+ * @param[in] trip_limit Number of fault samples required to trip.
  */
 void ctl_init_prot_single(ctl_prot_single_t* node, uint32_t status_bit, parameter_gt threshold, uint16_t trip_limit);
 
 /**
  * @brief Step: High Limit Protection (Peak Mode).
+ * @param[in,out] node Prot single instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_single_high_peak(ctl_prot_single_t* node, ctrl_gt value)
 {
@@ -75,6 +82,9 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_single_high_peak(ctl_prot_single_t* nod
 
 /**
  * @brief Step: Low Limit Protection (Snapshot Mode).
+ * @param[in,out] node Prot single instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_single_low_snap(ctl_prot_single_t* node, ctrl_gt value)
 {
@@ -103,6 +113,9 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_single_low_snap(ctl_prot_single_t* node
 
 /**
  * @brief Step: Symmetric Absolute Limit Protection (Peak Mode).
+ * @param[in,out] node Prot single instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_single_sym_peak(ctl_prot_single_t* node, ctrl_gt value)
 {
@@ -138,17 +151,22 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_single_sym_peak(ctl_prot_single_t* node
  */
 typedef struct _tag_prot_window_t
 {
-    fast_gt is_enabled;
+    fast_gt is_enabled; //!< Is enabled.
     ctrl_gt sup; //!< Upper bound.
     ctrl_gt inf; //!< Lower bound.
-    uint16_t trip_limit_count;
-    uint16_t current_count;
-    uint32_t status_bit;
-    ctrl_gt fault_record_val;
+    uint16_t trip_limit_count; //!< Trip limit count.
+    uint16_t current_count; //!< Current count.
+    uint32_t status_bit; //!< Protection status bit being tested or updated.
+    ctrl_gt fault_record_val; //!< Fault record value.
 } ctl_prot_window_t;
 
 /**
  * @brief Initializes a window protection node.
+ * @param[out] node Prot window instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] sup Upper boundary of the permitted interval.
+ * @param[in] inf Lower boundary of the permitted interval.
+ * @param[in] trip_limit Number of fault samples required to trip.
  */
 void ctl_init_prot_window(ctl_prot_window_t* node, uint32_t status_bit, parameter_gt sup, parameter_gt inf,
                           uint16_t trip_limit);
@@ -156,6 +174,9 @@ void ctl_init_prot_window(ctl_prot_window_t* node, uint32_t status_bit, paramete
 /**
  * @brief Step: Window Protection (Snapshot Mode).
  * @details Trips if the value wanders outside the [inf, sup] boundary.
+ * @param[in,out] node Prot window instance.
+ * @param[in] value Signal value in the interface domain.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_window_snap(ctl_prot_window_t* node, ctrl_gt value)
 {
@@ -191,23 +212,30 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_window_snap(ctl_prot_window_t* node, ct
  */
 typedef struct _tag_prot_vector_t
 {
-    fast_gt is_enabled;
+    fast_gt is_enabled; //!< Is enabled.
     ctrl_gt threshold;    //!< Radius (circle) or Half-width (box).
     ctrl_gt threshold_sq; //!< Pre-calculated square of threshold (DSP optimization).
-    uint16_t trip_limit_count;
-    uint16_t current_count;
-    uint32_t status_bit;
+    uint16_t trip_limit_count; //!< Trip limit count.
+    uint16_t current_count; //!< Current count.
+    uint32_t status_bit; //!< Protection status bit being tested or updated.
     ctl_vector2_t fault_record_val; //!< Records the vector that triggered the fault.
 } ctl_prot_vector_t;
 
 /**
  * @brief Initializes a vector protection node.
+ * @param[out] node Prot vector instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] threshold Trip level in the monitored signal units.
+ * @param[in] trip_limit Number of fault samples required to trip.
  */
 void ctl_init_prot_vector(ctl_prot_vector_t* node, uint32_t status_bit, parameter_gt threshold, uint16_t trip_limit);
 
 /**
  * @brief Step: Circular Limit Protection (Magnitude).
  * @details Evaluates x^2 + y^2 > r^2. Avoids expensive sqrt() calculation.
+ * @param[in,out] node Prot vector instance.
+ * @param[in] vector Vector2 interface for vector.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_vector_circle(ctl_prot_vector_t* node, const ctl_vector2_t* vector)
 {
@@ -240,6 +268,9 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_vector_circle(ctl_prot_vector_t* node, 
 /**
  * @brief Step: Square/Box Limit Protection.
  * @details Evaluates |x| > threshold OR |y| > threshold.
+ * @param[in,out] node Prot vector instance.
+ * @param[in] vector Vector2 interface for vector.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_vector_box(ctl_prot_vector_t* node, const ctl_vector2_t* vector)
 {
@@ -275,17 +306,21 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_vector_box(ctl_prot_vector_t* node, con
  */
 typedef struct _tag_prot_thermal_t
 {
-    fast_gt is_enabled;
+    fast_gt is_enabled; //!< Is enabled.
     ctrl_gt rated_value;   //!< Nominal rating (current or power).
     ctrl_gt thermal_limit; //!< Maximum accumulated integral before trip.
     ctrl_gt thermal_acc;   //!< Real-time running accumulator.
-    uint32_t status_bit;
+    uint32_t status_bit; //!< Protection status bit being tested or updated.
     ctrl_gt fault_record_val; //!< Peak physical value that pushed it over the edge.
 } ctl_prot_thermal_t;
 
 /**
  * @brief Initializes a thermal/stress protection node.
  * @note No trip_limit_count is used here, as the time aspect is embedded in the integral.
+ * @param[out] node Prot thermal instance.
+ * @param[in] status_bit Protection status bit being tested or updated.
+ * @param[in] rated_value Rated current on the same base as the instantaneous samples.
+ * @param[in] thermal_limit Trip threshold for the accumulated stress at the selected sampling rate.
  */
 void ctl_init_prot_thermal(ctl_prot_thermal_t* node, uint32_t status_bit, parameter_gt rated_value,
                            parameter_gt thermal_limit);
@@ -293,6 +328,9 @@ void ctl_init_prot_thermal(ctl_prot_thermal_t* node, uint32_t status_bit, parame
 /**
  * @brief Step: Thermal Protection (I^2 * t).
  * @details Integrates the Joule heating equivalent: (I^2 - I_rated^2).
+ * @param[in,out] node Prot thermal instance.
+ * @param[in] current Instantaneous current on the same base as the rated current.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_thermal_i2t(ctl_prot_thermal_t* node, ctrl_gt current)
 {
@@ -328,6 +366,9 @@ GMP_STATIC_INLINE uint32_t ctl_step_prot_thermal_i2t(ctl_prot_thermal_t* node, c
 /**
  * @brief Step: Linear Stress Protection (I * t).
  * @details Integrates the absolute overload: (|I| - I_rated).
+ * @param[in,out] node Prot thermal instance.
+ * @param[in] current Instantaneous current on the same base as the rated current.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
  */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_stress_it(ctl_prot_thermal_t* node, ctrl_gt current)
 {

@@ -1,5 +1,5 @@
 /**
- * @file mit_pos_ctrl.h
+ * @file mit_mech_ctrl.h
  * @brief Implements a Full State Feedback (FSF) Position Controller in Per-Unit (PU) system.
  *
  * @version 1.1
@@ -13,7 +13,7 @@
 #include <ctl/component/intrinsic/basic/divider.h>
 #include <ctl/component/motor_control/interface/encoder.h>
 #include <ctl/math_block/gmp_math.h>
-#include <ctl/math_block/gmp_math.h> // 引入断言支持
+#include <ctl/math_block/gmp_math.h> // 寮曞叆鏂█鏀寔
 
 #ifdef __cplusplus
 extern "C"
@@ -27,14 +27,14 @@ extern "C"
 /**
  * @defgroup MIT_POS_CONTROLLER FSF Position Controller (PU System)
  * @brief Full State Feedback (PD-like) position controller with feedforward using PU values.
- * @details This controller uses actual PU velocity feedback instead of differentiating 
- * position error. All unit conversions (rad, rad/s) are absorbed into the gains during 
+ * @details This controller uses actual PU velocity feedback instead of differentiating
+ * position error. All unit conversions (rad, rad/s) are absorbed into the gains during
  * auto-tuning, allowing the real-time step function to perform zero conversions.
- * * @par Example Usage:
+ * @par Example Usage:
  * @code
  * ctl_mit_pos_init_t mit_init;
  * ctl_mit_pos_ctrl_t mit_ctrl;
- * * mit_init.fs = 10000.0f;     
+ * * mit_init.fs = 10000.0f;
  * mit_init.mech_division = 10;
  * mit_init.inertia = 0.0002f;         // J (kg*m^2)
  * mit_init.torque_const = 0.5f;       // Kt (Nm/A)
@@ -42,7 +42,7 @@ extern "C"
  * mit_init.i_base = 20.0f;            // Nominal current (A)
  * mit_init.cur_limit = 1.0f;          // PU limit
  * * mit_init.target_bw = 30.0f;         // Bandwidth: 30 Hz
- * mit_init.damping_ratio = 1.0f;      
+ * mit_init.damping_ratio = 1.0f;
  * ctl_autotuning_mit_pos_ctrl(&mit_init);
  * * ctl_init_mit_pos_ctrl(&mit_ctrl, &mit_init);
  * ctl_attach_mit_pos_ctrl(&mit_ctrl, &encoder_pos, &encoder_spd);
@@ -62,7 +62,7 @@ typedef struct _tag_mit_pos_init
 {
     // --- System & Hardware Configurations ---
     parameter_gt fs;        //!< Execution frequency of the inner current loop (Hz).
-    uint32_t mech_division; //!< Divider ratio for the mechanical loop.
+    uint32_t mech_division; //!< Number of current-loop updates per mechanical-loop update.
 
     parameter_gt inertia;      //!< Total system inertia J (kg*m^2).
     parameter_gt torque_const; //!< Motor torque constant Kt (Nm/A).
@@ -102,7 +102,7 @@ typedef struct _tag_mit_pos_ctrl
     // --- State & Limits ---
     ctrl_gt cur_limit;   //!< Output saturation limit (PU).
     ctrl_gt cur_output;  //!< The final calculated current command (PU).
-    fast_gt flag_enable; //!< Enable switch.
+    fast_gt flag_enable; //!< Nonzero enables the mechanical controller output.
 
     ctl_divider_t div_mech; //!< Divider to down-sample from current loop freq.
 
@@ -112,11 +112,23 @@ typedef struct _tag_mit_pos_ctrl
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Tune the MIT position controller.
+ * @param[in,out] init Initialization parameters read during configuration.
+ */
 void ctl_autotuning_mit_pos_ctrl(ctl_mit_pos_init_t* init);
+/**
+ * @brief Initialize the MIT position controller.
+ * @param[out] ctrl MIT position controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, const ctl_mit_pos_init_t* init);
 
 /**
  * @brief Attaches feedback interfaces to the controller.
+ * @param[in,out] ctrl MIT position controller instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
  */
 GMP_STATIC_INLINE void ctl_attach_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, rotation_ift* pos_if, velocity_ift* spd_if)
 {
@@ -126,6 +138,7 @@ GMP_STATIC_INLINE void ctl_attach_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, rotatio
 
 /**
  * @brief Enables the controller.
+ * @param[in,out] ctrl MIT position controller instance.
  */
 GMP_STATIC_INLINE void ctl_enable_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl)
 {
@@ -134,6 +147,7 @@ GMP_STATIC_INLINE void ctl_enable_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl)
 
 /**
  * @brief Disables the controller and zeroes output.
+ * @param[in,out] ctrl MIT position controller instance.
  */
 GMP_STATIC_INLINE void ctl_disable_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl)
 {
@@ -143,14 +157,14 @@ GMP_STATIC_INLINE void ctl_disable_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl)
 
 /**
  * @brief Executes one step of the Full State Feedback position controller.
- * @details 
+ * @details
  * Real-time calculation operates purely in PU domain:
  * Command = K_pp * Pos_err_pu + K_vp * Vel_err_pu + K_ff * Acc_ref_pu
- * @param[in,out] ctrl            Pointer to the controller.
- * @param[in]     target_revs     Target position (Full revolutions).
- * @param[in]     target_angle_pu Target position (Fractional angle 0~1 PU).
- * @param[in]     vel_ref_pu      Target velocity (PU).
- * @param[in]     acc_ref_pu      Target acceleration (PU/s).
+ * @param[in,out] ctrl Pointer to the controller.
+ * @param[in] target_revs Target position (Full revolutions).
+ * @param[in] target_angle_pu Fractional mechanical turn of the position target, in [0, 1).
+ * @param[in] vel_ref_pu Target velocity (PU).
+ * @param[in] acc_ref_pu Target acceleration (PU/s).
  */
 GMP_STATIC_INLINE void ctl_step_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, int32_t target_revs, ctrl_gt target_angle_pu,
                                              ctrl_gt vel_ref_pu, ctrl_gt acc_ref_pu)
@@ -186,6 +200,8 @@ GMP_STATIC_INLINE void ctl_step_mit_pos_ctrl(ctl_mit_pos_ctrl_t* ctrl, int32_t t
 
 /**
  * @brief Gets the calculated current/torque command in PU.
+ * @param[in] ctrl MIT position controller instance.
+ * @return Torque request in the controller output domain.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mit_pos_cmd(const ctl_mit_pos_ctrl_t* ctrl)
 {

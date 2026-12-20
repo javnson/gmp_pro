@@ -1,12 +1,12 @@
 /**
- * @file motion_init.c
+ * @file ctl_mc_basic_mech_ctrl.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief 
+ * @brief
  * @version 0.1
  * @date 2024-09-30
- * 
+ *
  * @copyright Copyright GMP(c) 2024
- * 
+ *
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -16,10 +16,10 @@
 
 #include <ctl/component/motor_control/mechanical_loop/basic_mech_ctrl.h>
 
-/**
- * @brief Auto-tunes the Mechanical Loop PI parameters with rigorous Per-Unit (PU) scaling.
- * * @details
- * To ensure ZERO physical unit conversions in the real-time `step` function, 
+/*
+ * Auto-tunes the Mechanical Loop PI parameters with rigorous Per-Unit (PU) scaling.
+ * @details
+ * To ensure ZERO physical unit conversions in the real-time `step` function,
  * all physical gains must be pre-multiplied by PU scaling factors during initialization.
  * * **1. Velocity Loop (PI -> PU):**
  * Controller equation: @f$ I_{pu} = K_{p\_pu} \cdot \omega_{pu} + \dots @f$

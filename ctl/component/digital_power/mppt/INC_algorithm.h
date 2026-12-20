@@ -72,17 +72,18 @@ typedef struct _tag_mppt_inc_algo
  * @param[out] _mppt Pointer to the MPPT algorithm instance.
  * @param[in] u_in Pointer to the voltage ADC interface.
  * @param[in] i_in Pointer to the current ADC interface.
- * @param[in] voltage_0 The initial voltage reference output by the algorithm.
- * @param[in] voltage_step The fixed perturbation step size.
- * @param[in] max_voltage The absolute maximum voltage limit.
- * @param[in] min_voltage The absolute minimum voltage limit.
+ * @param[in] voltage_0 Initial PV voltage reference in the measurement voltage base.
+ * @param[in] voltage_step Perturbation magnitude in the voltage measurement unit.
+ * @param[in] max_voltage Upper PV reference clamp in the voltage measurement unit.
+ * @param[in] min_voltage Lower PV reference clamp in the voltage measurement unit.
  */
 void ctl_init_mppt_inc_algo(mppt_inc_algo_t* _mppt, adc_ift* u_in, adc_ift* i_in, parameter_gt voltage_0,
                             parameter_gt voltage_step, parameter_gt max_voltage, parameter_gt min_voltage);
 
 /**
  * @brief Clears the internal states of the INC MPPT algorithm.
- * @param[in,out] mppt Pointer to the MPPT algorithm instance.
+ *
+ * @param[in,out] _mppt MPPT inc algo instance.
  */
 GMP_STATIC_INLINE void ctl_clear_mppt_inc_algo(mppt_inc_algo_t* _mppt)
 {
@@ -97,7 +98,7 @@ GMP_STATIC_INLINE void ctl_clear_mppt_inc_algo(mppt_inc_algo_t* _mppt)
  * and instantaneous conductance to determine the direction of voltage change needed
  * to track the maximum power point.
  * @param[in,out] _mppt_obj Pointer to the MPPT algorithm instance.
- * @return The updated voltage reference (`v_ref`) to be used by the power converter.
+ * @return PV voltage command on the same base as the voltage feedback.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_mppt_inc_algo(mppt_inc_algo_t* _mppt_obj)
 {

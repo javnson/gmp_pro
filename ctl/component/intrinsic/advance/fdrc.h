@@ -1,21 +1,21 @@
 /**
- * @file rc_controller.h
+ * @file fdrc.h
  * @author GMP Library Contributors
  * @brief Fractional Delay Repetitive Controller (FDRC) with decoupled buffer management.
- * @details Implements a plug-in repetitive controller incorporating a Biquad filter 
- * as the Q(z) robustness filter. The delay line buffer is dynamically assigned 
+ * @details Implements a plug-in repetitive controller incorporating a Biquad filter
+ * as the Q(z) robustness filter. The delay line buffer is dynamically assigned
  * to support both static and dynamic memory allocation.
- * 
+ *
  * @version 1.0
  * @date 2026-05-03
  *
- * @note 
+ * @note
  * <b>Mathematical Principle of the FDRC:</b>
- * 
- * The Fractional Delay Repetitive Controller (FDRC) is designed to track periodic 
- * references and reject periodic disturbances by embedding an internal model of the 
+ *
+ * The Fractional Delay Repetitive Controller (FDRC) is designed to track periodic
+ * references and reject periodic disturbances by embedding an internal model of the
  * fundamental frequency into the control loop.
- * 
+ *
  * The discrete Z-domain transfer function of the plug-in RC is defined as:
  * @f[
  * U_{rc}(z) = \frac{K_{rc} Q(z) z^{-N+k}}{1 - Q(z) z^{-N}} E(z)
@@ -25,17 +25,17 @@
  * - @f$ E(z) @f$ is the tracking error.
  * - @f$ K_{rc} @f$ is the repetitive learning gain.
  * - @f$ N = f_s / f_{grid} @f$ is the delay length, calculated dynamically as a fractional number.
- * - @f$ k @f$ (`phase_lead_k`) is the phase lead step count, used to compensate for the 
+ * - @f$ k @f$ (`phase_lead_k`) is the phase lead step count, used to compensate for the
  *   phase lag caused by computation delay, PWM update, and the physical plant (L/LCL).
- * - @f$ Q(z) @f$ is a robustness filter (implemented as a low-pass Biquad filter) that 
+ * - @f$ Q(z) @f$ is a robustness filter (implemented as a low-pass Biquad filter) that
  *   attenuates the infinite gain at extremely high frequencies to ensure closed-loop stability.
- * 
- * To handle fractional @f$ N @f$ due to grid frequency variations, this module employs 
- * linear interpolation between adjacent samples @f$ z^{-\lfloor N \rfloor} @f$ and 
+ *
+ * To handle fractional @f$ N @f$ due to grid frequency variations, this module employs
+ * linear interpolation between adjacent samples @f$ z^{-\lfloor N \rfloor} @f$ and
  * @f$ z^{-\lfloor N \rfloor - 1} @f$.
- * 
+ *
  * <b>Usage Guidelines in GMP Framework:</b>
- * 
+ *
  * 1. <b>Memory Allocation:</b>
  *    Calculate the maximum possible buffer size using `CTL_RC_CALC_MIN_CAPACITY`.
  *    Allocate an array of `ctrl_gt`, either globally, statically, or via dynamic allocation.
@@ -44,15 +44,15 @@
  *    static ctrl_gt rc_buffer[MAX_SAMPLES];
  *    ctl_fdrc_t rc_ctrl;
  *    @endcode
- * 
+ *
  * 2. <b>Initialization:</b>
- *    Call `ctl_init_fdrc` before the control loop starts. Provide the buffer pointer, 
+ *    Call `ctl_init_fdrc` before the control loop starts. Provide the buffer pointer,
  *    the expected low-pass cutoff for @f$ Q(z) @f$ (e.g., 1000Hz), and the phase lead @f$ k @f$.
  *    @code
  *    ctl_init_fdrc(&rc_ctrl, rc_buffer, MAX_SAMPLES, 20000.0f, 45.0f, 1000.0f, 0.8f, 4);
- *    ctl_set_fdrc_saturation(&rc_ctrl, -50.0f, 50.0f); // Restrict RC authority
+ *    ctl_set_fdrc_limit(&rc_ctrl, 50.0f, -50.0f); // Restrict RC authority
  *    @endcode
- * 
+ *
  * 3. <b>Execution in High-Frequency ISR:</b>
  *    Execute the QPR (or PI) main controller first.
  *    Feed the tracking error and the real-time grid frequency from a SOGI-PLL to the FDRC.
@@ -61,10 +61,10 @@
  *    ctrl_gt rc_out = ctl_step_fdrc(&rc_ctrl, error);
  *    ctrl_gt total_out = base_out + rc_out;
  *    @endcode
- * 
+ *
  * 4. <b>Anti-Windup Strategy:</b>
- *    If the total calculated duty cycle exceeds the hardware physical limits (e.g., 
- *    DC bus voltage clipping), immediately disable the RC learning to prevent corrupt 
+ *    If the total calculated duty cycle exceeds the hardware physical limits (e.g.,
+ *    DC bus voltage clipping), immediately disable the RC learning to prevent corrupt
  *    transient data from polluting the delay line.
  *    @code
  *    if (is_hardware_saturated(total_out)) {
@@ -73,7 +73,7 @@
  *        ctl_enable_fdrc_integrating(&rc_ctrl);
  *    }
  *    @endcode
- * 
+ *
  * @copyright Copyright GMP(c) 2024-2026
  */
 
@@ -94,21 +94,26 @@ extern "C"
  * @{
  */
 
-/**
- * @brief Macro to calculate the absolute minimum required buffer capacity.
- * @details Adds a margin of 10 elements to prevent index boundary overflow 
- * during extreme frequency deviations and phase lead calculations.
- * @param fs System sampling frequency (Hz).
- * @param f_min Minimum expected grid/fundamental frequency (Hz).
- */
 #ifndef CTL_RC_CALC_MIN_CAPACITY
+/**
+ * @brief Size the repetitive-control delay line with a ten-sample indexing margin.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] f_min Minimum tracked fundamental frequency in Hz, strictly positive.
+ * @return Whole samples in the longest period plus ten extra elements.
+ */
 #define CTL_RC_CALC_MIN_CAPACITY(fs, f_min) ((uint32_t)((fs) / (f_min)) + 10U)
 #endif // CTL_RC_CALC_MIN_CAPACITY
 
 /** FDRC requires a floating-point ctrl_gt backend. */
 #if CTL_CTRL_GT_IS_FLOATING_POINT
+/**
+ * @brief Nonzero if the control domain supports fractional-delay interpolation.
+ */
 #define CTL_FDRC_SUPPORTED 1
 #else
+/**
+ * @brief Nonzero if the control domain supports fractional-delay interpolation.
+ */
 #define CTL_FDRC_SUPPORTED 0
 #endif
 
@@ -212,8 +217,6 @@ GMP_STATIC_INLINE void ctl_clear_fdrc(ctl_fdrc_t* obj)
  * @brief Executes one step of the Repetitive Controller (High-performance critical path).
  * @param[in,out] obj Pointer to the RC controller instance.
  * @param[in] error Current tracking error (Reference - Feedback).
- * @param[in] fs System sampling frequency (Hz).
- * @param[in] measured_freq Real-time fundamental frequency measured by PLL (Hz).
  * @return ctrl_gt The clamped compensation output from the RC.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_fdrc(ctl_fdrc_t* obj, ctrl_gt error)
@@ -292,7 +295,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_fdrc(ctl_fdrc_t* obj, ctrl_gt error)
 
 /**
  * @brief Enables the error integration of the Repetitive Controller.
- * @details Resumes the learning process. The controller will start accumulating 
+ * @details Resumes the learning process. The controller will start accumulating
  * tracking errors into the delay line buffer to update the harmonic compensation profile.
  * @param[in,out] obj Pointer to the FDRC controller instance.
  */
@@ -316,9 +319,9 @@ GMP_STATIC_INLINE fast_gt ctl_is_fdrc_supported(void)
 
 /**
  * @brief Disables the error integration of the Repetitive Controller.
- * @details Freezes the learning process. Used primarily for Anti-Windup when the 
- * system output is saturated, or during severe grid transients. The controller 
- * will output the historical compensation profile with Q(z) decay, but will not 
+ * @details Freezes the learning process. Used primarily for Anti-Windup when the
+ * system output is saturated, or during severe grid transients. The controller
+ * will output the historical compensation profile with Q(z) decay, but will not
  * absorb new corrupted errors.
  * @param[in,out] obj Pointer to the FDRC controller instance.
  */
@@ -339,7 +342,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_fdrc_output(ctl_fdrc_t* obj)
 
 /**
  * @brief Sets the output saturation limits for the Repetitive Controller.
- * @details Limits the maximum authority of the RC to prevent it from dominating 
+ * @details Limits the maximum authority of the RC to prevent it from dominating
  * the main controller (e.g., QPR) during transients.
  * @param[in,out] obj Pointer to the FDRC controller instance.
  * @param[in] out_min The minimum allowable output value.
@@ -352,15 +355,11 @@ GMP_STATIC_INLINE void ctl_set_fdrc_limit(ctl_fdrc_t* obj, ctrl_gt out_min, ctrl
 }
 
 /**
- * @brief Updates the system sampling frequency dynamically.
- * @details Usually called when the core ISR frequency is reconfigured at runtime.
- * @param[in,out] obj Pointer to the FDRC controller instance.
- * @param[in] fs New sampling frequency in Hz.
- */
-/**
  * @brief Update the tracked fundamental on a slow configuration path.
  * @details The sample delay is split here because its integer part may exceed
  * the numeric range of a high-Q fixed-point ctrl_gt representation.
+ * @param[in,out] obj FDRC instance.
+ * @param[in] measured_freq Measured fundamental frequency in Hz.
  */
 GMP_STATIC_INLINE void ctl_set_fdrc_frequency(ctl_fdrc_t* obj, parameter_gt measured_freq)
 {
@@ -377,6 +376,11 @@ GMP_STATIC_INLINE void ctl_set_fdrc_frequency(ctl_fdrc_t* obj, parameter_gt meas
     obj->delay_fraction = real2ctrl(n_real - (parameter_gt)n_int);
 }
 
+/**
+ * @brief Set the FDRC fs.
+ * @param[in,out] obj FDRC instance.
+ * @param[in] fs Control update rate in Hz.
+ */
 GMP_STATIC_INLINE void ctl_set_fdrc_fs(ctl_fdrc_t* obj, parameter_gt fs)
 {
     obj->fs = fs;

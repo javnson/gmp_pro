@@ -1,6 +1,6 @@
 
 /**
- * @file consultant_nameplate.h
+ * @file nameplate_consultant.h
  * @brief Implements the Nameplate Consultant (Factory Builder) for PMSM and IM.
  *
  * @version 1.0
@@ -27,8 +27,8 @@ extern "C"
 /**
  * @defgroup CONSULTANT_NAMEPLATE Nameplate Consultant
  * @brief Parses human-readable motor datasheets and builds rigorous physical models.
- * @details Handles all engineering unit conversions (Vrms to Vpeak, Line-to-Line 
- * to Phase, RPM to rad/s, Ke/Kt to Flux). Exports fully configured PMSM, IM, 
+ * @details Handles all engineering unit conversions (Vrms to Vpeak, Line-to-Line
+ * to Phase, RPM to rad/s, Ke/Kt to Flux). Exports fully configured PMSM, IM,
  * and PU consultant structures.
  * @{
  */
@@ -37,6 +37,9 @@ extern "C"
 // 1. PMSM Nameplate Definition
 //================================================================================
 
+/**
+ * @brief Nameplate PMSM data and operating state.
+ */
 typedef struct _tag_nameplate_pmsm
 {
     // --- Datasheet / Nameplate Ratings ---
@@ -62,6 +65,9 @@ typedef struct _tag_nameplate_pmsm
 // 2. IM Nameplate Definition
 //================================================================================
 
+/**
+ * @brief Nameplate IM data and operating state.
+ */
 typedef struct _tag_nameplate_im
 {
     // --- Datasheet / Nameplate Ratings ---
@@ -89,9 +95,9 @@ typedef struct _tag_nameplate_im
  * @brief Builds the rigorous PMSM physical model and PU base model from a nameplate.
  * @details Automatically resolves missing Flux linkage from Ke or Kt if necessary,
  * and converts RMS Line-to-Line ratings into Peak Phase bases for PU normalization.
- * * @param[in]  np         Pointer to the populated PMSM nameplate data.
- * @param[out] out_motor  Pointer to the destination PMSM physical model.
- * @param[out] out_pu     Pointer to the destination PU base model.
+ * @param[in] np Pointer to the populated PMSM nameplate data.
+ * @param[out] out_motor Pointer to the destination PMSM physical model.
+ * @param[out] out_pu Pointer to the destination PU base model.
  */
 void ctl_nameplate_build_pmsm(const ctl_nameplate_pmsm_t* np, ctl_consultant_pmsm_t* out_motor,
                               ctl_consultant_pu_pmsm_t* out_pu);
@@ -100,15 +106,16 @@ void ctl_nameplate_build_pmsm(const ctl_nameplate_pmsm_t* np, ctl_consultant_pms
  * @brief Builds the rigorous IM physical model and PU base model from a nameplate.
  * @details Automatically deduces the number of pole pairs from rated Hz and RPM,
  * calculates nominal slip, and converts RMS ratings into PU bases.
- * * @param[in]  np         Pointer to the populated IM nameplate data.
- * @param[out] out_motor  Pointer to the destination IM physical model.
- * @param[out] out_pu     Pointer to the destination PU base model.
+ * @param[in] np Pointer to the populated IM nameplate data.
+ * @param[out] out_motor Pointer to the destination IM physical model.
+ * @param[out] out_pu Pointer to the destination PU base model.
  */
 void ctl_nameplate_build_im(const ctl_nameplate_im_t* np, ctl_consultant_im_t* out_motor,
                             ctl_consultant_pu_im_t* out_pu);
 
 /**
  * @brief Utility: Calculates nominal IM slip frequency from nameplate.
+ * @param[in] np Number of motor pole pairs.
  * @return parameter_gt Nominal slip frequency (rad/s electrical).
  */
 parameter_gt ctl_nameplate_im_calc_rated_slip_rads(const ctl_nameplate_im_t* np);

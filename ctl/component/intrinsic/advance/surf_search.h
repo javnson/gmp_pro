@@ -1,5 +1,5 @@
 /**
- * @file lookup_table.h
+ * @file surf_search.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Provides 1D and 2D look-up table (LUT) functionalities.
  * @version 0.2
@@ -136,7 +136,7 @@ typedef struct _tag_lut2d_t
     ctl_lut1d_t dim2_axis; //!< 1D LUT for the second dimension (y-axis).
 
     //const ctrl_gt** surface; //!< Pointer to a 2D array of surface values.
-    const ctrl_gt* surface; // Flattened one-dimensional storage for contiguous access.
+    const ctrl_gt* surface; //!< Flattened one-dimensional storage for contiguous access.
 } ctl_lut2d_t;
 
 /**
@@ -212,7 +212,7 @@ typedef struct _tag_uniform_lut2d_t
     ctrl_gt y_step_inv; //!< Inverse of the y-axis step size (1 / delta_y).
     uint32_t y_size;    //!< Number of points on the y-axis.
 
-    const ctrl_gt* surface; // Flattened one-dimensional storage for contiguous access.
+    const ctrl_gt* surface; //!< Flattened one-dimensional storage for contiguous access.
     //const ctrl_gt** surface; //!< Pointer to a 2D array of surface values.
 } ctl_uniform_lut2d_t;
 

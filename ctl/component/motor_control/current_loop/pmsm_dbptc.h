@@ -27,9 +27,9 @@ extern "C"
 /**
  * @defgroup PMSM_DBPTC PMSM Deadbeat Predictive Controller
  * @brief Advanced O(1) predictive current controller for Permanent Magnet Motors.
- * @details Replaces the traditional cascaded PI controllers. Utilizes a 2-step 
- * delay-compensated discrete physical model to calculate the exact voltage vector 
- * required to reach the target current in one step. All math is rigorously 
+ * @details Replaces the traditional cascaded PI controllers. Utilizes a 2-step
+ * delay-compensated discrete physical model to calculate the exact voltage vector
+ * required to reach the target current in one step. All math is rigorously
  * pre-calculated into Per-Unit (PU) constants to ensure fixed-point safety.
  * @{
  */
@@ -109,12 +109,25 @@ typedef struct _tag_pmsm_dbptc_ctrl
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Initialize the PMSM DBPTC.
+ * @param[out] mc PMSM DBPTC controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc, const pmsm_dbptc_init_t* init);
 
+/**
+ * @brief Enable the PMSM DBPTC.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
 {
     mc->flag_enable = 1;
 }
+/**
+ * @brief Disable the PMSM DBPTC.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
 {
     mc->flag_enable = 0;
@@ -125,6 +138,9 @@ GMP_STATIC_INLINE void ctl_disable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
 
 /**
  * @brief Safely sets the current reference with strictly enforced circular limits.
+ * @param[in,out] mc PMSM DBPTC controller instance.
+ * @param[in] id_ref Direct-axis current reference in p.u.
+ * @param[in] iq_ref Quadrature-axis current reference in p.u.
  */
 GMP_STATIC_INLINE void ctl_set_pmsm_dbptc_ref(pmsm_dbptc_ctrl_t* mc, ctrl_gt id_ref, ctrl_gt iq_ref)
 {
@@ -148,8 +164,9 @@ GMP_STATIC_INLINE void ctl_set_pmsm_dbptc_ref(pmsm_dbptc_ctrl_t* mc, ctrl_gt id_
 
 /**
  * @brief Executes one step of the Deadbeat Predictive Torque Controller.
- * @details Solves the inverse system equations in pure PU space. Includes 2-step 
+ * @details Solves the inverse system equations in pure PU space. Includes 2-step
  * delay compensation and strict voltage vector saturation for robust anti-windup.
+ * @param[in,out] mc PMSM DBPTC controller instance.
  */
 GMP_STATIC_INLINE void ctl_step_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
 {

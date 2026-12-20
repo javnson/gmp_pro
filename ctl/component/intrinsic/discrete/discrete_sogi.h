@@ -63,13 +63,13 @@ extern "C"
 typedef struct _tag_discrete_sogi
 {
     // Input buffer: u[0]=u(k), u[1]=u(k-1), u[2]=u(k-2)
-    ctrl_gt u[3];
+    ctrl_gt u[3]; //!< U.
 
     // Direct (in-phase) signal output buffer: osg_u[0]=y_d(k), ...
-    ctrl_gt osg_u[3];
+    ctrl_gt osg_u[3]; //!< Osg u.
 
     // Quadrature signal output buffer: osg_qu[0]=y_q(k), ...
-    ctrl_gt osg_qu[3];
+    ctrl_gt osg_qu[3]; //!< Osg qu.
 
     // Filter coefficients derived from discretization
     ctrl_gt b0;  //!< Coefficient for the direct output difference equation.
@@ -162,17 +162,19 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_qs(discrete_sogi_t* sogi)
     return sogi->osg_qu[0];
 }
 
+/** @} */
+
 /**
  * @defgroup discrete_sogi_dc SOGI-based Quadrature Signal Generator with DC Rejection
  * @brief Implements a SOGI with an additional loop to reject DC offset.
  * @details This module extends the standard SOGI by adding a DC estimation loop.
- * Ideally, the alpha channel of a standard SOGI rejects DC (gain=0 at 0Hz). 
+ * Ideally, the alpha channel of a standard SOGI rejects DC (gain=0 at 0Hz).
  * However, any DC offset in the input passes through to the beta channel (integrator),
  * causing low-frequency oscillation in the DQ frame (50/60Hz ripple).
  *
  * This module estimates the DC component and subtracts it from the input before
  * feeding it to the SOGI core, ensuring pure AC signals for alpha and beta outputs.
- * 
+ *
  * generally, @f[ k_{dc} \approx 0.5 ~ 1.0 @f]
  *
  * Transfer Functions (Simplified structural view):
@@ -194,6 +196,9 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_qs(discrete_sogi_t* sogi)
 /* Discrete SOGI with DC Rejection (SOGI-DC)                                 */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief Discrete SOGI DC data and operating state.
+ */
 typedef struct _tag_discrete_sogi_dc
 {
     // --- Sub-modules ---
@@ -221,6 +226,7 @@ void ctl_init_discrete_sogi_dc(discrete_sogi_dc_t* sogi_dc, parameter_gt k_damp,
 
 /**
  * @brief Clears the internal states of the SOGI-DC module.
+ * @param[in,out] sogi_dc Discrete SOGI DC instance.
  */
 GMP_STATIC_INLINE void ctl_clear_discrete_sogi_dc(discrete_sogi_dc_t* sogi_dc)
 {
@@ -270,6 +276,8 @@ GMP_STATIC_INLINE void ctl_step_discrete_sogi_dc(discrete_sogi_dc_t* sogi_dc, ct
 
 /**
  * @brief Gets the latest direct (alpha) output (DC-free).
+ * @param[in] sogi_dc Discrete SOGI DC instance.
+ * @return In-phase component after offset removal.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_dc_alpha(discrete_sogi_dc_t* sogi_dc)
 {
@@ -278,6 +286,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_dc_alpha(discrete_sogi_dc_t* sog
 
 /**
  * @brief Gets the latest quadrature (beta) output (DC-free).
+ * @param[in] sogi_dc Discrete SOGI DC instance.
+ * @return Quadrature component after offset removal.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_dc_beta(discrete_sogi_dc_t* sogi_dc)
 {
@@ -286,6 +296,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_dc_beta(discrete_sogi_dc_t* sogi
 
 /**
  * @brief Gets the estimated DC offset.
+ * @param[in] sogi_dc Discrete SOGI DC instance.
+ * @return Estimated DC component in input units.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_discrete_sogi_dc_offset(discrete_sogi_dc_t* sogi_dc)
 {

@@ -1,7 +1,7 @@
 /**
  * @file pll_srf.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for a three-phase Synchronous Reference Frame PLL (SRF-PLL).
+ * @brief Three-phase synchronous-frame PLL and frequency estimation.
  * @version 1.1
  * @date 2025-08-05
  *
@@ -36,77 +36,72 @@ typedef struct _tag_srf_pll_3ph
     //
     // Input Variables
     //
-    vector2_gt e_ab; //!< Input voltage in the alpha-beta-axis of the stationary reference frame.
+    vector2_gt e_ab; /**< Stationary alpha-beta input voltage in p.u. */
 
     //
     // Output Variables
     //
-    ctrl_gt theta;        //!< Estimated grid angle, in per-unit format (0 to 1.0 represents 0 to 2*pi).
-    ctl_vector2_t phasor; //!< Phasor corresponding to the estimated angle {sin(theta), cos(theta)}.
-    ctrl_gt freq_pu;      //!< Estimated grid frequency, in per-unit format.
-    ctrl_gt v_mag;        //!< Output voltage magnitude
+    ctrl_gt theta; /**< Integrated electrical angle in turns, 1.0 == 2*pi rad. */
+    ctl_vector2_t phasor; /**< Electrical sine and cosine indexed by phasor_sin and phasor_cos. */
+    ctrl_gt freq_pu; /**< Estimated electrical frequency divided by nominal frequency in Hz. */
+    ctrl_gt v_mag; /**< Estimated d-axis grid voltage in p.u. */
 
     //
     // Intermediate Variables
     //
-    ctrl_gt e_error; //!< The error signal (q-axis voltage) used by the PI controller.
+    ctrl_gt e_error; /**< PLL q-axis voltage error in p.u. */
 
     //
     // Parameters
     //
-    ctrl_gt freq_sf; //!< Scaling factor to convert per-unit frequency to per-unit angle increment per tick.
+    ctrl_gt freq_sf; /**< Electrical turns per tick at nominal frequency. */
 
     //
     // Internal Controller Objects
     //
-    ctl_pid_t pid_pll; //!< PI controller for the phase-locking loop. Output is the frequency deviation.
+    ctl_pid_t pid_pll; /**< PI controller for the phase-locking loop. Output is the frequency deviation. */
 
 } srf_pll_t;
 
 /**
- * @brief Initializes the three-phase PLL controller.
- * @ingroup CTL_PLL_API
- *
- * @param[out] pll Pointer to the @ref srf_pll_t structure to be initialized.
- * @param[in] f_base The nominal grid frequency (e.g., 50 or 60 Hz), used as the per-unit base.
- * @param[in] pid_kp Proportional gain for the phase-locking PI controller.
- * @param[in] pid_Ti Integral time constant for the phase-locking PI controller (in seconds).
- * @param[in] pid_Td Derivative time constant (typically 0 for a PI controller).
- * @param[in] f_ctrl The controller's execution frequency (sampling frequency) in Hz.
+ * @brief Configure the SRF-PLL with proportional gain and integral and derivative times.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_Ti Integral time in seconds.
+ * @param[in] pid_Td Derivative time in seconds.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
  */
 void ctl_init_sfr_pll_T(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, parameter_gt pid_Ti,
                         parameter_gt pid_Td, parameter_gt f_ctrl);
 
 /**
- * @brief Initializes the three-phase PLL controller.
- * @ingroup CTL_PLL_API
- *
- * @param[out] pll Pointer to the @ref srf_pll_t structure to be initialized.
- * @param[in] f_base The nominal grid frequency (e.g., 50 or 60 Hz), used as the per-unit base.
- * @param[in] pid_kp Proportional gain for the phase-locking PI controller.
- * @param[in] pid_ki Integral gain for the phase-locking PI controller (in seconds).
- * @param[in] pid_kd Derivative time constant (typically 0 for a PI controller).
- * @param[in] f_ctrl The controller's execution frequency (sampling frequency) in Hz.
+ * @brief Configure the SRF-PLL with explicit proportional, integral and derivative gains.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_ki PLL integral gain per second.
+ * @param[in] pid_kd PLL derivative gain in seconds.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
  */
 void ctl_init_sfr_pll(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, parameter_gt pid_ki,
                       parameter_gt pid_kd, parameter_gt f_ctrl);
 
 /**
- * @brief Initializes the SRF-PLL by automatically calculating the PI parameters based on the desired bandwidth and damping ratio.
- * @param[out] pll            Pointer to the PLL structure to be initialized.
- * @param[in]  f_base         The nominal grid frequency in Hz (e.g., 50.0 or 60.0).
- * @param[in]  f_ctrl         The control loop execution frequency (sampling frequency) in Hz (e.g., 10000.0).
- * @param[in]  voltage_mag    The magnitude of the input voltage vector (sqrt(alpha^2 + beta^2)). Set this to 1.0 if the input voltages are already normalized (per-unit).
- * @param[in]  bandwidth_hz   The desired bandwidth of the PLL in Hz. Recommended range: 10.0 ~ 30.0 Hz.
- * @param[in]  damping_factor The damping ratio (zeta). Recommended value: 0.707.
+ * @brief Design the SRF-PLL from operating voltage, target bandwidth and damping ratio.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+ * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
+ * @param[in] damping_factor Dimensionless PLL damping ratio.
  */
 void ctl_init_srf_pll_auto_tune(srf_pll_t* pll, parameter_gt f_base, parameter_gt f_ctrl, parameter_gt voltage_mag,
                                 parameter_gt bandwidth_hz, parameter_gt damping_factor);
 
 /**
- * @brief Clears the internal states of the three-phase PLL controller.
- * @ingroup CTL_PLL_API
- * @param[out] pll Pointer to the @ref srf_pll_t structure.
+ * @brief Restore zero angle, unit frequency and a cleared loop regulator.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
  */
 GMP_STATIC_INLINE void ctl_clear_pll_3ph(srf_pll_t* pll)
 {
@@ -127,16 +122,13 @@ GMP_STATIC_INLINE void ctl_clear_pll_3ph(srf_pll_t* pll)
 }
 
 /**
- * @brief Executes one step of the three-phase PLL algorithm.
- * @ingroup CTL_PLL_API
- * @details This function performs a Park transform on the input alpha-beta voltages
- * using the estimated angle, calculates the q-axis error, updates the PI controller,
- * and integrates the frequency to get the new angle.
- *
- * @param[out] pll Pointer to the @ref srf_pll_t structure.
- * @param[in] alpha The measured alpha-axis voltage.
- * @param[in] beta The measured beta-axis voltage.
- * @return The newly estimated grid angle (theta) in per-unit format.
+ * @brief Use the measured q-axis voltage error to update frequency and electrical phase once at f_ctrl.
+ * @details The stored phasor uses the previous angle for Park transformation. The return value is the angle
+ * after this sample's frequency increment.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] alpha Stationary alpha-axis voltage in p.u.
+ * @param[in] beta Stationary beta-axis voltage in p.u.
+ * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_pll_3ph(srf_pll_t* pll, ctrl_gt alpha, ctrl_gt beta)
 {

@@ -1,5 +1,5 @@
 /**
- * @file pmsm_ctrl.c
+ * @file ctl_mc_pmsm_ctrl.c
  * @author javnson (javnson@zju.edu.cn)
  * @brief Implementation file for the PMSM Bare-metal Controller.
  * @version 1.05
@@ -15,14 +15,12 @@
 
 #include <ctl/component/motor_control/suite_pmsm/pmsm_ctrl.h>
 
-/**
+/*
  * @ingroup MC_PMSM_FUNCTIONS
- * @brief Configures and initializes a PMSM controller instance based on provided parameters.
+ * Configures and initializes a PMSM controller instance based on provided parameters.
  * @details This function sets up the PID controllers and other internal parameters of the controller
  * instance according to the values specified in the `init` structure. It must be called before
  * the controller is used.
- * @param[out] ctrl Pointer to the PMSM controller instance to be initialized.
- * @param[in] init Pointer to the initialization structure containing all configuration parameters.
  */
 void ctl_init_pmsm_controller(pmsm_controller_t* ctrl, pmsm_controller_init_t* init)
 {
@@ -84,13 +82,11 @@ void ctl_init_pmsm_controller(pmsm_controller_t* ctrl, pmsm_controller_init_t* i
     ctl_pmsm_ctrl_valphabeta_mode(ctrl);
 }
 
-/**
+/*
  * @ingroup MC_PMSM_FUNCTIONS
- * @brief Attaches the PMSM controller to a three-phase PWM output interface.
+ * Attaches the PMSM controller to a three-phase PWM output interface.
  * @details This function links the controller's output to a hardware-specific PWM interface,
  * establishing the path for the final control signal.
- * @param[out] ctrl Pointer to the PMSM controller instance.
- * @param[in] pwm_out Pointer to the three-phase PWM interface instance.
  */
 void ctl_attach_pmsm_output(pmsm_controller_t* ctrl, tri_pwm_ift* pwm)
 {

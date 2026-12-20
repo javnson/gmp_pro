@@ -64,6 +64,9 @@ extern "C"
  * - **2**: Uses 2 phase current sensors.
  */
 #ifndef MTR_CTRL_CURRENT_MEASUREMENT_PHASES
+/**
+ * @brief MTR CTRL CURRENT MEASUREMENT PHASES.
+ */
 #define MTR_CTRL_CURRENT_MEASUREMENT_PHASES ((3))
 #endif // MTR_CTRL_CURRENT_MEASUREMENT_PHASES
 
@@ -75,6 +78,9 @@ extern "C"
  * - **0**: Disables voltage measurement.
  */
 #ifndef MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES
+/**
+ * @brief MTR CTRL VOLTAGE MEASUREMENT PHASES.
+ */
 #define MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES ((3))
 #endif // MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES
 
@@ -86,6 +92,9 @@ extern "C"
  * - **0**: User mode. Feedforward values must be specified manually by the user.
  */
 #ifndef MTR_CTRL_FEEDFORWARD_STRATEGY
+/**
+ * @brief MTR CTRL FEEDFORWARD STRATEGY.
+ */
 #define MTR_CTRL_FEEDFORWARD_STRATEGY (1)
 #endif // MTR_CTRL_FEEDFORWARD_STRATEGY
 
@@ -187,14 +196,14 @@ typedef struct _tag_pmsm_hfi_controller_init
 /**
  * @brief Initializes the PMSM HFI Controller.
  * @param[out] ctrl Pointer to the controller structure to initialize.
- * @param[in]  init Pointer to the structure containing initialization parameters.
+ * @param[in] init Pointer to the structure containing initialization parameters.
  */
 void ctl_init_pmsm_hfi_controller(pmsm_hfi_controller_t* ctrl, pmsm_hfi_controller_init_t* init);
 
 /**
  * @brief Attaches the controller to a three-phase PWM output interface.
- * @param[out] ctrl    Pointer to the controller structure.
- * @param[in]  pwm_out Pointer to the PWM interface to attach.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] pwm_out Pointer to the PWM interface to attach.
  */
 void ctl_attach_pmsm_hfi_output(pmsm_hfi_controller_t* ctrl, tri_pwm_ift* pwm_out);
 
@@ -368,25 +377,37 @@ GMP_STATIC_INLINE void ctl_step_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
 // Enable / Disable Functions
 //--------------------------------------------------------------------------
 
-/** @brief Enables the entire PMSM controller. */
+/**
+ * @brief Enables the entire PMSM controller.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
 {
     ctrl->flag_enable_controller = 1;
 }
 
-/** @brief Disables the entire PMSM controller. */
+/**
+ * @brief Disables the entire PMSM controller.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_pmsm_hfi_ctrl(pmsm_hfi_controller_t* ctrl)
 {
     ctrl->flag_enable_controller = 0;
 }
 
-/** @brief Enables PWM signal output. */
+/**
+ * @brief Enables PWM signal output.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_pmsm_hfi_ctrl_output(pmsm_hfi_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
 }
 
-/** @brief Disables PWM signal output. */
+/**
+ * @brief Disables PWM signal output.
+ * @param[in,out] ctrl PMSM HFI controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_pmsm_hfi_ctrl_output(pmsm_hfi_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 0;
@@ -414,9 +435,9 @@ GMP_STATIC_INLINE void ctl_pmsm_hfi_ctrl_valphabeta_mode(pmsm_hfi_controller_t* 
 /**
  * @brief Sets the target alpha and beta voltage components.
  * @details This function is only effective in V_alpha_beta mode.
- * @param[out] ctrl   Pointer to the controller structure.
- * @param[in]  valpha The target alpha-axis voltage.
- * @param[in]  vbeta  The target beta-axis voltage.
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] valpha The target alpha-axis voltage.
+ * @param[in] vbeta The target beta-axis voltage.
  */
 GMP_STATIC_INLINE void ctl_set_pmsm_hfi_ctrl_valphabeta(pmsm_hfi_controller_t* ctrl, ctrl_gt valpha, ctrl_gt vbeta)
 {
@@ -449,8 +470,8 @@ GMP_STATIC_INLINE void ctl_pmsm_hfi_ctrl_voltage_mode(pmsm_hfi_controller_t* ctr
  * @details In Vdq mode, these values are the primary setpoints. In other modes,
  * they act as feedforward terms.
  * @param[out] ctrl Pointer to the controller structure.
- * @param[in]  vd   The target d-axis voltage.
- * @param[in]  vq   The target q-axis voltage.
+ * @param[in] vd The target d-axis voltage.
+ * @param[in] vq The target q-axis voltage.
  */
 GMP_STATIC_INLINE void ctl_set_pmsm_hfi_ctrl_vdq_ff(pmsm_hfi_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
 {
@@ -482,8 +503,8 @@ GMP_STATIC_INLINE void ctl_pmsm_hfi_ctrl_current_mode(pmsm_hfi_controller_t* ctr
  * @details In Idq mode, these values are the primary setpoints. In velocity mode,
  * they act as feedforward terms.
  * @param[out] ctrl Pointer to the controller structure.
- * @param[in]  id   The target d-axis current.
- * @param[in]  iq   The target q-axis current.
+ * @param[in] id The target d-axis current.
+ * @param[in] iq The target q-axis current.
  */
 GMP_STATIC_INLINE void ctl_set_pmsm_hfi_ctrl_idq_ff(pmsm_hfi_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
 {
@@ -512,7 +533,7 @@ GMP_STATIC_INLINE void ctl_pmsm_hfi_ctrl_velocity_mode(pmsm_hfi_controller_t* ct
 /**
  * @brief Sets the target speed for the velocity controller.
  * @param[out] ctrl Pointer to the controller structure.
- * @param[in]  spd  The target speed in per-unit format.
+ * @param[in] spd The target speed in per-unit format.
  */
 GMP_STATIC_INLINE void ctl_set_pmsm_hfi_ctrl_speed(pmsm_hfi_controller_t* ctrl, ctrl_gt spd)
 {
@@ -539,9 +560,9 @@ GMP_STATIC_INLINE void ctl_pmsm_hfi_ctrl_position_mode(pmsm_hfi_controller_t* ct
 
 /**
  * @brief Sets the target position for the position controller.
- * @param[out] ctrl       Pointer to the controller structure.
- * @param[in]  revolution The target number of full revolutions.
- * @param[in]  pos        The fractional target position within the revolution (0.0 to 1.0).
+ * @param[out] ctrl Pointer to the controller structure.
+ * @param[in] revolution The target number of full revolutions.
+ * @param[in] pos The fractional target position within the revolution (0.0 to 1.0).
  */
 GMP_STATIC_INLINE void ctl_set_pmsm_hfi_ctrl_position(pmsm_hfi_controller_t* ctrl, int32_t revolution, ctrl_gt pos)
 {

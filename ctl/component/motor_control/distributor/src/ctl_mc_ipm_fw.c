@@ -1,9 +1,29 @@
-
+/**
+ * @file ctl_mc_ipm_fw.c
+ * @brief Fixed-angle IPM current distribution with voltage feedback.
+ * @details The selected d-to-q angle is in electrical radians. The signed current multiplies both
+ * trigonometric components. An angle of pi/2 therefore gives zero d current for either sign of the request.
+ * Update once per current-control sample at fs Hz.
+ */
 
 #include <ctl/math_block/gmp_math.h>
-#include <math.h> // For atan2f during initialization
 
 #include <ctl/component/motor_control/distributor/ipm_fw_distributor.h>
+
+void ctl_init_const_distributor(ipm_fw_distributor_t* dist, const ipm_fw_distributor_init_t* init)
+{
+    dist->vs_limit = init->v_base > real2param(1e-6) ? param2ctrl(init->v_lim / init->v_base) : CTL_CTRL_CONST_ZERO;
+    dist->alpha_lim_fw = param2ctrl(init->alpha_lim_fw);
+    dist->alpha_const = param2ctrl(init->alpha_const);
+    dist->alpha_neg_torque = param2ctrl(init->alpha_neg_torque);
+    dist->flag_enable_fw = 1;
+
+    // Both the base angle and the PI correction are in radians.
+    ctl_init_pid(&dist->fw_pid, init->kp_fw, init->ki_fw, CTL_PARAM_CONST_ZERO, init->fs);
+    ctl_set_pid_limit(&dist->fw_pid, dist->alpha_lim_fw, CTL_CTRL_CONST_ZERO);
+    ctl_set_pid_int_limit(&dist->fw_pid, dist->alpha_lim_fw, CTL_CTRL_CONST_ZERO);
+    ctl_clear_const_distributor(dist);
+}
 
 //
 ///**

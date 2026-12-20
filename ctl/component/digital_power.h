@@ -1,6 +1,17 @@
 /**
+ * @file digital_power.h
+ * @brief Digital power controllers and grid synchronization.
+ * @note This optional C index declares no independent API. Select individual
+ * headers in ctl/component_f or cctl/ctl_component for typed implementations.
+ */
+#ifndef GMP_CTL_COMPONENT_DIGITAL_POWER_H
+#define GMP_CTL_COMPONENT_DIGITAL_POWER_H
+
+#include <ctl/math_block/gmp_math.h>
+
+/**
  * @defgroup CTL_DP_LIB Digital Power Control Library
- * @brief The whole Digital Power Control Library. The root module for the entire DP library.
+ * @brief Digital power conversion, grid interfaces and synchronization.
  */
 
 //
@@ -19,23 +30,40 @@
  * @brief Pre-configured controllers for common power electronics topologies.
  */
 
-//
-// ----------------- Basic Components -----------------
-//
+// BASIC
 
 /**
- * @defgroup buck_controller_api Buck Controller API
- * @ingroup CTL_TOPOLOGIES
- * @brief Functions and data structures for Buck converter control.
+ * @addtogroup protection_strategy_api
+ * @ingroup CTL_COMPONENTS
+ * @brief Functions and data structures for standard VIP (Voltage, Current, Power) protection.
  */
-#include <ctl/component/digital_power/buck.h>
+#include <ctl/component/digital_power/basic/protectoion_strategy.h>
+
+/**
+ * @addtogroup sil_interface_api Software-in-the-Loop (SIL) Interface API
+ * @ingroup CTL_COMPONENTS
+ * @brief Data structures for communication with a simulation environment.
+ */
+#include <ctl/component/digital_power/basic/std_sil_dp_interface.h>
+#include <ctl/component/digital_power/basic/virtual_imp.h>
+
+// DCDC
 
 /**
  * @defgroup boost_controller_api Boost Controller API
  * @ingroup CTL_TOPOLOGIES
  * @brief Functions and data structures for Boost converter control.
  */
-#include <ctl/component/digital_power/boost.h>
+#include <ctl/component/digital_power/dcdc/boost.h>
+
+/**
+ * @defgroup buck_controller_api Buck Controller API
+ * @ingroup CTL_TOPOLOGIES
+ * @brief Functions and data structures for Buck converter control.
+ */
+#include <ctl/component/digital_power/dcdc/buck.h>
+#include <ctl/component/digital_power/dcdc/clllc.h>
+#include <ctl/component/digital_power/dcdc/dcdc_core.h>
 
 /**
  * @defgroup CTL_BUCKBOOST_API 4-Switch Buck-Boost API
@@ -43,29 +71,9 @@
  * @brief Provides a duty cycle calculation strategy for a 4-switch Buck-Boost converter,
  * covering four distinct operating regions for smooth transitions.
  */
-#include <ctl/component/digital_power/buckboost.h>
+#include <ctl/component/digital_power/dcdc/fsbb.h>
 
-/**
- * @defgroup protection_strategy_api Protection Strategy API
- * @ingroup CTL_COMPONENTS
- * @brief Functions and data structures for standard VIP (Voltage, Current, Power) protection.
- */
-#include <ctl/component/digital_power/basic/protectoion_strategy.h>
-
-/**
- * @defgroup sil_interface_api Software-in-the-Loop (SIL) Interface API
- * @ingroup CTL_COMPONENTS
- * @brief Data structures for communication with a simulation environment.
- */
-#include <ctl/component/digital_power/basic/std_sil_dp_interface.h>
-
-//
-// ----------------- Hardware preset -----------------
-//
-
-//
-// ----------------- MPPT Algorithm -----------------
-//
+// MPPT
 
 /**
  * @defgroup mppt_api MPPT(Maximum Power Point Tracking) API
@@ -75,9 +83,7 @@
 #include <ctl/component/digital_power/mppt/INC_algorithm.h>
 #include <ctl/component/digital_power/mppt/PnO_algorithm.h>
 
-//
-// ----------------- Single Phase inverter -----------------
-//
+// SINV
 
 /**
  * @defgroup CTL_TOPOLOGY_SINV_H_API Single-Phase Inverter Topology API
@@ -86,60 +92,58 @@
  * comprehensive single-phase inverter, including harmonic compensation and multiple
  * operating modes.
  */
-#include <ctl/component/digital_power/single_phase/single_phase_dc_ac.h>
+#include <ctl/component/digital_power/sinv/sinv_core.h>
+#include <ctl/component/digital_power/sinv/sinv_outer_loop.h>
+#include <ctl/component/digital_power/sinv/sinv_protect.h>
+#include <ctl/component/digital_power/sinv/sinv_rc_core.h>
+#include <ctl/component/digital_power/sinv/sinv_ref_gen.h>
+#include <ctl/component/digital_power/sinv/sms_pq.h>
 
 /**
- * @defgroup spfc_api Single Phase PFC API
+ * @addtogroup spfc_api Single Phase PFC API
  * @ingroup CTL_TOPOLOGIES
  * @brief Controller for single-phase Power Factor Correction.
  */
-#include <ctl/component/digital_power/single_phase/spfc.h>
+#include <ctl/component/digital_power/sinv/spfc.h>
 
 /**
- * @defgroup spll_api Single Phase PLL API
+ * @addtogroup spll_api Single Phase PLL API
  * @ingroup CTL_COMPONENTS
  * @brief A Phase-Locked Loop for single-phase grid synchronization.
  */
-#include <ctl/component/digital_power/single_phase/spll.h>
+#include <ctl/component/digital_power/sinv/spll_sogi.h>
+#include <ctl/component/digital_power/sinv/spll_sogi_dc.h>
+
+// INV
 
 /**
- * @defgroup sp_modulation_api Single-Phase Modulation API
- * @ingroup CTL_COMPONENTS
- * @brief Generates PWM signals for a single-phase H-bridge inverter.
- */
-#include <ctl/component/digital_power/single_phase/sp_modulation.h>
-
-//
-// ----------------- Three Phase inverter -----------------
-//
-
-/**
- * @defgroup CTL_TOPOLOGY_INV_H_API Three-Phase Inverter Topology API
+ * @addtogroup CTL_TOPOLOGY_INV_H_API
  * @ingroup CTL_TOPOLOGIES
  * @brief Defines the data structures, control flags, and function interfaces for a
  * comprehensive three-phase inverter, including harmonic compensation, droop control,
  * and multiple operating modes.
  */
-#include <ctl/component/digital_power/three_phase/three_phase_dc_ac.h>
+#include <ctl/component/digital_power/inv/gfl_core.h>
+#include <ctl/component/digital_power/inv/gfl_pq_ctrl.h>
+#include <ctl/component/digital_power/inv/gfl_pq_droop_ctrl.h>
+#include <ctl/component/digital_power/inv/gfm_droop.h>
+#include <ctl/component/digital_power/inv/inv_gfm_droop_ctrl.h>
+#include <ctl/component/digital_power/inv/inv_gfm_handover.h>
+#include <ctl/component/digital_power/inv/inv_gfm_transition.h>
+#include <ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h>
+#include <ctl/component/digital_power/inv/inv_gfm_vsm_ctrl.h>
+#include <ctl/component/digital_power/inv/inv_hcm.h>
+#include <ctl/component/digital_power/inv/inv_neg_ctrl.h>
+#include <ctl/component/digital_power/inv/inv_voltage_ctrl.h>
+#include <ctl/component/digital_power/inv/inv_zero_ctrl.h>
+#include <ctl/component/digital_power/inv/pll_ddsrf.h>
+#include <ctl/component/digital_power/inv/pll_dsogi.h>
 
 /**
- * @defgroup CTL_VIENNA_PFC_API Vienna Rectifier PFC API
- * @ingroup CTL_TOPOLOGIES
- * @brief Control functions and data structures for a three-phase Vienna PFC.
- */
-#include <ctl/component/digital_power/three_phase/Vienna.h>
-
-/**
- * @defgroup CTL_PLL_API Three Phase Phase-Locked Loop (PLL) API
+ * @addtogroup CTL_PLL_API
  * @ingroup CTL_COMPONENTS
  * @brief A standard three-phase SRF-PLL for grid synchronization.
  */
-#include <ctl/component/digital_power/three_phase/pll.h>
+#include <ctl/component/digital_power/inv/pll_srf.h>
 
-/**
- * @defgroup CTL_TP_MODULATION_API Three-Phase Modulation API
- * @ingroup CTL_COMPONENTS
- * @brief Provides functions for generating three-phase PWM signals from voltage commands,
- * including dead-time compensation based on current direction.
- */
-#include <ctl/component/digital_power/three_phase/pll.h>
+#endif // GMP_CTL_COMPONENT_DIGITAL_POWER_H

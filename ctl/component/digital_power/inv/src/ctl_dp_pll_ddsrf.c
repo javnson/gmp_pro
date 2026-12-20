@@ -1,14 +1,11 @@
 /**
- * @file ctl_dp_three_phase.c
+ * @file ctl_dp_pll_ddsrf.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Implementation for three-phase digital power controller modules.
+ * @brief Decoupled dual synchronous-frame PLL for unbalanced grid voltages.
  * @version 1.05
  * @date 2025-08-05
  *
  * @copyright Copyright GMP(c) 2024
- *
- * @brief Initialization functions for three-phase digital power components,
- * including the Three-Phase PLL and bridge modulation modules.
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -19,6 +16,15 @@
 
 #include <ctl/component/digital_power/inv/pll_ddsrf.h>
 
+/**
+ * @brief Initialize both rotating frames, decoupling filters and the PLL regulator.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_ki PLL integral gain per second.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] decoupling_fc Cutoff frequency of the sequence decoupling filters in Hz.
+ */
 void ctl_init_ddsrf_pll(ddsrf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, parameter_gt pid_ki,
                         parameter_gt f_ctrl, parameter_gt decoupling_fc)
 {
@@ -39,8 +45,12 @@ void ctl_init_ddsrf_pll(ddsrf_pll_t* pll, parameter_gt f_base, parameter_gt pid_
 }
 
 /**
- * @brief Auto-tune and initialize the DDSRF-PLL.
- * @details Bandwidth usually 20-30Hz. Decoupling FC usually f_base/sqrt(2).
+ * @brief Derive the DDSRF regulator and decoupling filters from the design bandwidth.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+ * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
  */
 void ctl_init_ddsrf_pll_auto_tune(ddsrf_pll_t* pll, parameter_gt f_base, parameter_gt f_ctrl, parameter_gt voltage_mag,
                                   parameter_gt bandwidth_hz)

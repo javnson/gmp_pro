@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_zero_ctrl.c
+ * @brief Tunable zero-sequence current loop and voltage injection.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/inv_zero_ctrl.h>
 
+/**
+ * @brief Select default zero-sequence resonance and output limits from the GFL design.
+ * @param[out] zero_init Zero-sequence proportional and resonant settings.
+ * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
+ */
 void ctl_auto_tuning_zero_inv(inv_zero_ctrl_init_t* zero_init, const gfl_inv_ctrl_init_t* gfl_init)
 {
     parameter_gt loop_bw;
@@ -25,6 +35,11 @@ void ctl_auto_tuning_zero_inv(inv_zero_ctrl_init_t* zero_init, const gfl_inv_ctr
     zero_init->output_limit_min = -0.5f;
 }
 
+/**
+ * @brief Initialize the QPR coefficients, proportional gain and output clamps.
+ * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_update_zero_inv_coeff(inv_zero_ctrl_t* zero, const inv_zero_ctrl_init_t* init)
 {
     gmp_ctl_assert(zero);
@@ -45,6 +60,11 @@ void ctl_update_zero_inv_coeff(inv_zero_ctrl_t* zero, const inv_zero_ctrl_init_t
     zero->flag_tune_pending = 0;
 }
 
+/**
+ * @brief Initialize an inactive zero-sequence loop with disconnected feedback and injection ports.
+ * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_zero_inv(inv_zero_ctrl_t* zero, const inv_zero_ctrl_init_t* init)
 {
     gmp_ctl_assert(zero);
@@ -58,6 +78,18 @@ void ctl_init_zero_inv(inv_zero_ctrl_t* zero, const inv_zero_ctrl_init_t* init)
     zero->flag_enable = 0;
 }
 
+/**
+ * @brief Stage a new QPR coefficient set for deployment at a control boundary.
+ * @details Prepare the update outside the control ISR. Serialize access to the shadow buffer. Invalid gain or
+ * frequency arguments leave the pending request unchanged.
+ * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
+ * @param[in] kp Nonnegative proportional gain in p.u. voltage per p.u. current.
+ * @param[in] kr Nonnegative resonant gain in the QPR controller convention.
+ * @param[in] freq_resonant Resonant frequency in Hz, positive and below half of fs.
+ * @param[in] freq_cut Resonator cutoff frequency in Hz, positive and below half of fs.
+ * @param[in] mode Discretization mode accepted by the QR tuner.
+ * @param[in] fs Positive execution rate of this loop in Hz.
+ */
 void ctl_tune_zero_inv_ctrl(inv_zero_ctrl_t* zero, parameter_gt kp, parameter_gt kr,
                             parameter_gt freq_resonant, parameter_gt freq_cut,
                             ctl_tune_qr_mode_e mode, parameter_gt fs)

@@ -1,5 +1,5 @@
 /**
- * @file ctl_dp_topology_sinv.c
+ * @file ctl_dp_sinv_core.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implements the initialization for a preset single-phase inverter topology.
  * @version 0.2
@@ -20,9 +20,8 @@
 
 #include <ctl/component/digital_power/sinv/sinv_core.h>
 
-/**
- * @brief Auto-tunes the SINV Core parameters based on rigorous analytical models.
- * @param[in,out] init Pointer to the init structure.
+/*
+ * Auto-tunes the SINV Core parameters based on rigorous analytical models.
  */
 void ctl_auto_tuning_sinv_core(ctl_sinv_core_init_t* init)
 {
@@ -59,11 +58,9 @@ void ctl_auto_tuning_sinv_core(ctl_sinv_core_init_t* init)
     init->kr_harm_tuned = init->kr_fund_tuned * CTL_PARAM_CONST_1_OVER_2;
 }
 
-/**
- * @brief Initializes the SINV Core using the tuned parameters.
+/*
+ * Initializes the SINV Core using the tuned parameters.
  * @note Unlike sinv_rc_core, this does NOT require an external buffer injection.
- * @param[out] core Pointer to the core structure.
- * @param[in]  init Pointer to the populated and tuned init structure.
  */
 void ctl_init_sinv_core(ctl_sinv_core_t* core, const ctl_sinv_core_init_t* init)
 {

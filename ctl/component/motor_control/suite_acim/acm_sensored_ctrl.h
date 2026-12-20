@@ -102,6 +102,9 @@ extern "C"
  * @brief Selects the number of phase currents to measure (2 or 3).
  */
 #ifndef MTR_CTRL_CURRENT_MEASUREMENT_PHASES
+/**
+ * @brief MTR CTRL CURRENT MEASUREMENT PHASES.
+ */
 #define MTR_CTRL_CURRENT_MEASUREMENT_PHASES ((2))
 #endif
 
@@ -109,6 +112,9 @@ extern "C"
  * @brief Selects the number of phase voltages to measure (0, 2, or 3).
  */
 #ifndef MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES
+/**
+ * @brief MTR CTRL VOLTAGE MEASUREMENT PHASES.
+ */
 #define MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES ((3))
 #endif
 
@@ -117,11 +123,14 @@ extern "C"
  * This macro will be replaced by flag.
  */
 #ifndef MTR_CTRL_FEEDFORWARD_STRATEGY
+/**
+ * @brief MTR CTRL FEEDFORWARD STRATEGY.
+ */
 #define MTR_CTRL_FEEDFORWARD_STRATEGY (0)
 #endif
 
-/** 
- * @} 
+/**
+ * @}
  */ // end of MC_ACM_CONFIG group
 
 /*---------------------------------------------------------------------------*/
@@ -220,8 +229,8 @@ typedef struct _tag_acm_sensored_bare_controller_init
 
 } acm_sensored_bare_controller_init_t;
 
-/** 
- * @} 
+/**
+ * @}
  */ // end of MC_ACM_STRUCTS group
 
 /*---------------------------------------------------------------------------*/
@@ -240,7 +249,7 @@ typedef struct _tag_acm_sensored_bare_controller_init
 /**
  * @brief Initializes the sensored ACM controller.
  * @param[out] ctrl Pointer to the controller structure.
- * @param[in]  init Pointer to the initialization parameters.
+ * @param[in] init Pointer to the initialization parameters.
  */
 void ctl_init_acm_sensored_bare_controller(acm_sensored_bare_controller_t* ctrl,
                                            acm_sensored_bare_controller_init_t* init);
@@ -248,14 +257,14 @@ void ctl_init_acm_sensored_bare_controller(acm_sensored_bare_controller_t* ctrl,
 /**
  * @brief Attaches the PWM output interface to the controller.
  * @param[out] ctrl Pointer to the controller structure.
- * @param[in]  pwm_out Pointer to the PWM interface.
+ * @param[in] pwm_out Pointer to the PWM interface.
  */
 void ctl_attach_acm_sensored_bare_output(acm_sensored_bare_controller_t* ctrl, tri_pwm_ift* pwm_out);
 
 /**
  * @brief Attaches the rotor position encoder interface to the controller.
  * @param[out] ctrl Pointer to the controller structure.
- * @param[in]  rotor_enc Pointer to the rotor position encoder interface.
+ * @param[in] rotor_enc Pointer to the rotor position encoder interface.
  */
 void ctl_attach_acm_sensored_bare_rotor_postion(acm_sensored_bare_controller_t* ctrl, rotation_ift* rotor_enc);
 
@@ -398,32 +407,50 @@ GMP_STATIC_INLINE void ctl_step_acm_sensored_ctrl(acm_sensored_bare_controller_t
 
 // --- Enable / Disable Functions ---
 
-/** @brief Enables the entire controller. */
+/**
+ * @brief Enables the entire controller.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_acm_sensored_ctrl(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_controller = 1;
 }
-/** @brief Disables the entire controller. */
+/**
+ * @brief Disables the entire controller.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_acm_sensored_ctrl(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_controller = 0;
 }
-/** @brief Enables the PWM output. */
+/**
+ * @brief Enables the PWM output.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_acm_sensored_ctrl_output(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
 }
-/** @brief Disables the PWM output. */
+/**
+ * @brief Disables the PWM output.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_acm_sensored_ctrl_output(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 0;
 }
-/** @brief Enables the flux estimator. */
+/**
+ * @brief Enables the flux estimator.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_acm_sensored_ctrl_flux_est(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_flux_est = 1;
 }
-/** @brief Disables the flux estimator. */
+/**
+ * @brief Disables the flux estimator.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_acm_sensored_ctrl_flux_est(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_flux_est = 0;
@@ -431,7 +458,10 @@ GMP_STATIC_INLINE void ctl_disable_acm_sensored_ctrl_flux_est(acm_sensored_bare_
 
 // --- Mode Control Functions ---
 
-/** @brief Sets the controller to Valpha-Vbeta open-loop mode. */
+/**
+ * @brief Sets the controller to Valpha-Vbeta open-loop mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_valphabeta_mode(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -440,7 +470,12 @@ GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_valphabeta_mode(acm_sensored_bare_c
     ctrl->flag_enable_velocity_ctrl = 0;
 }
 
-/** @brief Sets the target Valpha and Vbeta voltages. */
+/**
+ * @brief Sets the target Valpha and Vbeta voltages.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] valpha Stationary alpha-axis voltage in p.u.
+ * @param[in] vbeta Stationary beta-axis voltage in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_acm_sensored_ctrl_valphabeta(acm_sensored_bare_controller_t* ctrl, ctrl_gt valpha,
                                                             ctrl_gt vbeta)
 {
@@ -449,7 +484,10 @@ GMP_STATIC_INLINE void ctl_set_acm_sensored_ctrl_valphabeta(acm_sensored_bare_co
     ctrl->vab0_set.dat[phase_0] = 0;
 }
 
-/** @brief Sets the controller to Vd-Vq open-loop voltage mode. */
+/**
+ * @brief Sets the controller to Vd-Vq open-loop voltage mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_voltage_mode(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -458,14 +496,22 @@ GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_voltage_mode(acm_sensored_bare_cont
     ctrl->flag_enable_velocity_ctrl = 0;
 }
 
-/** @brief Sets the feedforward/reference Vd and Vq voltages. */
+/**
+ * @brief Sets the feedforward/reference Vd and Vq voltages.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] vd Direct-axis voltage in p.u.
+ * @param[in] vq Quadrature-axis voltage in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_acm_sensored_ctrl_vdq_ff(acm_sensored_bare_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
 {
     ctrl->vdq_ff.dat[phase_d] = vd;
     ctrl->vdq_ff.dat[phase_q] = vq;
 }
 
-/** @brief Sets the controller to Id-Iq closed-loop current mode. */
+/**
+ * @brief Sets the controller to Id-Iq closed-loop current mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_current_mode(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -474,14 +520,22 @@ GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_current_mode(acm_sensored_bare_cont
     ctrl->flag_enable_velocity_ctrl = 0;
 }
 
-/** @brief Sets the feedforward/reference Id and Iq currents. */
+/**
+ * @brief Sets the feedforward/reference Id and Iq currents.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] id Direct-axis current in p.u.
+ * @param[in] iq Quadrature-axis current in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_acm_sensored_ctrl_idq_ff(acm_sensored_bare_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
 {
     ctrl->idq_ff.dat[phase_d] = id;
     ctrl->idq_ff.dat[phase_q] = iq;
 }
 
-/** @brief Sets the controller to closed-loop velocity mode. */
+/**
+ * @brief Sets the controller to closed-loop velocity mode.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ */
 GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_velocity_mode(acm_sensored_bare_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -490,18 +544,22 @@ GMP_STATIC_INLINE void ctl_acm_sensored_ctrl_velocity_mode(acm_sensored_bare_con
     ctrl->flag_enable_velocity_ctrl = 1;
 }
 
-/** @brief Sets the target speed reference. */
+/**
+ * @brief Sets the target speed reference.
+ * @param[in,out] ctrl Acm sensored bare controller instance.
+ * @param[in] spd Speed.
+ */
 GMP_STATIC_INLINE void ctl_set_acm_sensored_ctrl_speed(acm_sensored_bare_controller_t* ctrl, ctrl_gt spd)
 {
     ctrl->speed_set = spd;
 }
 
-/** 
- * @} 
+/**
+ * @}
  */ // end of MC_ACM_FUNCTIONS group
 
-/** 
- * @} 
+/**
+ * @}
  */ // end of MC_ACM_SENSORED_CONTROLLER group
 
 #ifdef __cplusplus

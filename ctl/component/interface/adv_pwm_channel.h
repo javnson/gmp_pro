@@ -2,8 +2,8 @@
  * @file adv_pwm_channel.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Advanced Per-Unitized PWM Modulation Engine for Digital Power Electronics.
- * @details This module provides a unified Per-Unit framework for concurrent Period (Frequency), 
- * Phase, and Duty modulation. By systemically aligning all dimensions to the "Period/Time" domain, 
+ * @details This module provides a unified Per-Unit framework for concurrent Period (Frequency),
+ * Phase, and Duty modulation. By systemically aligning all dimensions to the "Period/Time" domain,
  * all scaling transformations maintain absolute perfect linearity while eliminating hardware runtime divisions.
  * @version 0.2
  * @date 2026-06-18
@@ -11,7 +11,7 @@
  * @copyright Copyright GMP(c) 2026
  *
  * @note **Unified Period-Domain Scaling Verification Example:**
- * Consider a hardware timer clock where the nominal switching timebase corresponds 
+ * Consider a hardware timer clock where the nominal switching timebase corresponds
  * to exactly 1000 clock ticks (e.g., 100 kHz at 100 MHz clock).
  * * 1. Setup Phase:
  * - Configure `period_base = 1000` (The hardware baseline clock ticks for 1.0 PU period).
@@ -20,7 +20,7 @@
  * - Input: `raw.phase  = 0.25 PU` (Commanding a 90-degree phase shift based on the active period)
  * - Input: `raw.duty   = 0.50 PU` (Commanding a 50% pulse width based on the active period)
  * * 3. Mathematical Compilation Pipeline inside `ctl_step_adv_pwm_channel`:
- * - **Real-time Active Period (Ticks):** * `period = raw.period * period_base` = 1.20 * 1000 = 1200 ticks. 
+ * - **Real-time Active Period (Ticks):** * `period = raw.period * period_base` = 1.20 * 1000 = 1200 ticks.
  * - **Real-time Active Phase Offset (Ticks):** * `phase = raw.phase * period` = 0.25 * 1200 = 300 ticks.
  * - **Real-time Active Duty Threshold (Ticks):** * `duty = raw.duty * period` = 0.50 * 1200 = 600 ticks.
  * * 4. Final Output Mapping Matrix to Hardware Registers:
@@ -98,7 +98,7 @@ typedef struct _tag_adv_pwm_channel
      */
     pwm_gt phase;
     /**
-     * @brief OUTPUT: Computed definitive absolute integer compare match threshold ticks for hardware register (e.g., CMPA). 
+     * @brief OUTPUT: Computed definitive absolute integer compare match threshold ticks for hardware register (e.g., CMPA).
      */
     pwm_gt duty;
     /** @brief OUTPUT: Absolute dead-band ticks (DBRED/DBFED). */

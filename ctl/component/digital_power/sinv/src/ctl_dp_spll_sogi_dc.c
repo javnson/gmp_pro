@@ -1,14 +1,11 @@
 /**
- * @file ctl_dp_single_phase.c
+ * @file ctl_dp_spll_sogi_dc.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Implementation for single-phase digital power controller modules.
+ * @brief Initialize the DC-rejecting single-phase PLL and scale turns per sample.
  * @version 1.0
  * @date 2025-08-05
  *
  * @copyright Copyright GMP(c) 2024
- *
- * @brief Initialization functions for single-phase digital power components,
- * including the Single-Phase PLL, H-Bridge Modulation, and PFC controllers.
  */
 
 #include <ctl/math_block/gmp_math.h>

@@ -1,14 +1,14 @@
-﻿/**
- * @file pwm_modulator.h
+/**
+ * @file spwm_modulator.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for three-phase bridge modulation with dead-time compensation.
+ * @brief Three-level neutral-point-clamped PWM with current-dependent dead-time compensation.
  * @version 1.0
  * @date 2026-01-15
  *
  * @copyright Copyright GMP(c) 2025
  */
 
-/** 
+/**
  * @defgroup CTL_TP_MODULATION_API Three-Phase Modulation API
  * @{
  * @ingroup GMP_CTL_COMMON_INTERFACES
@@ -30,6 +30,9 @@ extern "C"
  * @brief This macro notice that using negative logic.
  */
 #ifndef PWM_MODULATOR_USING_NEGATIVE_LOGIC
+/**
+ * @brief Set to one to invert the sign of the phase command before duty conversion.
+ */
 #define PWM_MODULATOR_USING_NEGATIVE_LOGIC (0)
 #endif // PWM_MODULATOR_USING_NEGATIVE_LOGIC
 
@@ -39,7 +42,7 @@ extern "C"
 
 /**
  * @brief Data structure for the three-phase bridge SPWM modulation module.
- * @note Recommended Value for Current Dead band: 
+ * @note Recommended Value for Current Dead band:
  * - Theoretical Minimum: I_min = 2 * Coss * Vdc / T_dt
  * - Practical Setting: Typically 1% to 3% of the rated current.
  * - Tuning Guide: Set higher if zero-crossing oscillation occurs; set lower if crossover distortion is observed.
@@ -61,7 +64,7 @@ typedef struct _tag_spwm_modulator
     ctrl_gt current_hysteresis_band; //!< Hysteresis band width (e.g., 0.005pu).
 
     // --- Internal State ---
-    vector3_gt vabc_out;
+    vector3_gt vabc_out; //!< Three phase modulation references in p.u.
     signed short last_current_dir[3];         //!< State memory: 1(Pos), -1(Neg), 0(None).
     fast_gt flag_enable_deadband_compensator; //!< Enable dead band compensator.
 } spwm_modulator_t;
@@ -69,7 +72,7 @@ typedef struct _tag_spwm_modulator
 /**
  * @brief Clears the internal states of the modulation module.
  * @ingroup CTL_TP_MODULATION_API
- * @param[out] mod Pointer to the @ref spwm_modulator_t structure.
+ * @param[in,out] mod Pointer to the @ref spwm_modulator_t structure.
  */
 GMP_STATIC_INLINE void ctl_clear_spwm_modulator(spwm_modulator_t* mod)
 {
@@ -88,23 +91,29 @@ GMP_STATIC_INLINE void ctl_clear_spwm_modulator(spwm_modulator_t* mod)
  * @brief Initializes the three-phase bridge modulation module.
  * @ingroup CTL_TP_MODULATION_API
  *
- * @param[out] bridge Pointer to the `three_phase_bridge_modulation_t` structure.
- * @param[in] pwm_full_scale The maximum value of the PWM counter.
- * @param[in] pwm_deadband The total dead-time value in PWM timer counts.
- * @param[in] iuvw a pointer to inverter output current, point to ADC module or main controller.
- * @param[in] current_deadband The current threshold to enable dead-time compensation.
- * @param[in] current_hysteresis The current hysteresis to enable dead-time compensation.
+ * @param[out] mod SPWM compare outputs and current-direction state to initialize.
+ * @param[in] pwm_full_scale PWM counter period in timer ticks.
+ * @param[in] pwm_deadband_comp_val Dead-time correction magnitude in timer ticks.
+ * @param[in] iuvw Borrowed A/B/C current vector. Refresh it before each compensated PWM update.
+ * @param[in] current_deadband Zero-current deadband in phase-current units.
+ * @param[in] current_hysteresis Width of the direction hysteresis band in phase-current units.
  */
 void ctl_init_spwm_modulator(spwm_modulator_t* mod, pwm_gt pwm_full_scale, pwm_gt pwm_deadband_comp_val,
                              ctl_vector3_t* iuvw, ctrl_gt current_deadband, ctrl_gt current_hysteresis);
 
-/** Enable current-polarity dead-time compensation in the compare output. */
+/**
+ * @brief Enable current-polarity dead-time compensation in the compare output.
+ * @param[in,out] mod SPWM modulator instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_spwm_deadtime_compensation(spwm_modulator_t* mod)
 {
     mod->flag_enable_deadband_compensator = 1;
 }
 
-/** Disable current-polarity dead-time compensation in the compare output. */
+/**
+ * @brief Disable current-polarity dead-time compensation in the compare output.
+ * @param[in,out] mod SPWM modulator instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_spwm_deadtime_compensation(spwm_modulator_t* mod)
 {
     mod->flag_enable_deadband_compensator = 0;

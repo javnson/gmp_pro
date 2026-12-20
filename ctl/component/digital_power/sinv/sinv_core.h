@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file sinv_core.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Header-only library for a preset single-phase DC/AC inverter controller.
@@ -127,13 +127,17 @@ void ctl_auto_tuning_sinv_core(ctl_sinv_core_init_t* init);
  * @brief Initializes the SINV Core using the tuned parameters.
  * @note Unlike sinv_rc_core, this does NOT require an external buffer injection.
  * @param[out] core Pointer to the core structure.
- * @param[in]  init Pointer to the populated and tuned init structure.
+ * @param[in] init Pointer to the populated and tuned init structure.
  */
 void ctl_init_sinv_core(ctl_sinv_core_t* core, const ctl_sinv_core_init_t* init);
 
 /**
  * @brief Binds ADC interfaces to the Core for zero-copy data fetching.
  * @note Mirrors `ctl_attach_sinv_rc`.
+ * @param[in,out] core SINV core instance.
+ * @param[in] _u_dc Live DC-link voltage sample in p.u.
+ * @param[in] _u_ac Live AC terminal voltage sample in p.u.
+ * @param[in] _i_ac Live inverter AC current sample in p.u.
  */
 GMP_STATIC_INLINE void ctl_attach_sinv_core(ctl_sinv_core_t* core, adc_ift* _u_dc, adc_ift* _u_ac, adc_ift* _i_ac)
 {
@@ -144,6 +148,7 @@ GMP_STATIC_INLINE void ctl_attach_sinv_core(ctl_sinv_core_t* core, adc_ift* _u_d
 
 /**
  * @brief Clears history states of all internal filters and controllers.
+ * @param[in,out] core SINV core instance.
  */
 GMP_STATIC_INLINE void ctl_clear_sinv_core(ctl_sinv_core_t* core)
 {
@@ -168,9 +173,9 @@ GMP_STATIC_INLINE void ctl_clear_sinv_core(ctl_sinv_core_t* core)
 /**
  * @brief Executes one step of the QPR + QR single-phase core.
  * @details Uses one fundamental QPR branch and a parallel harmonic QR bank.
- * 
+ *
  * @param[in,out] core Pointer to the core instance.
- * @param[in]     i_ref Instantaneous AC current reference command (PU).
+ * @param[in] i_ref Instantaneous AC current reference command (PU).
  * @return ctrl_gt Final output voltage reference (duty cycle PU) after DC bus compensation.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_sinv_core(ctl_sinv_core_t* core, ctrl_gt i_ref)

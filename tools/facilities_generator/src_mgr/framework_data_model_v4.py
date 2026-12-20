@@ -38,6 +38,8 @@ class FrameworkDataModel:
         Returns: (Icon_String, Status_Description)
         """
         # [核心改动]：接收 mod_key，遇到内部包直接给予最高绿灯通行
+        if mod_key.endswith("_internal") and mod_data.get("variant_of"):
+            return "⚙", "Shared implementation (verification tracked separately)"
         if mod_key.endswith("_internal"):
             return "🟢", "Implicitly Verified (Internal package)"
 

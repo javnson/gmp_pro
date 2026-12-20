@@ -1,5 +1,5 @@
 /**
- * @file bldc_zcd_obs.c
+ * @file ctl_mc_bldc_zcd_obs.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implementation of the BLDC Back-EMF ZCD Observer.
  *

@@ -7,8 +7,8 @@
  *
  * @copyright Copyright GMP(c) 2026
  *
- * This module contains implementations for PI (Proportional-Integral) and 
- * IP (Integral-Proportional) controllers. IP controllers are particularly 
+ * This module contains implementations for PI (Proportional-Integral) and
+ * IP (Integral-Proportional) controllers. IP controllers are particularly
  * useful for eliminating proportional kick during setpoint step changes.
  */
 
@@ -109,7 +109,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_pi_ser(ctl_pi_t* hpi, ctrl_gt input)
 
 /**
  * @brief Executes one step of the parallel-form IP controller.
- * @details P term acts on -feedback, I term acts on error. 
+ * @details P term acts on -feedback, I term acts on error.
  * Prevents overshoot during setpoint changes.
  * @param[in,out] hpi Pointer to the PI controller instance.
  * @param[in] target The target reference value.
@@ -162,6 +162,9 @@ GMP_STATIC_INLINE void ctl_clear_pi(ctl_pi_t* hpi)
 
 /**
  * @brief Set PI controller output limits.
+ * @param[in,out] hpi PI instance.
+ * @param[in] limit_max Upper clamp in output units.
+ * @param[in] limit_min Lower clamp in output units.
  */
 GMP_STATIC_INLINE void ctl_set_pi_limit(ctl_pi_t* hpi, ctrl_gt limit_max, ctrl_gt limit_min)
 {
@@ -171,6 +174,9 @@ GMP_STATIC_INLINE void ctl_set_pi_limit(ctl_pi_t* hpi, ctrl_gt limit_max, ctrl_g
 
 /**
  * @brief Set PI controller integral limits.
+ * @param[in,out] hpi PI instance.
+ * @param[in] limit_max Upper clamp in output units.
+ * @param[in] limit_min Lower clamp in output units.
  */
 GMP_STATIC_INLINE void ctl_set_pi_int_limit(ctl_pi_t* hpi, ctrl_gt limit_max, ctrl_gt limit_min)
 {
@@ -180,6 +186,8 @@ GMP_STATIC_INLINE void ctl_set_pi_int_limit(ctl_pi_t* hpi, ctrl_gt limit_max, ct
 
 /**
  * @brief Force the integrator state to a specific value.
+ * @param[in,out] hpi PI instance.
+ * @param[in] integrator Integral contribution in output units.
  */
 GMP_STATIC_INLINE void ctl_set_pi_integrator(ctl_pi_t* hpi, ctrl_gt integrator)
 {

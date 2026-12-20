@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_lead_lag.c
+ * @brief Discrete lead lag implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////
@@ -7,7 +12,7 @@
 
 void ctl_init_lead(ctrl_lead_t* obj, parameter_gt K_D, parameter_gt tau_D, parameter_gt fs)
 {
-    gmp_ctl_assert(fs > 0.0f); // ·À´ô±£»¤
+    gmp_ctl_assert(fs > 0.0f); // é˜²å‘†ä¿æŠ¤
 
     // Sampling period (Unified to Ts)
     parameter_gt Ts = 1.0f / fs;
@@ -81,7 +86,7 @@ void ctl_init_lead_form2(ctrl_lead_t* obj, parameter_gt alpha, parameter_gt T, p
 void ctl_init_lead_form3(ctrl_lead_t* obj, parameter_gt theta_rad, parameter_gt fc, parameter_gt fs)
 {
     parameter_gt alpha;
-    //parameter_gt theta_rad = angle_deg * (CTL_PARAM_CONST_PI / 180.0f); // È·±£ÊäÈëÊÇ»¡¶È»ò½øĞĞ×ª»»
+    //parameter_gt theta_rad = angle_deg * (CTL_PARAM_CONST_PI / 180.0f); // ç¡®ä¿è¾“å…¥æ˜¯å¼§åº¦æˆ–è¿›è¡Œè½¬æ¢
 
     // 1. Calculate Alpha
     parameter_gt sin_val = param_sin(theta_rad);
@@ -97,7 +102,7 @@ void ctl_init_lead_form3(ctrl_lead_t* obj, parameter_gt theta_rad, parameter_gt 
     parameter_gt omega_c = 2.0f * CTL_PARAM_CONST_PI * fc;
     parameter_gt T = 1.0f / (omega_c * param_sqrt(alpha));
 
-    // 3. µ÷ÓÃ Form2 ½øĞĞÀëÉ¢»¯
+    // 3. è°ƒç”¨ Form2 è¿›è¡Œç¦»æ•£åŒ–
     ctl_init_lead_form2(obj, alpha, T, fs);
 }
 

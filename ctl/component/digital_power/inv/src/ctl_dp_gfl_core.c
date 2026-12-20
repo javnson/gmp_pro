@@ -1,14 +1,11 @@
 /**
  * @file ctl_dp_gfl_core.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Implementation for three-phase digital power controller modules.
+ * @brief Grid-following three-phase inverter current loop and angle selection.
  * @version 1.05
  * @date 2025-08-05
  *
  * @copyright Copyright GMP(c) 2024
- *
- * @brief Initialization functions for three-phase digital power components,
- * including the Three-Phase PLL and bridge modulation modules.
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -21,9 +18,8 @@
 #include <ctl/component/digital_power/inv/gfl_core.h>
 
 /**
- * @brief Auto-tuning GFL inverter parameters.
- * @ingroup CTL_TOPOLOGY_GFL_INV_H_API
- * @param[in,out] init Pointer to the `gfl_inv_ctrl_init_t` structure.
+ * @brief Derive sampling filters, current bandwidth, phase lead, damping and PLL settings from the plant.
+ * @param[in,out] init Plant and sampling data. Receives controller settings in Hz, rad and ohms.
  */
 void ctl_auto_tuning_gfl_inv(gfl_inv_ctrl_init_t* init)
 {
@@ -112,11 +108,9 @@ void ctl_auto_tuning_gfl_inv(gfl_inv_ctrl_init_t* init)
 }
 
 /**
- * @brief Configure the grid-following inverter before periodic operation.
- * @ingroup CTL_TOPOLOGY_GFL_INV_H_API
- * @param[in,out] inv Controller instance receiving the real-time coefficients.
- * @param[in] init Parameters with frequencies in Hz, inductance in H and bases in V and A.
- * @return Nothing. Reconfigure only while the control loop is stopped.
+ * @brief Initialize filters, d-q gains, phase lead and the selected PLL from the prepared parameters.
+ * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
+ * @param[in] init Design settings with positive control rate fs in Hz.
  */
 void ctl_update_gfl_inv_coeff(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
 {
@@ -178,10 +172,11 @@ void ctl_update_gfl_inv_coeff(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
 }
 
 /**
- * @brief Init GFL inverter parameters.
- * @ingroup CTL_TOPOLOGY_GFL_INV_H_API
- * @param[out] inv Pointer to the gfl_inv_ctrl_t structure.
- * @param[in] init Pointer to the `gfl_inv_ctrl_init_t` structure.
+ * @brief Configure and reset the inverter before selecting a mode and attaching measurement ports.
+ * @details Start with zero-initialized storage. Select the mode first, then the angle source and optional
+ * compensation, then enable the controller.
+ * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
+ * @param[in] init Design settings with positive control rate fs in Hz.
  */
 void ctl_init_gfl_inv(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
 {
@@ -190,14 +185,13 @@ void ctl_init_gfl_inv(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
 }
 
 /**
- * @brief Attach GFL inverter with input/output interface.
- * @ingroup CTL_TOPOLOGY_GFL_INV_H_API
- * @param[in,out] inv Pointer to the gfl_inv_ctrl_t structure.
- * @param[in] pwm_out Pointer to the tri-channel PWM interface structure.
- * @param[in] adc_udc Pointer to the udc ADC interface structure.
- * @param[in] adc_idc Pointer to the idc ADC interface structure.
- * @param[in] adc_iabc Pointer to the tri-channel ADC current interface structure.
- * @param[in] adc_vabc Pointer to the tri-channel ADC voltage interface structure.
+ * @brief Bind the four measurement ports. Refresh all of them before each control tick.
+ * @details The caller owns the port storage and keeps it valid for the lifetime of the attachment.
+ * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
+ * @param[in] adc_idc Live DC-link current port in p.u.
+ * @param[in] adc_udc Live DC-link voltage port in p.u.
+ * @param[in] adc_iabc Live phase-current port in p.u. according to GFL_CURRENT_SAMPLE_PHASE_MODE.
+ * @param[in] adc_vabc Live phase or line-voltage port in p.u. according to GFL_VOLTAGE_SAMPLE_PHASE_MODE.
  */
 void ctl_attach_gfl_inv(gfl_inv_ctrl_t* inv, adc_ift* adc_idc, adc_ift* adc_udc, tri_adc_ift* adc_iabc,
                         tri_adc_ift* adc_vabc)

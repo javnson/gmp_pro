@@ -1,7 +1,17 @@
+/**
+ * @file ctl_mc_pmsm_offline_id_sensored.c
+ * @brief Mc PMSM offline id sensored implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/pmsm_offline_id/pmsm_offline_id_sm.h>
 
+/**
+ * @brief Oid wrap delta.
+ * @param[in] delta Delta.
+ * @return Oid wrap delta result.
+ */
 static parameter_gt ctl_oid_wrap_delta(parameter_gt delta)
 {
     if (delta > 0.5f)
@@ -11,11 +21,21 @@ static parameter_gt ctl_oid_wrap_delta(parameter_gt delta)
     return delta;
 }
 
+/**
+ * @brief Oid abs.
+ * @param[in] value Signal value in the interface domain.
+ * @return Oid abs result.
+ */
 static parameter_gt ctl_oid_abs(parameter_gt value)
 {
     return (value >= 0.0f) ? value : -value;
 }
 
+/**
+ * @brief Oid wrap delta controller.
+ * @param[in] delta Delta.
+ * @return Oid wrap delta controller result.
+ */
 static ctrl_gt ctl_oid_wrap_delta_ctrl(ctrl_gt delta)
 {
     if (delta > CTL_CTRL_CONST_1_OVER_2)
@@ -25,6 +45,11 @@ static ctrl_gt ctl_oid_wrap_delta_ctrl(ctrl_gt delta)
     return delta;
 }
 
+/**
+ * @brief Oid encoder fault.
+ * @param[in,out] ctx PMSM offline id instance.
+ * @param[in] fault Fault.
+ */
 static void ctl_oid_encoder_fault(ctl_pmsm_offline_id_t* ctx, pmsm_offline_id_encoder_fault_t fault)
 {
     ctx->sub_encoder.fault = fault;
@@ -269,6 +294,18 @@ void ctl_loop_oid_encoder(ctl_pmsm_offline_id_t* ctx)
     }
 }
 
+/**
+ * @brief Oid fit alpha vs speed.
+ * @param[in,out] scope DSA scope instance.
+ * @param[in] start_idx Start index.
+ * @param[in] end_idx End index.
+ * @param[in] mech_speed_base Mechanical speed base.
+ * @param[in] min_samples Minimum samples.
+ * @param[in] slope Slope.
+ * @param[in] intercept Intercept.
+ * @param[in] r2 R2.
+ * @return Oid fit alpha vs speed result.
+ */
 static fast_gt ctl_oid_fit_alpha_vs_speed(ctl_dsa_scope_t* scope, uint32_t start_idx, uint32_t end_idx,
                                            parameter_gt mech_speed_base, uint32_t min_samples,
                                            parameter_gt* slope, parameter_gt* intercept, parameter_gt* r2)

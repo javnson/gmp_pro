@@ -1,13 +1,18 @@
+/**
+ * @file ctl_internal_ladrc2.c
+ * @brief Internal ladrc2 implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/intrinsic/continuous/ladrc2.h>
 
 
-/**
- * @brief Dynamically upgrades the 2nd-Order LADRC parameters.
- * * @details
+/*
+ * Dynamically upgrades the 2nd-Order LADRC parameters.
+ * @details
  * The poles of the 3rd-order observer are placed at -wo:
- * (s + wo)^3 = s^3 + 3*wo*s^2 + 3*wo^2*s + wo^3 
+ * (s + wo)^3 = s^3 + 3*wo*s^2 + 3*wo^2*s + wo^3
  * => beta1 = 3*wo, beta2 = 3*wo^2, beta3 = wo^3
  * * The poles of the controller are placed at -wc (Critically damped, zeta = 1):
  * (s + wc)^2 = s^2 + 2*wc*s + wc^2
@@ -50,8 +55,8 @@ void ctl_upgrade_ladrc2(ctl_ladrc2_t* ladrc, parameter_gt b0, parameter_gt fc, p
     ladrc->b0_inv = real2ctrl(b0_inv_phy);
 }
 
-/**
- * @brief Initializes the 2nd-order LADRC controller to safe defaults.
+/*
+ * Initializes the 2nd-order LADRC controller to safe defaults.
  */
 void ctl_init_ladrc2(ctl_ladrc2_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs)
 {

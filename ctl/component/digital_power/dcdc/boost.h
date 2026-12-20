@@ -6,7 +6,7 @@
  * @date 2025-05-28
  *
  * @copyright Copyright (c) 2025
- * 
+ *
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -67,7 +67,7 @@ parameter_gt ctl_boost_calc_rhp_zero(const ctl_boost_hardware_t* hw);
 
 /**
  * @brief Computes exact PID coefficients mapped from physical boost assets with automatic RHPZ clamping.
- * @details Checks the user's desired fc_voltage_loop against the f_rhpz limit. If the desired bandwidth 
+ * @details Checks the user's desired fc_voltage_loop against the f_rhpz limit. If the desired bandwidth
  * exceeds 1/5 of the RHPZ frequency, it is automatically throttled down to a safe value.
  * @param[out] init_config Pointer to the destination configuration profile to be populated.
  * @param[in] hw Pointer to the comprehensive boost hardware asset boundary structure.
@@ -83,11 +83,18 @@ void ctl_dcdc_blueprint_boost_cascade(ctl_dcdc_core_init_t* init_config, const c
  */
 typedef struct _tag_boost_modulator_t
 {
-    pwm_channel_t pwm;
+    pwm_channel_t pwm; //!< PWM.
     ctrl_gt duty_max; //!< Max duty for bottom switch (prevents continuous inductor short).
     ctrl_gt duty_min; //!< Min duty to ensure bootstrap capacitor charges.
 } boost_modulator_t;
 
+/**
+ * @brief Initialize the boost modulator.
+ * @param[out] mod Boost modulator instance.
+ * @param[in] full_scale Timer count representing full modulation.
+ * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
+ * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
+ */
 GMP_STATIC_INLINE void ctl_init_boost_modulator(boost_modulator_t* mod, pwm_gt full_scale, ctrl_gt duty_max,
                                                 ctrl_gt duty_min)
 {
@@ -96,6 +103,13 @@ GMP_STATIC_INLINE void ctl_init_boost_modulator(boost_modulator_t* mod, pwm_gt f
     mod->duty_min = duty_min;
 }
 
+/**
+ * @brief Advance the boost modulator once per update.
+ * @param[in,out] mod Boost modulator instance.
+ * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+ * @param[in] v_out Measured output voltage in p.u.
+ * @return PWM compare value in timer counts.
+ */
 GMP_STATIC_INLINE pwm_gt ctl_step_boost_modulator(boost_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_out)
 {
     ctrl_gt v_out_safe = (v_out > CTL_CTRL_CONST_1_OVER_10) ? v_out : CTL_CTRL_CONST_1_OVER_10;

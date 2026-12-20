@@ -1,6 +1,6 @@
 /**
  * @file inv_voltage_ctrl.h
- * @brief LC-filter capacitor-voltage outer loop for stand-alone three-phase inverters.
+ * @brief Capacitor-voltage outer loop for an LC-filtered inverter.
  */
 
 #ifndef _FILE_DP_INV_VOLTAGE_CTRL_H_
@@ -30,28 +30,28 @@ extern "C"
 typedef struct _tag_inv_voltage_ctrl
 {
     /* Attached ports. */
-    ctl_vector2_t* vab;       //!< Capacitor voltage feedback in alpha-beta.
-    ctl_vector2_t* phasor;    //!< Inner current-loop phasor {sin, cos}.
-    ctl_vector2_t* idq_sink;  //!< Current-reference input of the attached inner loop.
+    ctl_vector2_t* vab; /**< Terminal voltage in stationary alpha-beta coordinates in p.u. */
+    ctl_vector2_t* phasor; /**< Electrical sine and cosine indexed by phasor_sin and phasor_cos. */
+    ctl_vector2_t* idq_sink; /**< Writable current-loop d-q command in p.u. */
 
     /* References, feedback and outputs. */
-    ctl_vector2_t vdq_set;         //!< Desired capacitor voltage in d-q.
-    ctl_vector2_t vdq;             //!< Measured capacitor voltage in d-q.
-    ctl_vector2_t idq_pi;          //!< PI contribution to the current reference.
-    ctl_vector2_t idq_ff_decouple; //!< Capacitor cross-coupling feed-forward.
-    ctl_vector2_t idq_unlimited;   //!< Complete PI plus feed-forward command before vector limiting.
-    ctl_vector2_t idq_out;         //!< Limited output current reference.
+    ctl_vector2_t vdq_set; /**< D-q capacitor voltage command in p.u. */
+    ctl_vector2_t vdq; /**< Measured d-q terminal voltage in p.u. */
+    ctl_vector2_t idq_pi; /**< Voltage PI current output in p.u. */
+    ctl_vector2_t idq_ff_decouple; /**< Capacitive decoupling current in p.u. */
+    ctl_vector2_t idq_unlimited; /**< D-q current request before magnitude and axis limits in p.u. */
+    ctl_vector2_t idq_out; /**< Limited output current command in p.u. */
 
-    ctl_pid_t pid_vdq[2]; //!< Ordinary capacitor-voltage PI controllers.
+    ctl_pid_t pid_vdq[2]; /**< Ordinary capacitor-voltage PI controllers. */
 
-    ctrl_gt coef_ff_decouple; //!< omega*C*Vbase/Ibase in per-unit.
-    ctrl_gt current_circle_limit; //!< D-q current-vector magnitude limit (p.u.).
-    ctrl_gt current_square_limit; //!< Independent absolute d/q-axis limit (p.u.).
+    ctrl_gt coef_ff_decouple; /**< omega*C*Vbase/Ibase in per-unit. */
+    ctrl_gt current_circle_limit; /**< D-q current-vector magnitude limit (p.u.). */
+    ctrl_gt current_square_limit; /**< Independent absolute d/q-axis limit (p.u.). */
 
-    fast_gt flag_enable;
-    fast_gt flag_enable_decouple;
-    fast_gt flag_enable_circle_limit;
-    fast_gt flag_enable_square_limit;
+    fast_gt flag_enable; /**< Nonzero enables the control action. */
+    fast_gt flag_enable_decouple; /**< Nonzero enables cross-coupling feedforward. */
+    fast_gt flag_enable_circle_limit; /**< Nonzero enables d-q current magnitude limiting. */
+    fast_gt flag_enable_square_limit; /**< Nonzero enables individual d-axis and q-axis limits. */
 } inv_voltage_ctrl_t;
 
 /**
@@ -59,25 +59,44 @@ typedef struct _tag_inv_voltage_ctrl
  */
 typedef struct _tag_inv_voltage_ctrl_init
 {
-    parameter_gt fs;        //!< Control execution frequency (Hz).
-    parameter_gt freq_base; //!< Fundamental output frequency (Hz).
-    parameter_gt v_base;    //!< Voltage base (V).
-    parameter_gt i_base;    //!< Current base (A).
-    parameter_gt filter_C;  //!< LC-filter capacitance per phase (F).
+    parameter_gt fs; /**< Positive control execution rate in Hz. */
+    parameter_gt freq_base; /**< Nominal electrical grid frequency in Hz. */
+    parameter_gt v_base; /**< Voltage base in V for per-unit conversion. */
+    parameter_gt i_base; /**< Current base in A for per-unit conversion. */
+    parameter_gt filter_C; /**< Shunt filter capacitance in F. */
 
-    parameter_gt voltage_loop_bw;   //!< Desired voltage-loop bandwidth (Hz).
-    parameter_gt voltage_loop_zero; //!< PI zero frequency (Hz).
+    parameter_gt voltage_loop_bw; /**< Voltage-loop design bandwidth in Hz. */
+    parameter_gt voltage_loop_zero; /**< Voltage PI zero frequency in Hz. */
 
-    parameter_gt current_circle_limit; //!< D-q current-vector magnitude limit (p.u.).
-    parameter_gt current_square_limit; //!< Independent absolute d/q-axis limit (p.u.).
-    fast_gt flag_enable_circle_limit;  //!< Enables circular current limiting.
-    fast_gt flag_enable_square_limit;  //!< Enables square current limiting.
+    parameter_gt current_circle_limit; /**< D-q current-vector magnitude limit (p.u.). */
+    parameter_gt current_square_limit; /**< Independent absolute d/q-axis limit (p.u.). */
+    fast_gt flag_enable_circle_limit; /**< Nonzero enables d-q current magnitude limiting. */
+    fast_gt flag_enable_square_limit; /**< Nonzero enables individual d-axis and q-axis limits. */
 } inv_voltage_ctrl_init_t;
 
+/**
+ * @brief Derive voltage-loop bandwidth, PI zero and current limits from the GFL plant parameters.
+ * @param[out] voltage_init Prepared voltage-loop design including capacitor value in F.
+ * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
+ */
 void ctl_auto_tuning_voltage_inv(inv_voltage_ctrl_init_t* voltage_init, const gfl_inv_ctrl_init_t* gfl_init);
+/**
+ * @brief Configure capacitor-voltage gains, feedforward and current bounds before enabling the loop.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_update_voltage_inv_coeff(inv_voltage_ctrl_t* voltage, const inv_voltage_ctrl_init_t* init);
+/**
+ * @brief Initialize an inactive voltage loop with feedforward enabled and disconnected ports.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_voltage_inv(inv_voltage_ctrl_t* voltage, const inv_voltage_ctrl_init_t* init);
 
+/**
+ * @brief Reset the voltage regulator state and current-command history.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_clear_voltage_inv(inv_voltage_ctrl_t* voltage)
 {
     ctl_clear_pid(&voltage->pid_vdq[phase_d]);
@@ -90,9 +109,10 @@ GMP_STATIC_INLINE void ctl_clear_voltage_inv(inv_voltage_ctrl_t* voltage)
 }
 
 /**
- * @brief Executes one capacitor-voltage outer-loop step.
- * @note Run this after the inner controller has updated its phasor and voltage
- * samples. The produced current reference is consumed by the inner loop.
+ * @brief Run one capacitor-voltage tick at fs and publish the limited current command to the sink.
+ * @details Supply the live terminal voltage and phasor before this step. The output goes to idq_sink in p.u. for
+ * the inner current loop. Disabling the loop zeros an attached sink.
+ * @param[in,out] voltage Capacitor-voltage controller state.
  */
 GMP_STATIC_INLINE void ctl_step_voltage_inv_ctrl(inv_voltage_ctrl_t* voltage)
 {
@@ -168,7 +188,11 @@ GMP_STATIC_INLINE void ctl_step_voltage_inv_ctrl(inv_voltage_ctrl_t* voltage)
 }
 
 /**
- * @brief Attaches generic voltage, angle, and current-reference ports.
+ * @brief Bind capacitor voltage, reference frame and writable d-q current command.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] vab Live stationary alpha-beta terminal voltage in p.u.
+ * @param[in] phasor Unit phasor containing sine and cosine of the electrical angle.
+ * @param[out] idq_sink Borrowed storage for the d-q current request in p.u.
  */
 GMP_STATIC_INLINE void ctl_attach_voltage_inv(inv_voltage_ctrl_t* voltage, ctl_vector2_t* vab,
                                               ctl_vector2_t* phasor, ctl_vector2_t* idq_sink)
@@ -180,10 +204,9 @@ GMP_STATIC_INLINE void ctl_attach_voltage_inv(inv_voltage_ctrl_t* voltage, ctl_v
 }
 
 /**
- * @brief Attaches the voltage loop to a GFL current-loop core.
- * @details The current core's internal RG/PLL owns the phasor. Its measured
- * alpha-beta voltage is used as capacitor-voltage feedback and its idq_set is
- * driven by this outer loop.
+ * @brief Connect the outer loop to the GFL voltage, frame and current-reference ports.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in,out] current GFL core providing feedback and accepting the generated command.
  */
 GMP_STATIC_INLINE void ctl_attach_voltage_inv_to_gfl(inv_voltage_ctrl_t* voltage, gfl_inv_ctrl_t* current)
 {
@@ -191,59 +214,107 @@ GMP_STATIC_INLINE void ctl_attach_voltage_inv_to_gfl(inv_voltage_ctrl_t* voltage
     ctl_attach_voltage_inv(voltage, (ctl_vector2_t*)&current->vab0, &current->phasor, &current->idq_set);
 }
 
+/**
+ * @brief Set the capacitor-voltage reference for the next voltage-loop sample.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] vd d-axis voltage command in p.u.
+ * @param[in] vq q-axis voltage command in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_voltage_inv_reference(inv_voltage_ctrl_t* voltage, ctrl_gt vd, ctrl_gt vq)
 {
     voltage->vdq_set.dat[phase_d] = vd;
     voltage->vdq_set.dat[phase_q] = vq;
 }
 
+/**
+ * @brief Enable the outer voltage loop after attaching feedback and command storage.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_enable_voltage_inv(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable = 1;
 }
 
+/**
+ * @brief Inhibit the outer loop and request zero current at the next step.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_disable_voltage_inv(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable = 0;
 }
 
+/**
+ * @brief Enable capacitive cross-coupling feedforward.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_enable_voltage_inv_decouple(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable_decouple = 1;
 }
 
+/**
+ * @brief Bypass capacitive cross-coupling feedforward.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_disable_voltage_inv_decouple(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable_decouple = 0;
 }
 
+/**
+ * @brief Set the maximum d-q current magnitude without changing its enable flag.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] limit Nonnegative current limit in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_voltage_inv_circle_limit(inv_voltage_ctrl_t* voltage, ctrl_gt limit)
 {
     gmp_ctl_assert(limit >= CTL_CTRL_CONST_ZERO);
     voltage->current_circle_limit = limit;
 }
 
+/**
+ * @brief Set the symmetric per-axis current bound without changing its enable flag.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] limit Nonnegative current limit in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_voltage_inv_square_limit(inv_voltage_ctrl_t* voltage, ctrl_gt limit)
 {
     gmp_ctl_assert(limit >= CTL_CTRL_CONST_ZERO);
     voltage->current_square_limit = limit;
 }
 
+/**
+ * @brief Enable magnitude limiting before any per-axis clamp.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_enable_voltage_inv_circle_limit(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable_circle_limit = 1;
 }
 
+/**
+ * @brief Bypass the current magnitude bound.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_disable_voltage_inv_circle_limit(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable_circle_limit = 0;
 }
 
+/**
+ * @brief Enable symmetric per-axis clamping after any magnitude limit.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_enable_voltage_inv_square_limit(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable_square_limit = 1;
 }
 
+/**
+ * @brief Bypass the individual d-axis and q-axis clamps.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ */
 GMP_STATIC_INLINE void ctl_disable_voltage_inv_square_limit(inv_voltage_ctrl_t* voltage)
 {
     voltage->flag_enable_square_limit = 0;

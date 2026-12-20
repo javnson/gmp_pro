@@ -27,9 +27,9 @@ extern "C"
  * to avoid potential calculation errors with fixed-point arithmetic.
  *
  * This module calculates the following properties of an input sine wave:
- * - **RMS Value**: 
+ * - **RMS Value**:
  *    @f[ V_{rms} = \sqrt{\frac{1}{N} \sum_{i=1}^{N} v_i^2} @f]
- * - **Average Value** (of absolute signal): 
+ * - **Average Value** (of absolute signal):
  *    @f[ V_{avg} = \frac{1}{N} \sum_{i=1}^{N} |v_i|} @f]
  * - **Frequency**
  */
@@ -79,12 +79,21 @@ typedef struct _tag_sine_analyzer
 
 } sine_analyzer_t;
 
+/**
+ * @brief Set the period acceptance window and scale frequency estimates to the rated fundamental.
+ * @param[out] sine Sine analyzer instance.
+ * @param[in] zcd_threshold Zero-crossing threshold in input units.
+ * @param[in] min_freq Lower frequency bound in Hz.
+ * @param[in] max_freq Upper frequency bound in Hz.
+ * @param[in] rated_freq Positive frequency in Hz corresponding to a 1 p.u. estimate.
+ * @param[in] f_ctrl Sampling rate in Hz. Call the analyzer once per input sample.
+ */
 void ctl_init_sine_analyzer(sine_analyzer_t* sine, parameter_gt zcd_threshold, parameter_gt min_freq,
                             parameter_gt max_freq, parameter_gt rated_freq, parameter_gt f_ctrl);
 
 /**
  * @brief Resets the sine analyzer's accumulators and output values.
- * @param sine Pointer to the `sine_analyzer_t` object.
+ * @param[in,out] sine Pointer to the `sine_analyzer_t` object.
  */
 GMP_STATIC_INLINE void ctl_sine_clear_analyzer(sine_analyzer_t* sine)
 {
@@ -102,8 +111,8 @@ GMP_STATIC_INLINE void ctl_sine_clear_analyzer(sine_analyzer_t* sine)
  * @details This function should be called at a fixed rate (the controller frequency). It processes
  * one sample of the input wave and updates the RMS, average, and frequency values upon detecting
  * the completion of a full cycle.
- * @param sine Pointer to the `sine_analyzer_t` object.
- * @param wave_input The current sample of the input sine wave.
+ * @param[in,out] sine Pointer to the `sine_analyzer_t` object.
+ * @param[in] wave_input The current sample of the input sine wave.
  * @return The latest calculated RMS value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_sine_analyzer(sine_analyzer_t* sine, ctrl_gt wave_input)
@@ -162,7 +171,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_sine_analyzer(sine_analyzer_t* sine, ctrl_gt 
 
 /**
  * @brief Gets the last calculated RMS value.
- * @param sine Pointer to the `sine_analyzer_t` object.
+ * @param[in] sine Pointer to the `sine_analyzer_t` object.
  * @return The RMS value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_sa_rms(sine_analyzer_t* sine)
@@ -172,7 +181,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_sa_rms(sine_analyzer_t* sine)
 
 /**
  * @brief Gets the last calculated average value.
- * @param sine Pointer to the `sine_analyzer_t` object.
+ * @param[in] sine Pointer to the `sine_analyzer_t` object.
  * @return The average value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_sa_avg(sine_analyzer_t* sine)

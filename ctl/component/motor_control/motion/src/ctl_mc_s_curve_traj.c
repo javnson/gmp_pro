@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_s_curve_traj.c
+ * @brief Mc s curve trajectory implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -6,8 +11,8 @@
 
 #include <ctl/component/motor_control/motion/s_curve_traj.h>
 
-/**
- * @brief Initializes the S-Curve planner and perfectly absorbs all dimension constants.
+/*
+ * Initializes the S-Curve planner and perfectly absorbs all dimension constants.
  */
 void ctl_init_scurve_planner(ctl_scurve_planner_t* planner, const ctl_scurve_planner_init_t* init)
 {

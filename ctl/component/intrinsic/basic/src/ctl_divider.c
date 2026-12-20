@@ -1,3 +1,8 @@
+/**
+ * @file ctl_divider.c
+ * @brief Divider implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 

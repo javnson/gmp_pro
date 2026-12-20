@@ -201,6 +201,7 @@ void ctl_init_square_wave_generator(ctl_square_wave_generator_t* sq, parameter_g
 
 /**
  * @brief Executes one step of the square wave generator.
+ * @param[in,out] sq Square wave generator instance.
  * @return ctrl_gt The new output value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_square_wave_generator(ctl_square_wave_generator_t* sq)
@@ -257,6 +258,7 @@ void ctl_init_triangle_wave_generator(ctl_triangle_wave_generator_t* tri, parame
 
 /**
  * @brief Executes one step of the triangle wave generator.
+ * @param[in,out] tri Triangle wave generator instance.
  * @return ctrl_gt The new output value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_triangle_wave_generator(ctl_triangle_wave_generator_t* tri)

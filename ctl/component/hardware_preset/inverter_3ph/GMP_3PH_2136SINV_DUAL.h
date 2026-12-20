@@ -39,14 +39,14 @@ extern "C"
  */
 
 /**
-    * @brief The reference voltage for the ADC peripheral.
+    * @brief ADC reference voltage in V.
     * @details This is the voltage corresponding to the maximum ADC raw value.
     * Unit: Volts (V)
     */
 #define ADC_REFERENCE_V ((3.3))
 
 /**
-    * @brief The maximum measurable current.
+    * @brief Current equivalent of the ADC full-scale span in A.
     * @details This is the physical current value in Amperes that corresponds to the
     * full-scale ADC input voltage (i.e., ADC_REFERENCE_V).
     * Unit: Amperes (A)
@@ -54,7 +54,7 @@ extern "C"
 #define ADC_FULLSCALE_CURRENT_A ((30.0))
 
 /**
-    * @brief The maximum measurable DC bus voltage.
+    * @brief Bus voltage equivalent of the ADC full-scale span in V.
     * @details This is the physical voltage value in Volts that corresponds to the
     * full-scale ADC input voltage (i.e., ADC_REFERENCE_V).
     * Unit: Volts (V)
@@ -62,7 +62,7 @@ extern "C"
 #define ADC_FULLSCALE_VOLTAGE_V ((158.4)) // 3.3V * 48
 
 /**
-    * @brief The ADC voltage level corresponding to zero current.
+    * @brief ADC input voltage at zero current in V.
     * @details This value represents the offset in the current sensing circuit.
     * For a bipolar current sensor, this is typically half of the ADC reference voltage.
     * Unit: Volts (V)
@@ -70,7 +70,7 @@ extern "C"
 #define ADC_CURRENT_OFFSET_V ((1.65))
 
 /**
-    * @brief The ADC voltage level corresponding to zero DC bus voltage.
+    * @brief ADC input voltage at zero DC bus voltage in V.
     * @details This value represents the offset in the voltage sensing circuit.
     * For a unipolar voltage sensor, this is typically zero.
     * Unit: Volts (V)

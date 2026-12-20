@@ -1,13 +1,18 @@
+/**
+ * @file ctl_mc_pmsm_dbptc.c
+ * @brief Initialize the discrete PMSM model for deadbeat predictive torque control.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/current_loop/pmsm_dbptc.h>
 
-/**
- * @brief Initializes the DB-PTC model, collapsing all physical equations into pure PU constants.
- * * @details
- * This function performs the heavy lifting of mapping the continuous time equations 
+/*
+ * Initializes the DB-PTC model, collapsing all physical equations into pure PU constants.
+ * @details
+ * This function performs the heavy lifting of mapping the continuous time equations
  * into a discrete, strictly Per-Unit bounded space.
  * * Physical Forward Euler:
  * i_d(k+1) = (1 - Rs*Ts/Ld)*i_d(k) + (Ts/Ld)*We*Lq*i_q(k) + (Ts/Ld)*u_d(k)

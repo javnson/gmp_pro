@@ -59,6 +59,8 @@ typedef struct _tag_sinc_interpolator_t
  * @param[out] sinc Pointer to the Sinc interpolator instance.
  * @param[in] num_taps The number of filter taps (e.g., 32, 64). Higher order gives better quality but requires more memory and CPU.
  * @param[in] table_size The resolution of the fractional delay (e.g., 256). Higher resolution gives smoother interpolation.
+ * @param[in,out] external_buffer Caller-owned array that stores the sample history.
+ * @param[in] external_sinc_table Caller-owned table of interpolation weights.
  * @return fast_gt Returns 1 on success, 0 on failure (memory allocation).
  */
 fast_gt ctl_init_sinc_interpolator(ctl_sinc_interpolator_t* sinc, uint32_t num_taps, uint32_t table_size,

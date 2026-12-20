@@ -1,3 +1,8 @@
+/**
+ * @file dcdc_core.c
+ * @brief DCDC core implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/dcdc/dcdc_core.h>
@@ -5,6 +10,9 @@
 
 /**
  * @brief Helper function to compute safe cutoff frequencies with protection limits.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] fc Cutoff frequency in Hz.
+ * @return Cutoff in Hz. Nonpositive and out-of-band requests select 90 and 95 percent of Nyquist.
  */
 static parameter_gt ctl_dcdc_get_safe_fc(parameter_gt fs, parameter_gt fc)
 {
@@ -21,10 +29,8 @@ static parameter_gt ctl_dcdc_get_safe_fc(parameter_gt fs, parameter_gt fc)
     return fc;
 }
 
-/**
- * @brief Initializes the universal DCDC core based on offline user configuration.
- * @param[out] core Pointer to the DCDC core instance.
- * @param[in] init_config Pointer to the parameter configuration package.
+/*
+ * Initializes the universal DCDC core based on offline user configuration.
  */
 void ctl_init_dcdc_core(ctl_dcdc_core_t* core, const ctl_dcdc_core_init_t* init_config)
 {
@@ -75,4 +81,3 @@ void ctl_init_dcdc_core(ctl_dcdc_core_t* core, const ctl_dcdc_core_init_t* init_
     /* 6. Enforce cold state clean slate initialization */
     ctl_clear_dcdc_core(core);
 }
-

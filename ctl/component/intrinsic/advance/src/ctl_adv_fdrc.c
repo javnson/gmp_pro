@@ -1,8 +1,8 @@
 /**
- * @file rc_controller.c
+ * @file ctl_adv_fdrc.c
  * @author GMP Library Contributors
  * @brief Implementation of the Fractional Delay Repetitive Controller.
- * 
+ *
  * @copyright Copyright GMP(c) 2024-2026
  */
 

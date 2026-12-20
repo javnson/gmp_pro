@@ -6,6 +6,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from pathlib import Path
 
+from framework_module_search import attach_search
+from framework_registry import resolve_selected_modules
+
 CHECKED = "☑ "
 UNCHECKED = "☐ "
 PARTIAL = "[-] "
@@ -34,7 +37,8 @@ class FrameworkUserGUI:
         self.dev_notes_dir = Path(__file__).parent.resolve() / "dev_notes"
         
         self.registry = {"roots": [], "modules": {}, "macros": {}}
-        self.selected_modules = set() 
+        self.selected_modules = set()
+        self.local_config = {}
         self.current_selected_node = None 
         
         self.load_global_dic()
@@ -47,6 +51,8 @@ class FrameworkUserGUI:
     # ================= Status Logic & Path Resolution =================
     def get_module_status(self, mod_key, mod_data):
         """Calculate module maturity level for user display"""
+        if mod_key.endswith("_internal") and mod_data.get("variant_of"):
+            return "⚙", "Shared implementation (verification tracked separately)"
         if mod_key.endswith("_internal"):
             return "🟢", "Implicitly Verified (Internal Package)"
 
@@ -109,8 +115,8 @@ class FrameworkUserGUI:
         if self.local_config_path.exists():
             try:
                 with open(self.local_config_path, 'r', encoding='utf-8') as f:
-                    local_config = json.load(f)
-                    for item in local_config.get("selected_modules", []):
+                    self.local_config = json.load(f)
+                    for item in self.local_config.get("selected_modules", []):
                         root_name = item.get("root")
                         mod_key = item.get("module")
                         if root_name in self.registry.get("modules", {}) and mod_key in self.registry["modules"][root_name]:
@@ -135,6 +141,7 @@ class FrameworkUserGUI:
         ttk.Label(left_frame, text="Available Modules (Double-click to toggle):", font=("Helvetica", 10, "bold")).pack(anchor=tk.W, pady=(0, 5))
         
         # [UI Layout FIX] Wrap Tree and Scrollbar in a dedicated container to avoid pack conflict
+        self.search_entry = attach_search(self, left_frame)
         tree_container = ttk.Frame(left_frame)
         tree_container.pack(fill=tk.BOTH, expand=True)
 
@@ -292,16 +299,8 @@ class FrameworkUserGUI:
 
     # ================= Dependency Engine =================
     def get_all_dependencies(self, root_name, mod_key):
-        closure = set()
-        queue = [f"{root_name}|{mod_key}"]
-        while queue:
-            current = queue.pop(0)
-            if current in closure: continue
-            closure.add(current)
-            c_root, c_mod = current.split('|', 1)
-            deps = self.registry.get("modules", {}).get(c_root, {}).get(c_mod, {}).get("depends_on", [])
-            for dep in deps:
-                if dep not in closure: queue.append(dep)
+        config = {"selected_modules": [{"root": root_name, "module": mod_key}]}
+        closure = {f"{root}|{name}" for root, name in resolve_selected_modules(self.registry, config)}
         closure.discard(f"{root_name}|{mod_key}")
         return closure
 
@@ -338,6 +337,10 @@ class FrameworkUserGUI:
             for dep in self.get_all_dependencies(root_name, mod_key):
                 self.selected_modules.add(dep)
                 
+            # Generated variants declare their exact helper dependencies. A
+            # parent can also own unrelated APIs in the original C grouping.
+            if self.registry["modules"][root_name][mod_key].get("variant_of"):
+                return True
             parts = mod_key.split('|')
             for i in range(1, len(parts)):
                 parent_internal = f"{'|'.join(parts[:i])}|_internal"
@@ -356,6 +359,7 @@ class FrameworkUserGUI:
 
     # ================= Tree Interaction =================
     def refresh_tree(self):
+        self.module_index = None
         for item in self.tree.get_children(): self.tree.delete(item)
 
         for root_name in self.registry.get("roots", []):
@@ -657,9 +661,10 @@ class FrameworkUserGUI:
         messagebox.showinfo("Copied", f"Copied {len(dirs)} paths to clipboard!\nPaste them directly into your IDE's Include Paths.")
 
     # ================= Save & Deploy =================
-    def save_local_config(self, sync_mode="all", show_msg=False):
+    def save_local_config(self, sync_mode=None, show_msg=False):
         config_data = {
-            "sync_mode": sync_mode,
+            **self.local_config,
+            "sync_mode": sync_mode or self.local_config.get("sync_mode", "all"),
             "selected_modules": []
         }
         for sel in sorted(list(self.selected_modules)):
@@ -669,6 +674,7 @@ class FrameworkUserGUI:
         try:
             with open(self.local_config_path, 'w', encoding='utf-8') as f:
                 json.dump(config_data, f, indent=4, ensure_ascii=False)
+            self.local_config = config_data
             if show_msg:
                 messagebox.showinfo("Saved", "Configuration successfully saved!\n(You can use Ctrl+S to quick save)")
             return True
@@ -742,14 +748,7 @@ class FrameworkUserGUI:
 
     def generate_cmake(self):
         """Generate a relocatable CMake integration for the deployed sources."""
-        source_dir = Path(os.getcwd()) / "gmp_src"
-        if not source_dir.is_dir() or not any(source_dir.iterdir()):
-            messagebox.showerror(
-                "Missing Sources",
-                "Local 'gmp_src' is missing or empty. Run Generate Source before generating CMake.",
-            )
-            return
-
+        # The generator checks required sources. Header-only C++ selections have none.
         script_path = Path(__file__).parent.resolve() / "framework_generate_cmake.py"
         if not script_path.exists():
             messagebox.showerror("Missing Tool", f"Cannot find CMake generator:\n{script_path}")

@@ -1,5 +1,5 @@
-﻿/**
- * @file motor_current_ctrl.h
+/**
+ * @file foc_core.h
  * @brief Implements a generic FOC (Field-Oriented Control) current controller.
  *
  * @version 0.3
@@ -59,6 +59,9 @@ extern "C"
 //================================================================================
 
 #ifndef MC_CURRENT_SAMPLE_PHASE_MODE
+/**
+ * @brief Number of phase-current samples available for current reconstruction.
+ */
 #define MC_CURRENT_SAMPLE_PHASE_MODE (3)
 #endif // MC_CURRENT_SAMPLE_PHASE_MODE
 
@@ -67,11 +70,11 @@ extern "C"
  */
 typedef struct _tag_current_controller
 {
-    uint32_t isr_tick; //!< Controller Tick
+    uint32_t isr_tick; //!< Number of current-loop interrupts since reset.
 
     // --- Inputs (updated each cycle) ---
-    tri_adc_ift* adc_iuvw; //!< The current sampled.
-    adc_ift* adc_udc;      //!< DC Bus voltage.
+    tri_adc_ift* adc_iuvw; //!< Retained ADC interface for phase currents in p.u. before filtering.
+    adc_ift* adc_udc;      //!< Retained ADC interface for DC bus voltage in p.u.
 
     rotation_ift* pos_if; //!< @brief Standard rotation input interface.
     velocity_ift* spd_if; //!< @brief Standard velocity input interface.
@@ -88,26 +91,26 @@ typedef struct _tag_current_controller
     //
     ctl_vector2_t idq_ref; //!< The d-q axis current reference vector [id_ref, iq_ref]^T.
     ctl_vector2_t
-        vdq_ref; //!< The d-q axis voltage reference vector [id_ref, iq_ref]^T, provided by user or current controller.
+        vdq_ref; //!< Voltage command [vd_ref, vq_ref] in p.u. supplied by the user or current controller.
 
     //
     // --- Measurement & Internal State Variables (Read-Only) ---
     //
-    ctrl_gt udc;          //!< Udc after filter.
-    ctl_vector3_t iuvw;   //!< sampled current after filter.
+    ctrl_gt udc;          //!< Filtered DC bus voltage in p.u.
+    ctl_vector3_t iuvw;   //!< Filtered phase currents in p.u.
     ctl_vector2_t phasor; //!< phasor to park/ipark transform
 
     ctl_vector3_t iab0; //!< The 3-phase currents in the alpha-beta stationary frame.
     ctl_vector3_t idq0; //!< The 3-phase currents in the d-q rotating frame.
 
     ctl_vector2_t vdq_ctrl_out; //!< DQ controller result before feedforward and limiting.
-    ctl_vector2_t vdq_decouple; //!< Decoupling
+    ctl_vector2_t vdq_decouple; //!< Cross-coupling compensation voltages in p.u.
 
     ctl_vector3_t vdq_out;                 //!< vdq output = vdq_ref + vdq_ff
     ctl_vector2_t vdq_out_bus_compensator; //!< vdq after Udc compensator
     ctl_vector2_t vdq_out_sat;             //!< vdq output after saturation
 
-    ctrl_gt max_vq_mag; //!< Calculate by id
+    ctrl_gt max_vq_mag; //!< Reserved q-axis voltage magnitude limit in p.u.
 
     ctl_vector3_t vdq0; //!< The calculated d-q axis output voltages.
 
@@ -141,7 +144,7 @@ typedef struct _tag_current_controller
     fast_gt
         flag_enable_theta_calc; //!< Flag to enable theta -> phasor calculation. If this flag is disabled using phasor directly.
     fast_gt flag_enable_lead_compensator; //!< Enables the output lead compensator.
-    fast_gt flag_enable_decouple;         //!< Enable decoupling
+    fast_gt flag_enable_decouple;         //!< Nonzero enables d-q voltage decoupling.
     fast_gt flag_enable_bus_compensation; //!< Enable V bus compensation
     fast_gt flag_enable_vdq_feedforward;  //!<  Enable vdq feed forward
 
@@ -196,6 +199,9 @@ GMP_STATIC_INLINE void ctl_clear_foc_core(mc_foc_core_t* mc)
 // Use the converter maximum output voltage, Udc/SQRT(3), as the voltage base.
 // Use the converter maximum permitted output current as the current base.
 
+/**
+ * @brief Configuration required to initialize the FOC.
+ */
 typedef struct _tag_mtr_current_ctrl
 {
     // [fatal] the following information is key parameter for auto-tuning.
@@ -206,12 +212,12 @@ typedef struct _tag_mtr_current_ctrl
     parameter_gt i_base;        //!< Base current for per-unit conversion (A).
     parameter_gt freq_base;     //!< Nominal motor elec-frequency (e.g., 50 or 100 Hz).
     parameter_gt spd_base;      //!< Nominal motor speed base, krpm.
-    parameter_gt pole_pairs;    //!< pole pairs
+    parameter_gt pole_pairs;    //!< Number of motor pole pairs.
 
     // [fatal] the following information is key parameter for auto-tuning.
-    parameter_gt mtr_Ld; //!< motor inductor of d
-    parameter_gt mtr_Lq; //!< motor inductor of q
-    parameter_gt mtr_Rs; //!< motor resistor of stator
+    parameter_gt mtr_Ld; //!< Direct-axis inductance in H.
+    parameter_gt mtr_Lq; //!< Quadrature-axis inductance in H.
+    parameter_gt mtr_Rs; //!< Stator phase resistance in ohms.
 
     // the following parameters would be calculated by auto-tuning
     parameter_gt current_adc_fc; //!< Current ADC filter cut frequency (Hz).
@@ -222,51 +228,69 @@ typedef struct _tag_mtr_current_ctrl
     parameter_gt current_phase_lag; //!< Current loop output compensate angle (rad).
 
     // the following parameters would be calculated by auto PI tuning.
-    parameter_gt kpd;
-    parameter_gt kid;
-    parameter_gt kpq;
-    parameter_gt kiq;
+    parameter_gt kpd; //!< Direct-axis proportional gain.
+    parameter_gt kid; //!< Direct-axis integral gain.
+    parameter_gt kpq; //!< Quadrature-axis proportional gain.
+    parameter_gt kiq; //!< Quadrature-axis integral gain.
 
     // the following parameters would be calculated by LADRC1 auto-tuning.
-    parameter_gt ladrc_b0d;
-    parameter_gt ladrc_fcd;
-    parameter_gt ladrc_fod;
-    parameter_gt ladrc_b0q;
-    parameter_gt ladrc_fcq;
-    parameter_gt ladrc_foq;
+    parameter_gt ladrc_b0d; //!< Nominal d-axis current derivative per unit voltage input, in 1/s.
+    parameter_gt ladrc_fcd; //!< LADRC d-axis current-loop bandwidth in Hz.
+    parameter_gt ladrc_fod; //!< LADRC d-axis observer bandwidth in Hz.
+    parameter_gt ladrc_b0q; //!< Nominal q-axis current derivative per unit voltage input, in 1/s.
+    parameter_gt ladrc_fcq; //!< LADRC q-axis current-loop bandwidth in Hz.
+    parameter_gt ladrc_foq; //!< LADRC q-axis observer bandwidth in Hz.
 
 } mc_foc_init_t;
 
 /**
  * @brief Auto-tuning motor driver parameters.
- * @param[in,out] init Pointer to the `mtr_current_init_t` structure.
+ * @param[in,out] init Motor and sampling data together with the derived FOC tuning parameters.
  */
 void ctl_auto_tuning_foc_core(mc_foc_init_t* init);
+/**
+ * @brief Calculate d- and q-axis PI gains from the motor parameters and current-loop bandwidth.
+ * @param[in,out] init Motor and sampling data on entry, calculated loop parameters on return.
+ */
 void ctl_auto_tuning_foc_core_pi(mc_foc_init_t* init);
+/**
+ * @brief Calculate per-unit plant gains and set control and observer bandwidths for both current axes.
+ * @param[in,out] init Motor and sampling data on entry, calculated loop parameters on return.
+ */
 void ctl_auto_tuning_foc_core_ladrc1(mc_foc_init_t* init);
 
 /**
  * @brief Initializes the compile-time selected d-q current controller.
  * @param[out] mc Pointer to the current controller structure.
- * @param[in]  init initialize object for Motor controller.
+ * @param[in] init initialize object for Motor controller.
  */
 void ctl_init_foc_core(mc_foc_core_t* mc, mc_foc_init_t* init);
 #ifndef ENABLE_FOC_LADRC_CTRL
+/**
+ * @brief Initialize the FOC core PI.
+ * @param[out] mc FOC core instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_foc_core_pi(mc_foc_core_t* mc, const mc_foc_init_t* init);
 #else
+/**
+ * @brief Initialize the FOC core LADRC1.
+ * @param[out] mc FOC core instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_foc_core_ladrc1(mc_foc_core_t* mc, const mc_foc_init_t* init);
 #endif
 
 /**
  * @brief Initializes the basic motor current controller (FOC Core).
  * @details Sets up IIR filters for currents and bus voltage, initializes the selected DQ controller,
- * for d/q axes, configures lead compensators, sets voltage limits, and establishes safe 
+ * for d/q axes, configures lead compensators, sets voltage limits, and establishes safe
  * default execution flags.
- * * @param[out] mc        Pointer to the motor current controller instance.
- * @param[in]  kp        PI proportional gain, or LADRC b0 when LADRC is selected.
- * @param[in]  ki        PI integral gain, or LADRC fc when LADRC is selected.
- * @param[in]  max_vs_pu Maximum stator voltage magnitude in per-unit (e.g., 0.577f for SVPWM).
- * @param[in]  fs        Sampling/execution frequency of the control loop (Hz).
+ * @param[out] mc Pointer to the motor current controller instance.
+ * @param[in] kp PI proportional gain, or LADRC b0 when LADRC is selected.
+ * @param[in] ki PI integral gain, or LADRC fc when LADRC is selected.
+ * @param[in] max_vs_pu Maximum stator voltage magnitude in per-unit (e.g., 0.577f for SVPWM).
+ * @param[in] fs Sampling/execution frequency of the control loop (Hz).
  */
 void ctl_init_foc_core_basic(mc_foc_core_t* mc, parameter_gt kp, parameter_gt ki, parameter_gt max_vs_pu,
                                      parameter_gt fs);
@@ -277,16 +301,15 @@ void ctl_init_foc_core_basic(mc_foc_core_t* mc, parameter_gt kp, parameter_gt ki
  * restricts the overall maximum voltage vector magnitude, while the rectangular limit
  * bounds the individual d/q axis controller outputs. PI integral limits are scaled
  * to 80% of the rectangular limit.
- * @param[in,out] mc                   Pointer to the motor current controller instance.
- * @param[in]     volt_rect_saturation Rectangular saturation limit for d/q axes in per-unit (pu).
- * @param[in]     volt_cir_saturation  Circular saturation limit for voltage vector magnitude in per-unit (pu).
+ * @param[in,out] mc Pointer to the motor current controller instance.
+ * @param[in] volt_rect_saturation Rectangular saturation limit for d/q axes in per-unit (pu).
+ * @param[in] volt_cir_saturation Circular saturation limit for voltage vector magnitude in per-unit (pu).
  */
 void ctl_set_foc_core_saturation(mc_foc_core_t* mc, parameter_gt volt_rect_saturation, parameter_gt volt_cir_saturation);
 
 /**
  * @brief Executes one step of the FOC current control loop.
- * @param[out] mc      Pointer to the current controller structure.
- * @param[in]  theta   The current electrical angle of the rotor (0.0 to 1.0).
+ * @param[out] mc Pointer to the current controller structure.
  */
 GMP_STATIC_INLINE void ctl_step_foc_core(mc_foc_core_t* mc)
 {
@@ -410,9 +433,10 @@ GMP_STATIC_INLINE void ctl_step_foc_core(mc_foc_core_t* mc)
 
 /**
  * @brief Sets the d-q axis current reference (target).
- * @param[out] cc Pointer to the current controller structure.
- * @param[in]  id_ref The target d-axis current.
- * @param[in]  iq_ref The target q-axis current.
+ *
+ * @param[in] id_ref Direct-axis current command in p.u.
+ * @param[in] iq_ref Quadrature-axis current command in p.u.
+ * @param[in,out] mc FOC core instance.
  */
 GMP_STATIC_INLINE void ctl_set_foc_core_idq_ref(mc_foc_core_t* mc, ctrl_gt id_ref, ctrl_gt iq_ref)
 {
@@ -422,9 +446,10 @@ GMP_STATIC_INLINE void ctl_set_foc_core_idq_ref(mc_foc_core_t* mc, ctrl_gt id_re
 
 /**
  * @brief Sets the d-q axis voltage reference terms.
- * @param[out] cc Pointer to the current controller structure.
- * @param[in]  vd_ff The d-axis voltage feed forward term.
- * @param[in]  vq_ff The q-axis voltage feed forward term.
+ *
+ * @param[in] vd_ff The d-axis voltage feed forward term.
+ * @param[in] vq_ff The q-axis voltage feed forward term.
+ * @param[in,out] mc FOC core instance.
  */
 GMP_STATIC_INLINE void ctl_set_foc_core_vdq_ref(mc_foc_core_t* mc, ctrl_gt vd_ff, ctrl_gt vq_ff)
 {
@@ -454,13 +479,13 @@ GMP_STATIC_INLINE void ctl_disable_foc_core_current_ctrl(mc_foc_core_t* mc)
 
 /**
  * @brief Attaches the primary hardware and sensor interfaces to the FOC core.
- * @details Binds the physical ADC channels for phase currents and bus voltage, 
+ * @details Binds the physical ADC channels for phase currents and bus voltage,
  * as well as the position and velocity feedback interfaces.
- * @param[in,out] mc       Pointer to the FOC core structure.
- * @param[in]     _iabc    Pointer to the 3-phase current ADC interface.
- * @param[in]     _udc     Pointer to the DC bus voltage ADC interface.
- * @param[in]     _pos_if  Pointer to the rotor position interface.
- * @param[in]     _vec_if  Pointer to the rotor velocity interface.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ * @param[in] _iabc Pointer to the 3-phase current ADC interface.
+ * @param[in] _udc Pointer to the DC bus voltage ADC interface.
+ * @param[in] _pos_if Pointer to the rotor position interface.
+ * @param[in] _vec_if Pointer to the rotor velocity interface.
  */
 GMP_STATIC_INLINE void ctl_attach_foc_core_port(mc_foc_core_t* mc, tri_adc_ift* _iabc, adc_ift* _udc,
                                                 rotation_ift* _pos_if, velocity_ift* _vec_if)
@@ -473,10 +498,10 @@ GMP_STATIC_INLINE void ctl_attach_foc_core_port(mc_foc_core_t* mc, tri_adc_ift* 
 
 /**
  * @brief Dynamically attaches or updates the position encoder interface.
- * @details Highly useful for seamless (bumpless) transitions between open-loop V/F, 
+ * @details Highly useful for seamless (bumpless) transitions between open-loop V/F,
  * sensorless observers (SMO), and physical encoders on the fly.
- * @param[in,out] mc       Pointer to the FOC core structure.
- * @param[in]     _pos_if  Pointer to the new rotor position interface.
+ * @param[in,out] mc Pointer to the FOC core structure.
+ * @param[in] _pos_if Pointer to the new rotor position interface.
  */
 GMP_STATIC_INLINE void ctl_attach_foc_core_pos_enc(mc_foc_core_t* mc, rotation_ift* _pos_if)
 {
@@ -485,10 +510,10 @@ GMP_STATIC_INLINE void ctl_attach_foc_core_pos_enc(mc_foc_core_t* mc, rotation_i
 
 /**
  * @brief Attaches an external phasor (sine/cosine vector) input to the FOC core.
- * @details Allows bypassing standard trigonometric (sin/cos) calculations by 
+ * @details Allows bypassing standard trigonometric (sin/cos) calculations by
  * providing pre-calculated phasor values, optimizing execution speed.
- * @param[in,out] mc       Pointer to the FOC core structure.
- * @param[in]     _phasor  Pointer to the external phasor structure (vector2).
+ * @param[in,out] mc Pointer to the FOC core structure.
+ * @param[in] _phasor Pointer to the external phasor structure (vector2).
  */
 GMP_STATIC_INLINE void ctl_attach_foc_core_phasor(mc_foc_core_t* mc, ctl_vector2_t* _phasor)
 {
@@ -506,7 +531,7 @@ GMP_STATIC_INLINE void ctl_disable_foc_core_decouple(mc_foc_core_t* mc)
 
 /**
  * @brief Enables the d-q axis cross-coupling voltage compensation.
- * @details Improves current control dynamic response at high speeds by actively cancelling 
+ * @details Improves current control dynamic response at high speeds by actively cancelling
  * out the cross-coupling back-EMF terms (w * Lq * Iq and -w * Ld * Id).
  * @param[in,out] mc Pointer to the FOC core structure.
  */
@@ -526,7 +551,7 @@ GMP_STATIC_INLINE void ctl_disable_foc_core_vdq_ff(mc_foc_core_t* mc)
 
 /**
  * @brief Enables the Vd/Vq voltage feedforward control.
- * @details Adds pre-calculated open-loop feedforward voltages directly to the 
+ * @details Adds pre-calculated open-loop feedforward voltages directly to the
  * DQ controller outputs. Essential for high-performance dynamic tracking.
  * @param[in,out] mc Pointer to the FOC core structure.
  */
@@ -535,8 +560,8 @@ GMP_STATIC_INLINE void ctl_enable_foc_core_vdq_ff(mc_foc_core_t* mc)
     mc->flag_enable_vdq_feedforward = 1;
 }
 
-/** 
- *@} 
+/**
+ *@}
  */ // end of CURRENT_CONTROLLER group
 
 #ifdef __cplusplus

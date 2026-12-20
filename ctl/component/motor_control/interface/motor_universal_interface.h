@@ -26,7 +26,7 @@ extern "C"
  * @details This file implements a set of standardized, abstract interfaces for various
  * motor sensors (position, speed, torque, etc.) and a universal structure
  * to aggregate these interfaces for a single motor controller.
- * 
+ *
  */
 
 /*---------------------------------------------------------------------------*/
@@ -55,7 +55,7 @@ typedef struct _tag_rotation_encoder_t
 
 /**
  * @brief Gets the mechanical position from a rotation interface.
- * @param enc Pointer to the rotation interface structure.
+ * @param[in] enc Pointer to the rotation interface structure.
  * @return Mechanical position in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_encoder_position(rotation_ift* enc)
@@ -66,7 +66,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_encoder_position(rotation_ift* enc)
 /**
  * @brief Gets the electrical position from a rotation interface.
  * @note There is a typo in the original function name (`postion` instead of `position`).
- * @param enc Pointer to the rotation interface structure.
+ * @param[in] enc Pointer to the rotation interface structure.
  * @return Electrical position in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_encoder_elec_postion(rotation_ift* enc)
@@ -74,18 +74,21 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_encoder_elec_postion(rotation_ift* enc)
     return enc->elec_position;
 }
 
-// 允许用户通过编译器宏定义覆盖最大允许的圈数误差
-// 默认值为 5 圈。如果是浮点系统或低速高精度系统，用户可以修改此值。
+// Override the maximum admissible position error in whole turns at compile time.
+// The default is five turns. Select a larger value only if the numeric range permits it.
 #ifndef MC_POS_ERROR_REV_LIMIT
+/**
+ * @brief Maximum whole-turn difference used to bound a mechanical position error.
+ */
 #define MC_POS_ERROR_REV_LIMIT 5
 #endif
 
 /**
  * @brief Safely calculates the position error, preventing fixed-point overflow.
- * @details Computes the difference between target and feedback positions. 
- * The mechanical revolution difference is saturated to MC_POS_ERROR_REV_LIMIT 
+ * @details Computes the difference between target and feedback positions.
+ * The mechanical revolution difference is saturated to MC_POS_ERROR_REV_LIMIT
  * before being converted to the ctrl_gt type to guarantee numeric safety.
- * * @param[in] target_revs Target mechanical revolutions (integer part).
+ * @param[in] target_revs Target mechanical revolutions (integer part).
  * @param[in] target_angle Target mechanical position (fractional part, 0.0~1.0 PU).
  * @param[in] pos_fb Pointer to the rotation encoder feedback interface.
  * @return ctrl_gt The bounded total position error in PU.
@@ -139,7 +142,7 @@ typedef struct _tag_speed_encoder_t
 
 /**
  * @brief Gets the speed from a velocity interface.
- * @param enc Pointer to the velocity interface structure.
+ * @param[in] enc Pointer to the velocity interface structure.
  * @return Mechanical speed in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_encoder_speed(velocity_ift* enc)
@@ -181,8 +184,18 @@ typedef struct _tag_torque_sensor_interface_t
  * @{
  */
 
-#define CTL_POSITION_IF(X) ((rotation_ift*)X) /**< @brief Casts a void pointer to a position interface pointer. */
-#define CTL_SPEED_IF(X)    ((velocity_ift*)X) /**< @brief Casts a void pointer to a velocity interface pointer. */
+/**
+ * @brief Access a position feedback interface without copying its state.
+ * @param[in] X Pointer to storage compatible with rotation_ift.
+ * @return Borrowed rotation interface pointer.
+ */
+#define CTL_POSITION_IF(X) ((rotation_ift*)X)
+/**
+ * @brief Access a speed feedback interface without copying its state.
+ * @param[in] X Pointer to storage compatible with velocity_ift.
+ * @return Borrowed velocity interface pointer.
+ */
+#define CTL_SPEED_IF(X)    ((velocity_ift*)X)
 
 /** @} */ // end of MC_INTERFACE_CASTING group
 
@@ -218,8 +231,8 @@ typedef struct _tag_universal_mtr_if_t
 
 /**
  * @brief Gets a single-phase current value.
- * @param mtr Pointer to the universal motor interface.
- * @param phase The phase index (0 for U, 1 for V, 2 for W).
+ * @param[in] mtr Pointer to the universal motor interface.
+ * @param[in] phase The phase index (0 for U, 1 for V, 2 for W).
  * @return The current value for the specified phase.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_current_single(mtr_ift* mtr, uint32_t phase)
@@ -231,7 +244,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_current_single(mtr_ift* mtr, uint32_t phas
 
 /**
  * @brief Gets a pointer to the three-phase current vector.
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return Pointer to the vector3_gt structure containing phase currents.
  */
 GMP_STATIC_INLINE vector3_gt* ctl_get_mtr_current(mtr_ift* mtr)
@@ -242,7 +255,7 @@ GMP_STATIC_INLINE vector3_gt* ctl_get_mtr_current(mtr_ift* mtr)
 
 /**
  * @brief Gets the DC bus voltage.
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return The DC bus voltage value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_dc_voltage(mtr_ift* mtr)
@@ -253,7 +266,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_dc_voltage(mtr_ift* mtr)
 
 /**
  * @brief Gets the motor's electrical angle (theta).
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return The electrical angle in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_elec_theta(mtr_ift* mtr)
@@ -264,7 +277,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_elec_theta(mtr_ift* mtr)
 
 /**
  * @brief Gets the motor's mechanical angle (theta).
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return The mechanical angle in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_theta(mtr_ift* mtr)
@@ -275,7 +288,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_theta(mtr_ift* mtr)
 
 /**
  * @brief Gets the motor's revolution count.
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return The total number of full revolutions.
  */
 GMP_STATIC_INLINE int32_t ctl_get_mtr_revolution(mtr_ift* mtr)
@@ -286,7 +299,7 @@ GMP_STATIC_INLINE int32_t ctl_get_mtr_revolution(mtr_ift* mtr)
 
 /**
  * @brief Gets the motor's velocity.
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return The mechanical velocity in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_velocity(mtr_ift* mtr)
@@ -297,7 +310,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_velocity(mtr_ift* mtr)
 
 /**
  * @brief Gets the motor's torque.
- * @param mtr Pointer to the universal motor interface.
+ * @param[in] mtr Pointer to the universal motor interface.
  * @return The measured torque in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_torque(mtr_ift* mtr)
@@ -310,6 +323,11 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_mtr_torque(mtr_ift* mtr)
 
 /**
  * @brief Attaches all interfaces to universal motor interface.
+ * @param[in,out] mtr Motor parameters in the specified machine model.
+ * @param[in] _iabc Simultaneous three-phase current feedback in p.u.
+ * @param[in] _uabc Three-phase voltage feedback in p.u.
+ * @param[in] _idc DC bus current feedback in p.u.
+ * @param[in] _udc Retained ADC interface for DC bus voltage in p.u.
  */
 GMP_STATIC_INLINE void ctl_attach_mtr_adc_channels(mtr_ift* mtr, tri_adc_ift* _iabc, tri_adc_ift* _uabc, adc_ift* _idc,
     adc_ift* _udc)
@@ -319,11 +337,12 @@ GMP_STATIC_INLINE void ctl_attach_mtr_adc_channels(mtr_ift* mtr, tri_adc_ift* _i
     mtr->idc = _idc;
     mtr->udc = _udc;
 }
-    
+
 /**
  * @brief Attaches a three-phase current sensor interface to the universal motor interface.
- * @param mtr Pointer to the universal motor interface.
- * @param iabc Pointer to the three-phase ADC interface for current sensing.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ *
+ * @param[in] _iabc Simultaneous three-phase current feedback in p.u.
  */
 GMP_STATIC_INLINE void ctl_attach_mtr_current(mtr_ift* mtr, tri_adc_ift* _iabc)
 {
@@ -333,8 +352,8 @@ GMP_STATIC_INLINE void ctl_attach_mtr_current(mtr_ift* mtr, tri_adc_ift* _iabc)
 
 /**
  * @brief Attaches a position encoder interface to the universal motor interface.
- * @param mtr Pointer to the universal motor interface.
- * @param pos Pointer to the rotation interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ * @param[in] pos Pointer to the rotation interface.
  */
 GMP_STATIC_INLINE void ctl_attach_mtr_position(mtr_ift* mtr, rotation_ift* pos)
 {
@@ -343,8 +362,8 @@ GMP_STATIC_INLINE void ctl_attach_mtr_position(mtr_ift* mtr, rotation_ift* pos)
 
 /**
  * @brief Attaches a velocity sensor interface to the universal motor interface.
- * @param mtr Pointer to the universal motor interface.
- * @param vel Pointer to the velocity interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ * @param[in] vel Pointer to the velocity interface.
  */
 GMP_STATIC_INLINE void ctl_attach_mtr_velocity(mtr_ift* mtr, velocity_ift* vel)
 {
@@ -353,8 +372,8 @@ GMP_STATIC_INLINE void ctl_attach_mtr_velocity(mtr_ift* mtr, velocity_ift* vel)
 
 /**
  * @brief Attaches a torque sensor interface to the universal motor interface.
- * @param mtr Pointer to the universal motor interface.
- * @param torque Pointer to the torque interface.
+ * @param[in,out] mtr Pointer to the universal motor interface.
+ * @param[in] torque Pointer to the torque interface.
  */
 GMP_STATIC_INLINE void ctl_attach_mtr_torque(mtr_ift* mtr, torque_ift* torque)
 {
@@ -370,7 +389,7 @@ GMP_STATIC_INLINE void ctl_attach_mtr_torque(mtr_ift* mtr, torque_ift* torque)
  */
 typedef struct _tag_universal_mtr_current_if_t
 {
-    vector2_gt* idq;
+    vector2_gt* idq; //!< Borrowed d- and q-axis current vector in p.u.
 } mtr_current_ift;
 
 /** @} */ // end of MC_UNIVERSAL_IF group

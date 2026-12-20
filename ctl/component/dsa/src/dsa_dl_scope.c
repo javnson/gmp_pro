@@ -18,10 +18,16 @@
 /* Scope metadata is expressed in 8-bit wire octets.  sizeof() is measured in
  * 16-bit C bytes on C28x but in 8-bit C bytes on CM, even though both cores
  * intentionally share the system-u16 Data Link model. */
+/**
+ * @brief Number of eight-bit wire octets occupied by a control scalar.
+ */
 #define CTL_DSA_DL_SCOPE_OCTETS_PER_CTRL \
     ((uint32_t)sizeof(ctrl_gt) * ((uint32_t)CHAR_BIT / 8U))
 
-/** @brief Return the wire sample type used by the configured control scalar. */
+/**
+ * @brief Return the wire sample type used by the configured control scalar.
+ * @return Wire format for a float, double or raw control sample.
+ */
 static gmp_scope_sample_type_t ctl_dsa_dl_scope_sample_type(void)
 {
 #if defined CTRL_GT_IS_DOUBLE
@@ -33,7 +39,11 @@ static gmp_scope_sample_type_t ctl_dsa_dl_scope_sample_type(void)
 #endif
 }
 
-/** @brief Return the requested number of pre-trigger samples. */
+/**
+ * @brief Return the requested number of pre-trigger samples.
+ * @param[in] scope Data Link recorder and acquisition state.
+ * @return Samples per channel before the trigger, capped at depth minus one.
+ */
 static uint32_t ctl_dsa_dl_scope_pretrigger(const ctl_dsa_dl_scope_t* scope)
 {
     uint32_t samples = (scope->depth * scope->position_permille) / 1000U;
@@ -42,7 +52,11 @@ static uint32_t ctl_dsa_dl_scope_pretrigger(const ctl_dsa_dl_scope_t* scope)
     return samples;
 }
 
-/** @brief Store one sample tuple in the circular history. */
+/**
+ * @brief Store one sample tuple in the circular history.
+ * @param[in,out] scope Data Link recorder and acquisition state.
+ * @param[in] channels Simultaneous input samples indexed by the active channel number.
+ */
 static void ctl_dsa_dl_scope_store_history(ctl_dsa_dl_scope_t* scope,
                                            const ctrl_gt channels[CTL_DSA_DL_SCOPE_CHANNELS])
 {
@@ -57,7 +71,11 @@ static void ctl_dsa_dl_scope_store_history(ctl_dsa_dl_scope_t* scope,
         scope->history_count++;
 }
 
-/** @brief Copy chronological pre-trigger samples into the published buffer. */
+/**
+ * @brief Copy chronological pre-trigger samples into the published buffer.
+ * @param[in,out] scope Data Link recorder and acquisition state.
+ * @param[in] sample_count Preceding samples per channel to copy in chronological order.
+ */
 static void ctl_dsa_dl_scope_copy_history(ctl_dsa_dl_scope_t* scope,
                                           uint32_t sample_count)
 {
@@ -79,7 +97,10 @@ static void ctl_dsa_dl_scope_copy_history(ctl_dsa_dl_scope_t* scope,
     }
 }
 
-/** @brief Arm one acquisition while the control interrupt is excluded. */
+/**
+ * @brief Arm one acquisition while the control interrupt is excluded.
+ * @param[in,out] scope Data Link recorder and acquisition state.
+ */
 static void ctl_dsa_dl_scope_arm_internal(ctl_dsa_dl_scope_t* scope)
 {
     uint32_t timeout_ticks;
@@ -100,7 +121,12 @@ static void ctl_dsa_dl_scope_arm_internal(ctl_dsa_dl_scope_t* scope)
     scope->state = GMP_SCOPE_STATE_WAITING;
 }
 
-/** @brief Apply one configuration received from the desktop debugger. */
+/**
+ * @brief Apply one configuration received from the desktop debugger.
+ * @param[in,out] user_context Recorder passed through the Data Link resource descriptor.
+ * @param[in] config Host request with trigger source, level, timeout and sampling divider.
+ * @return One after applying the request, zero on a null argument or invalid mode, channel or position.
+ */
 static fast_gt ctl_dsa_dl_scope_configure(void* user_context,
                                           const gmp_scope_config_t* config)
 {
@@ -123,7 +149,11 @@ static fast_gt ctl_dsa_dl_scope_configure(void* user_context,
     return 1;
 }
 
-/** @brief Arm callback exported through the generic Scope service. */
+/**
+ * @brief Arm callback exported through the generic Scope service.
+ * @param[in,out] user_context Recorder passed through the Data Link resource descriptor.
+ * @return One after entering the waiting state, zero for a null context.
+ */
 static fast_gt ctl_dsa_dl_scope_arm(void* user_context)
 {
     ctl_dsa_dl_scope_t* scope = (ctl_dsa_dl_scope_t*)user_context;
@@ -136,7 +166,12 @@ static fast_gt ctl_dsa_dl_scope_arm(void* user_context)
     return 1;
 }
 
-/** @brief Status callback exported through the generic Scope service. */
+/**
+ * @brief Status callback exported through the generic Scope service.
+ * @param[in] user_context Recorder to inspect while the control interrupt is excluded.
+ * @param[out] generation Optional destination for the completed-capture generation number.
+ * @return Current capture state, or the waiting state for a null context.
+ */
 static gmp_scope_capture_state_t ctl_dsa_dl_scope_status(void* user_context,
                                                          uint32_t* generation)
 {

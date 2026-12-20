@@ -1,3 +1,8 @@
+/**
+ * @file ctl_saturation.c
+ * @brief Saturation implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <math.h>

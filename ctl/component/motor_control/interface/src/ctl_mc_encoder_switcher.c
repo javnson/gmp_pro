@@ -1,12 +1,14 @@
+/**
+ * @file ctl_mc_encoder_switcher.c
+ * @brief Mc encoder switcher implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/interface/encoder_switcher.h>
 
-/**
- * @brief Initializes the angle switcher context to safe defaults.
- * * @param[out] ctx          Pointer to the angle switcher structure to be initialized.
- * @param[in]  trans_time_s Initial duration of the transition in seconds.
- * @param[in]  isr_freq     The execution frequency of the ISR in Hz.
+/*
+ * Initializes the angle switcher context to safe defaults.
  */
 void ctl_init_angle_switcher(ctl_angle_switcher_t* ctx, parameter_gt transition_time_s,
                              parameter_gt isr_frequency_hz)

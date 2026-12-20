@@ -1,5 +1,5 @@
 /**
- * @file voltage_event_detector.h
+ * @file sag_swell.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Provides a detector for voltage sag and swell events on a sinusoidal signal.
  * @version 0.1

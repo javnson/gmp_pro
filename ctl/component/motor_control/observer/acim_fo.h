@@ -1,10 +1,10 @@
 /**
- * @file im.fo.h
+ * @file acim_fo.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implements the TI ACIFE/ACISE-style flux and speed observer for induction motors.
  * @details This module utilizes a Gopinath-style closed-loop flux observer architecture.
- * It seamlessly combines a robust Current Model (accurate at zero/low speeds) with a 
- * Voltage Model (accurate at medium/high speeds) via PI compensators. It tightly 
+ * It seamlessly combines a robust Current Model (accurate at zero/low speeds) with a
+ * Voltage Model (accurate at medium/high speeds) via PI compensators. It tightly
  * extracts the rotor-flux angle and synchronous speed with a closed-loop ATO/PLL,
  * then subtracts slip to estimate mechanical rotor speed. Direct `atan2` angle
  * extraction is intentionally avoided because flux-vector noise and offsets can
@@ -56,7 +56,7 @@ extern "C"
  * motor using a composite current/voltage model. It integrates the stator back-EMF to find
  * stator flux, applies optional low-frequency leakage and current-model correction to reject
  * DC drift, then calculates rotor flux and torque.
- * 
+ *
  * **Stator Flux Estimation (using a Low-Pass Filter):**
  * @f[ \psi_{s(\alpha\beta)} = \frac{1}{s + \omega_c}(V_{s(\alpha\beta)} - R_s I_{s(\alpha\beta)}) @f]
  * @f[ \vec{\psi}_s = \frac{1}{s + \omega_c}(\vec{V}_s - R_s \vec{I}_s) @f]
@@ -148,17 +148,17 @@ typedef struct _tag_im_fo_t
     ctl_vector2_t emf_prev;  //!< Previous back-EMF for TI-compatible trapezoidal integration.
 
     // --- Pre-calculated Scale Factors (Fixed-Point Mapping) ---
-    ctrl_gt sf_cm_k1;
-    ctrl_gt sf_cm_k2;
-    ctrl_gt sf_rs;
-    ctrl_gt sf_lm_over_lr;
-    ctrl_gt sf_sigma_ls;
-    ctrl_gt sf_lr_over_lm;
-    ctrl_gt sf_v_int;
+    ctrl_gt sf_cm_k1; //!< Sf cm k1.
+    ctrl_gt sf_cm_k2; //!< Sf cm k2.
+    ctrl_gt sf_rs; //!< Sf stator resistance.
+    ctrl_gt sf_lm_over_lr; //!< Sf lm over lr.
+    ctrl_gt sf_sigma_ls; //!< Sf sigma ls.
+    ctrl_gt sf_lr_over_lm; //!< Sf lr over lm.
+    ctrl_gt sf_v_int; //!< Sf v integral.
     ctrl_gt sf_vm_leak;      //!< Per-sample voltage-model leakage coefficient; zero selects pure integration.
-    ctrl_gt sf_slip_const;
-    ctrl_gt sf_torque_const;
-    ctrl_gt sf_mech_w_to_angle;
+    ctrl_gt sf_slip_const; //!< Sf slip const.
+    ctrl_gt sf_torque_const; //!< Sf torque const.
+    ctrl_gt sf_mech_w_to_angle; //!< Sf mechanical w to angle.
 
     // --- Safety Mechanism ---
     ctrl_gt flux_min_limit; //!< Minimum flux limit to validate PLL and slip calculation. Prevents div-by-zero.
@@ -179,22 +179,22 @@ typedef struct _tag_im_fo_t
 
 /**
  * @brief Core initialization function using the explicit scale factors.
- * @param[out] fo   Pointer to the FO instance to be initialized.
- * @param[in]  init Pointer to the raw initialization structure.
+ * @param[out] fo Pointer to the FO instance to be initialized.
+ * @param[in] init Pointer to the raw initialization structure.
  */
 void ctl_init_im_fo(ctl_im_fo_t* fo, const ctl_im_fo_init_t* init);
 
 /**
  * @brief Advanced initialization function utilizing the IM Consultant models.
- * @details Automatically calculates all scale factors and tunes the Gopinath 
+ * @details Automatically calculates all scale factors and tunes the Gopinath
  * crossover PI compensator based on the target observer bandwidth.
- * @param[out] fo            Pointer to the FO instance.
- * @param[in]  motor         Pointer to the IM physical model consultant.
- * @param[in]  pu            Pointer to the Per-Unit base model consultant.
- * @param[in]  fs            Controller execution frequency (Hz).
- * @param[in]  comp_bw_hz    Crossover frequency between Current/Voltage models (Hz).
- * @param[in]  ato_bw_hz     Target tracking bandwidth for the ATO/PLL (Hz).
- * @param[in]  fault_time_ms Divergence confirmation debounce time (ms).
+ * @param[out] fo Pointer to the FO instance.
+ * @param[in] motor Pointer to the IM physical model consultant.
+ * @param[in] pu Pointer to the Per-Unit base model consultant.
+ * @param[in] fs Controller execution frequency (Hz).
+ * @param[in] comp_bw_hz Crossover frequency between Current/Voltage models (Hz).
+ * @param[in] ato_bw_hz Target tracking bandwidth for the ATO/PLL (Hz).
+ * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
  */
 void ctl_init_im_fo_consultant(ctl_im_fo_t* fo, const ctl_consultant_im_t* motor, const ctl_consultant_pu_im_t* pu,
                                parameter_gt fs, parameter_gt comp_bw_hz, parameter_gt ato_bw_hz,
@@ -205,11 +205,20 @@ void ctl_init_im_fo_consultant(ctl_im_fo_t* fo, const ctl_consultant_im_t* motor
  * @details Preserves the PI integrator states for bumpless gain scheduling.
  * Use a higher bandwidth while a known I/F frame initializes the observer and
  * a much lower bandwidth after handover so the voltage model owns direction.
+ * @param[in,out] fo IM fo instance.
+ * @param[in] comp_bw_hz Compensation bandwidth in Hz.
+ * @param[in] omega_base Base angular frequency in rad/s.
+ * @param[in] fs Control update rate in Hz.
  */
 void ctl_set_im_fo_compensation_bw(ctl_im_fo_t* fo, parameter_gt comp_bw_hz,
                                    parameter_gt omega_base, parameter_gt fs);
 
-/** @brief Sets the voltage-model leaky-integrator cutoff; zero restores pure integration. */
+/**
+ * @brief Sets the voltage-model leaky-integrator cutoff; zero restores pure integration.
+ * @param[in,out] fo IM fo instance.
+ * @param[in] cutoff_hz Cutoff frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
 void ctl_set_im_fo_voltage_model_leak(ctl_im_fo_t* fo, parameter_gt cutoff_hz, parameter_gt fs);
 
 /**
@@ -245,6 +254,7 @@ GMP_STATIC_INLINE void ctl_clear_im_fo(ctl_im_fo_t* fo)
 
 /**
  * @brief Enables the IM FO execution.
+ * @param[in,out] fo IM fo instance.
  */
 GMP_STATIC_INLINE void ctl_enable_im_fo(ctl_im_fo_t* fo)
 {
@@ -253,13 +263,17 @@ GMP_STATIC_INLINE void ctl_enable_im_fo(ctl_im_fo_t* fo)
 
 /**
  * @brief Disables the IM FO execution.
+ * @param[in,out] fo IM fo instance.
  */
 GMP_STATIC_INLINE void ctl_disable_im_fo(ctl_im_fo_t* fo)
 {
     fo->flag_enable = 0;
 }
 
-/** @brief Enables current-model PI drift compensation after angle acquisition. */
+/**
+ * @brief Enables current-model PI drift compensation after angle acquisition.
+ * @param[in,out] fo IM fo instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_im_fo_compensation(ctl_im_fo_t* fo)
 {
     fo->flag_enable_compensation = 1;
@@ -269,6 +283,7 @@ GMP_STATIC_INLINE void ctl_enable_im_fo_compensation(ctl_im_fo_t* fo)
  * @brief Selects the pure voltage model for I/F startup acquisition.
  * @details The current model is constructed in the estimated frame and must
  * not be allowed to pull the voltage-model flux toward an unlocked PLL angle.
+ * @param[in,out] fo IM fo instance.
  */
 GMP_STATIC_INLINE void ctl_disable_im_fo_compensation(ctl_im_fo_t* fo)
 {
@@ -282,6 +297,7 @@ GMP_STATIC_INLINE void ctl_disable_im_fo_compensation(ctl_im_fo_t* fo)
  * @details Call once when leaving the unobservable I/F region.  This removes
  * the arbitrary pure-integrator initial condition without forcing the PLL
  * candidate angle after acquisition has started.
+ * @param[in,out] fo IM fo instance.
  */
 GMP_STATIC_INLINE void ctl_seed_im_fo_voltage_model(ctl_im_fo_t* fo)
 {
@@ -293,17 +309,17 @@ GMP_STATIC_INLINE void ctl_seed_im_fo_voltage_model(ctl_im_fo_t* fo)
 
 /**
  * @brief Executes one high-frequency step using an explicit current-model field angle.
- * @details Runs the Gopinath Composite Flux Estimator, computes the Slip frequency, 
+ * @details Runs the Gopinath Composite Flux Estimator, computes the Slip frequency,
  * and extracts mechanical speed via the PLL. During sensorless I/F acquisition,
  * `field_angle_pu` must be the angle actually used by the current controller;
  * the PLL candidate angle remains independent and can therefore be qualified.
  * After handover, pass `fo->pos_out.elec_position`.
- * @param[in,out] fo      Pointer to the FO instance.
- * @param[in]     v_alpha Applied alpha-axis stator voltage (PU).
- * @param[in]     v_beta  Applied beta-axis stator voltage (PU).
- * @param[in]     i_alpha Measured alpha-axis stator current (PU).
- * @param[in]     i_beta  Measured beta-axis stator current (PU).
- * @param[in]     field_angle_pu Current-model orientation in electrical turns
+ * @param[in,out] fo Pointer to the FO instance.
+ * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
+ * @param[in] v_beta Applied beta-axis stator voltage (PU).
+ * @param[in] i_alpha Measured alpha-axis stator current (PU).
+ * @param[in] i_beta Measured beta-axis stator current (PU).
+ * @param[in] field_angle_pu Current-model orientation in electrical turns
  *                              (1 pu = 2*pi rad), normally the current-loop field angle.
  */
 GMP_STATIC_INLINE void ctl_step_im_fo_with_field_angle(ctl_im_fo_t* fo, ctrl_gt v_alpha, ctrl_gt v_beta,
@@ -465,6 +481,11 @@ GMP_STATIC_INLINE void ctl_step_im_fo_with_field_angle(ctl_im_fo_t* fo, ctrl_gt 
  * @brief Compatibility wrapper using the observer's own field angle.
  * @details Suitable after sensorless handover and for callers that do not use
  * a separate I/F acquisition frame.
+ * @param[in,out] fo IM fo instance.
+ * @param[in] v_alpha Stationary alpha-axis voltage in p.u.
+ * @param[in] v_beta Stationary beta-axis voltage in p.u.
+ * @param[in] i_alpha Stationary alpha-axis current in p.u.
+ * @param[in] i_beta Stationary beta-axis current in p.u.
  */
 GMP_STATIC_INLINE void ctl_step_im_fo(ctl_im_fo_t* fo, ctrl_gt v_alpha, ctrl_gt v_beta,
                                       ctrl_gt i_alpha, ctrl_gt i_beta)

@@ -1,10 +1,14 @@
+/**
+ * @file ctl_dp_sinv_rc_core.c
+ * @brief Dp SINV repetitive controller core implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/sinv/sinv_rc_core.h>
 
-/**
- * @brief Auto-tunes the SINV RC parameters based on rigorous analytical models.
- * @param[in,out] init Pointer to the init structure.
+/*
+ * Auto-tunes the SINV RC parameters based on rigorous analytical models.
  */
 void ctl_auto_tuning_sinv_rc(ctl_sinv_rc_init_t* init)
 {
@@ -54,12 +58,8 @@ void ctl_auto_tuning_sinv_rc(ctl_sinv_rc_init_t* init)
         init->err_threshold = CTL_PARAM_CONST_1_OVER_20;
 }
 
-/**
- * @brief Initializes the SINV RC core using the tuned parameters.
- * @param[out] core Pointer to the core structure.
- * @param[in]  init Pointer to the populated and tuned init structure.
- * @param[in]  rc_buffer Pointer to the pre-allocated memory array for the FDRC delay line.
- * @param[in]  rc_buf_capacity The total number of elements allocated in the rc_buffer.
+/*
+ * Initializes the SINV RC core using the tuned parameters.
  */
 void ctl_init_sinv_rc_core(ctl_sinv_rc_core_t* core, const ctl_sinv_rc_init_t* init, ctrl_gt* rc_buffer,
                            uint32_t rc_buf_capacity)

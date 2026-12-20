@@ -1,3 +1,8 @@
+/**
+ * @file dsa_scope.c
+ * @brief Configure a channel-major recorder and fit trends to captured samples.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
@@ -5,8 +10,8 @@
 #include <ctl/component/dsa/dsa_scope.h>
 
 
-/**
- * @brief Initializes the DSA Scope globally (Called once during system boot).
+/*
+ * Initializes the DSA Scope globally (Called once during system boot).
  */
 void ctl_init_dsa_scope(ctl_dsa_scope_t* scope, ctrl_gt* mem_pool, uint32_t capacity, parameter_gt isr_freq)
 {
@@ -17,8 +22,8 @@ void ctl_init_dsa_scope(ctl_dsa_scope_t* scope, ctrl_gt* mem_pool, uint32_t capa
     scope->current_idx = 0;
 }
 
-/**
- * @brief Configures the Scope for a specific test stage (Dynamic Slicing).
+/*
+ * Configures the Scope for a specific test stage (Dynamic Slicing).
  */
 void ctl_config_dsa_scope(ctl_dsa_scope_t* scope, uint16_t dims, uint32_t div)
 {
@@ -39,18 +44,11 @@ void ctl_config_dsa_scope(ctl_dsa_scope_t* scope, uint16_t dims, uint32_t div)
 // Mathematical Fitting Engines (Least-Squares Regression)
 // ============================================================================
 
-/**
- * @brief Performs a linear regression of a specific dimension AGAINST TIME.
+/*
+ * Performs a linear regression of a specific dimension AGAINST TIME.
  * @details Solves the equation: Y = slope * t + intercept.
  * To maintain high floating-point precision, time is treated as relative (t = 0 at start_idx).
  * Therefore, the 'intercept' represents the calculated value of Y exactly at 'start_idx'.
- * * @param[in]  scope     Pointer to the scope instance.
- * @param[in]  dim_y     The dimension index to use as the dependent variable (Y).
- * @param[in]  start_idx The starting depth index of the data segment.
- * @param[in]  end_idx   The ending depth index of the data segment (inclusive).
- * @param[out] slope     Pointer to store the calculated slope (e.g., Acceleration in rad/s^2).
- * @param[out] intercept Pointer to store the calculated intercept (Value at start_idx).
- * @return fast_gt       Returns 1 if fitting is successful, 0 if data length is invalid or matrix is singular.
  */
 fast_gt ctl_dsa_fit_vs_time(ctl_dsa_scope_t* scope, uint16_t dim_y, uint32_t start_idx, uint32_t end_idx,
                             parameter_gt* slope, parameter_gt* intercept)
@@ -95,18 +93,10 @@ fast_gt ctl_dsa_fit_vs_time(ctl_dsa_scope_t* scope, uint16_t dim_y, uint32_t sta
     return 1;
 }
 
-/**
- * @brief Performs a linear regression of ONE DIMENSION AGAINST ANOTHER.
+/*
+ * Performs a linear regression of ONE DIMENSION AGAINST ANOTHER.
  * @details Solves the equation: Y = slope * X + intercept.
  * Extremely useful for determining system parameters like Resistance (U vs I) or Flux (|E| vs W).
- * * @param[in]  scope     Pointer to the scope instance.
- * @param[in]  dim_x     The dimension index to use as the independent variable (X).
- * @param[in]  dim_y     The dimension index to use as the dependent variable (Y).
- * @param[in]  start_idx The starting depth index of the data segment.
- * @param[in]  end_idx   The ending depth index of the data segment (inclusive).
- * @param[out] slope     Pointer to store the calculated slope (e.g., Rs, Ld, Psi_m).
- * @param[out] intercept Pointer to store the calculated intercept (e.g., Dead-time voltage).
- * @return fast_gt       Returns 1 if successful, 0 if invalid or singular.
  */
 fast_gt ctl_dsa_fit_vs_dim(ctl_dsa_scope_t* scope, uint16_t dim_x, uint16_t dim_y, uint32_t start_idx, uint32_t end_idx,
                            parameter_gt* slope, parameter_gt* intercept)
@@ -153,19 +143,11 @@ fast_gt ctl_dsa_fit_vs_dim(ctl_dsa_scope_t* scope, uint16_t dim_x, uint16_t dim_
 // Dynamic System Identification Engines (Integral Methods)
 // ============================================================================
 
-/**
- * @brief Performs an integral-based parameter estimation for a first-order step response.
- * @details Solves the generic first-order system equation: \tau * y' + y = y_inf.
+/*
+ * Performs an integral-based parameter estimation for a first-order step response.
+ * @details Solves the generic first-order system equation: tau * y' + y = y_inf.
  * By integrating both sides, it avoids noisy derivatives and directly computes the time constant.
  * Extremely resilient to ADC noise and quantization errors.
- * * @param[in]  scope          Pointer to the DSA scope instance.
- * @param[in]  dim_y          The dimension index of the recorded response variable (e.g., Current, Speed).
- * @param[in]  start_idx      Starting depth index of the data segment.
- * @param[in]  end_idx        Ending depth index of the data segment (inclusive).
- * @param[in]  baseline_y     The initial steady-state value y(0) before the step was applied.
- * @param[in]  target_delta_y The theoretical steady-state change (\Delta y_inf = K * \Delta u).
- * @param[out] out_tau        Pointer to store the calculated time constant (\tau) in seconds.
- * @return fast_gt            1 if successful, 0 if data bounds are invalid.
  */
 fast_gt ctl_dsa_fit_first_order_tau(ctl_dsa_scope_t* scope, uint16_t dim_y, uint32_t start_idx, uint32_t end_idx,
                                     parameter_gt baseline_y, parameter_gt target_delta_y, parameter_gt* out_tau)
@@ -202,7 +184,7 @@ fast_gt ctl_dsa_fit_first_order_tau(ctl_dsa_scope_t* scope, uint16_t dim_y, uint
         delta_y_end = (delta_y_end >= 0.0f) ? CTL_PARAM_CONST_EPSILON : -CTL_PARAM_CONST_EPSILON;
     }
 
-    // 3. Integral Equation: \tau = (target_delta_y * N * Ts - sum_delta_y * Ts) / delta_y_end
+    // 3. Integral Equation: tau = (target_delta_y * N * Ts - sum_delta_y * Ts) / delta_y_end
     // Factored Ts out for a single multiplication
     *out_tau = ((target_delta_y * (parameter_gt)N) - sum_delta_y) * Ts / delta_y_end;
 

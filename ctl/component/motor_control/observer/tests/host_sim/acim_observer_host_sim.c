@@ -1,3 +1,10 @@
+/**
+ * @file acim_observer_host_sim.c
+ * @brief Exercise motor observer and angle handover contracts without a drive.
+ * @details Synthetic inputs use one set of SI bases. Angles are electrical turns (1.0 == 2*pi rad) and speed
+ * is per unit.
+ */
+
 #include <math.h>
 #include <stdio.h>
 
@@ -5,15 +12,34 @@
 #include <ctl/component/motor_control/consultant/acim_consultant.h>
 #include <ctl/component/motor_control/consultant/pu_consultant.h>
 #include <ctl/component/motor_control/observer/acim_fo.h>
+#include <ctl/component/motor_control/observer/acim_smo.h>
 #include <ctl/component/motor_control/observer/acim_pos_calc.h>
 #include <ctl/component/motor_control/interface/sensorless_handover.h>
 #include <ctl/component/motor_control/observer/pmsm_esmo.h>
 
+/**
+ * @brief Observer update frequency in Hz.
+ */
 #define TEST_FS (20000.0f)
+/**
+ * @brief Nominal electrical angular velocity in rad/s.
+ */
 #define TEST_W_BASE (CTL_PARAM_CONST_2PI * 50.0f)
+/**
+ * @brief Phase voltage base in V.
+ */
 #define TEST_V_BASE (48.0f / 1.73205080757f)
+/**
+ * @brief Stator current base in A.
+ */
 #define TEST_I_BASE (10.0f)
 
+/**
+ * @brief Measure the signed shortest difference between two angles.
+ * @param[in] actual Observed angle in turns.
+ * @param[in] expected Reference angle in turns.
+ * @return Actual minus expected, wrapped to [-0.5, 0.5) turns.
+ */
 static float wrapped_error(float actual, float expected)
 {
     float error = actual - expected;
@@ -22,12 +48,22 @@ static float wrapped_error(float actual, float expected)
     return error;
 }
 
+/**
+ * @brief Prepare a two-pole-pair induction motor and its pu conversion bases.
+ * @param[out] motor Motor circuit coefficients in SI units.
+ * @param[out] pu Per-unit bases at the test voltage, current and electrical speed.
+ * @post Both fixtures use the same pole count.
+ */
 static void init_models(ctl_consultant_im_t* motor, ctl_consultant_pu_im_t* pu)
 {
     ctl_consultant_im_init(motor, 2, 0.329f, 0.44f, 0.0015f, 0.0017f, 0.0012f);
     ctl_consultant_pu_im_init(pu, TEST_V_BASE, TEST_I_BASE, TEST_W_BASE, 2, 1.0f);
 }
 
+/**
+ * @brief Verify slip and synchronous speed under constant d-q currents.
+ * @return Zero on success or the one-based index of the failed check.
+ */
 static int test_position_calculator(void)
 {
     ctl_consultant_im_t motor;
@@ -52,6 +88,10 @@ static int test_position_calculator(void)
     return 0;
 }
 
+/**
+ * @brief Check steady speed and angle tracking across electrical revolutions.
+ * @return Zero on success or the one-based index of the failed check.
+ */
 static int test_ato(void)
 {
     ctl_ato_pll_t ato;
@@ -75,6 +115,10 @@ static int test_ato(void)
 
 /* Reproduces the normalized PMSM ESMO/FO back-EMF phase detector. The
  * estimated angle and all target angles remain in electrical-turn PU. */
+/**
+ * @brief Check the normalized back-EMF phase detector against a rotating target.
+ * @return Zero on success or the one-based index of the failed check.
+ */
 static int test_ato_pmsm_bemf_detector(void)
 {
     ctl_ato_pll_t ato;
@@ -103,6 +147,10 @@ static int test_ato_pmsm_bemf_detector(void)
     return 0;
 }
 
+/**
+ * @brief Check rotor flux, mechanical speed and angle using synthetic phase samples.
+ * @return Zero on success or the one-based index of the failed check.
+ */
 static int test_flux_observer_steady_state(void)
 {
     ctl_consultant_im_t motor;
@@ -160,6 +208,10 @@ static int test_flux_observer_steady_state(void)
     return 0;
 }
 
+/**
+ * @brief Verify speed qualification, hysteresis and angle continuity across the wrap.
+ * @return Zero on success or the one-based index of the failed check.
+ */
 static int test_sensorless_handover(void)
 {
     ctl_sensorless_handover_t handover;
@@ -206,6 +258,10 @@ static int test_sensorless_handover(void)
     return 0;
 }
 
+/**
+ * @brief Check independent toggling of EMF normalization.
+ * @return Zero on success or the one-based index of the failed check.
+ */
 static int test_esmo_normalization_flag(void)
 {
     ctl_pmsm_esmo_t esmo = {0};
@@ -215,6 +271,57 @@ static int test_esmo_normalization_flag(void)
     return esmo.flag_emf_normalize ? 2 : 0;
 }
 
+/**
+ * @brief Verify both phasor components, startup, saturation and invalid margin rejection.
+ * @return Zero on success or the one-based index of the failed check.
+ */
+static int test_explicit_im_smo(void)
+{
+    ctl_im_smo_init_t init = {0};
+    ctl_im_smo_t smo = {0};
+    int axis;
+
+    init.fs = TEST_FS;
+    init.ato_bw_hz = 20.0f;
+    init.fault_time_ms = 2.0f;
+    init.k_slide_pu = 0.2f;
+    init.z_margin_pu = 0.05f;
+    init.fc_comp_hz = 500.0f;
+    init.sf_cm_k1 = 0.9f;
+    init.sf_cm_k2 = 0.1f;
+    init.sf_lm_over_lr = 1.0f;
+    init.sf_lr_over_lm = 1.0f;
+    init.sf_v_int = TEST_W_BASE / TEST_FS;
+    ctl_init_im_smo(&smo, &init);
+    if (smo.flag_enable || smo.diverge_limit != 40) return 1;
+    if (fabsf(ctrl2param(smo.ato_pll.sf_w_to_angle) - 50.0f / TEST_FS) > 1e-6f) return 2;
+    if (fabsf(ctrl2param(smo.sf_z_margin_inv) - 20.0f) > 1e-5f) return 3;
+
+    /* With the current aligned to the d axis, psi_rd = k2 * id at both
+       0 and 1/4 turn. This catches an interchange of phasor sin and cos. */
+    ctl_enable_im_smo(&smo);
+    for (axis = 0; axis < 2; ++axis)
+    {
+        ctl_clear_im_smo(&smo);
+        ctl_sync_ato_pll(&smo.ato_pll, real2ctrl(axis * 0.25f), CTL_CTRL_CONST_ZERO);
+        ctl_step_im_smo(&smo, CTL_CTRL_CONST_ZERO, CTL_CTRL_CONST_ZERO,
+                        real2ctrl(axis ? 0.0f : 0.8f), real2ctrl(axis ? 0.8f : 0.0f));
+        if (fabsf(ctrl2param(smo.psi_rd_cm) - 0.08f) > 1e-6f) return 4;
+        if (fabsf(ctrl2param(smo.z_comp.dat[axis]) + 0.2f) > 1e-6f) return 5;
+        if (fabsf(ctrl2param(smo.z_comp.dat[1 - axis])) > 1e-6f) return 6;
+        if (!(smo.psi_s_est.dat[axis] > CTL_CTRL_CONST_ZERO)) return 7;
+    }
+
+    init.z_margin_pu = 0.0f;
+    ctl_init_im_smo(&smo, &init);
+    ctl_enable_im_smo(&smo);
+    return smo.flag_enable ? 8 : 0;
+}
+
+/**
+ * @brief Run all host observer checks and stop on the first failure.
+ * @return Zero on success or a nonzero status identifying the failed check.
+ */
 int main(void)
 {
     int result = test_position_calculator();
@@ -234,6 +341,9 @@ int main(void)
 
     result = test_esmo_normalization_flag();
     if (result) { printf("ESMO normalization flag test failed: %d\n", result); return 50 + result; }
+
+    result = test_explicit_im_smo();
+    if (result) { printf("ACIM explicit SMO test failed: %d\n", result); return 60 + result; }
 
     puts("ACIM observer host tests passed");
     return 0;

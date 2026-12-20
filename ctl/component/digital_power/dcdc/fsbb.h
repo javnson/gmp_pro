@@ -1,12 +1,12 @@
 /**
- * @file buckboost.h
+ * @file fsbb.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Header-only library for a 4-switch non-inverting Buck-Boost duty cycle calculation.
  * @version 1.0
  * @date 2025-08-05
  *
  * @copyright Copyright GMP(c) 2025
- * 
+ *
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -92,9 +92,12 @@ typedef struct _tag_fsbb_modulator_t
 
 /**
  * @brief Initializes the FSBB modulator.
- * @param mod Pointer to the FSBB modulator object.
- * @param m_low Lower threshold for transition zone (V_req / V_in ratio, e.g. 0.9).
- * @param m_high Upper threshold for transition zone (V_req / V_in ratio, e.g. 1.1).
+ * @param[out] mod Pointer to the FSBB modulator object.
+ * @param[in] m_low Lower threshold for transition zone (V_req / V_in ratio, e.g. 0.9).
+ * @param[in] m_high Upper threshold for transition zone (V_req / V_in ratio, e.g. 1.1).
+ * @param[in] full_scale Timer count representing full modulation.
+ * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
+ * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
  */
 GMP_STATIC_INLINE void ctl_init_fsbb_modulator(fsbb_modulator_t* mod, pwm_gt full_scale, ctrl_gt duty_max,
                                                ctrl_gt duty_min, ctrl_gt m_low, ctrl_gt m_high)
@@ -109,6 +112,9 @@ GMP_STATIC_INLINE void ctl_init_fsbb_modulator(fsbb_modulator_t* mod, pwm_gt ful
 /**
  * @brief Executes the FSBB modulation step with Transition Zone blending.
  * @details Solves the Non-Inverting Buck-Boost equation: V_out / V_in = D_buck / (1 - D_boost)
+ * @param[in,out] mod FSBB modulator instance.
+ * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+ * @param[in] v_in Measured input voltage in p.u.
  */
 GMP_STATIC_INLINE void ctl_step_fsbb_modulator(fsbb_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_in)
 {
@@ -174,6 +180,8 @@ GMP_STATIC_INLINE void ctl_step_fsbb_modulator(fsbb_modulator_t* mod, ctrl_gt v_
 
 /**
  * @brief Retrieves the actual calculated compare value for the Buck Leg.
+ * @param[in] mod FSBB modulator instance.
+ * @return PWM compare value in timer counts.
  */
 GMP_STATIC_INLINE pwm_gt ctl_get_fsbb_buck_cmp(fsbb_modulator_t* mod)
 {
@@ -182,6 +190,8 @@ GMP_STATIC_INLINE pwm_gt ctl_get_fsbb_buck_cmp(fsbb_modulator_t* mod)
 
 /**
  * @brief Retrieves the actual calculated compare value for the Boost Leg.
+ * @param[in] mod FSBB modulator instance.
+ * @return PWM compare value in timer counts.
  */
 GMP_STATIC_INLINE pwm_gt ctl_get_fsbb_boost_cmp(fsbb_modulator_t* mod)
 {
@@ -195,7 +205,3 @@ GMP_STATIC_INLINE pwm_gt ctl_get_fsbb_boost_cmp(fsbb_modulator_t* mod)
 #endif // __cplusplus
 
 #endif // _FILE_BUCKBOOST_4CH_H_
-
-/**
- * @}
- */

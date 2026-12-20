@@ -2,11 +2,11 @@
  * @file proportional_resonant.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Universal Discrete Resonant (R, PR, QR, QPR) Controllers Component.
- * @details This file implements a complete library of parallel discrete resonant 
+ * @details This file implements a complete library of parallel discrete resonant
  * compensators for high-performance AC reference tracking and selective harmonic elimination.
  * @version 0.2
  * @date 2026-06-09
- * * @copyright Copyright GMP(c) 2026
+ * @copyright Copyright GMP(c) 2026
  */
 
 #ifndef _PROPORTIONAL_RESONANT_H_
@@ -76,7 +76,7 @@ void ctl_calc_resonant_ctrl_coef(ctl_resonant_coef_t* coef, parameter_gt target_
 
 /**
  * @brief Initializes a standalone ideal pure Resonant (R) controller instance.
- * * @param[out] r Pointer to the pure resonant controller instance.
+ * @param[out] r Pointer to the pure resonant controller instance.
  * @param[in] kr Gain of the resonant term.
  * @param[in] freq_resonant Resonant frequency center (Hz).
  * @param[in] fs Sampling and execution frequency (Hz).
@@ -134,6 +134,14 @@ typedef struct _tag_ctl_pr_controller
     ctrl_gt kp;                    /**< Bounded proportional gain constant. */
 } pr_ctrl_t;
 
+/**
+ * @brief Initialize the PR controller.
+ * @param[out] pr PR controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] kr Resonant gain.
+ * @param[in] freq_resonant Resonance frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
 void ctl_init_pr_controller(pr_ctrl_t* pr, parameter_gt kp, parameter_gt kr, parameter_gt freq_resonant,
                             parameter_gt fs);
 
@@ -211,7 +219,7 @@ void ctl_calc_qr_ctrl_coef(ctl_qr_coef_t* coef, parameter_gt kr, parameter_gt wc
 /**
  * @brief Initializes a quasi-resonant (QR) controller using standard Bilinear Tustin transform.
  * @note Suitable for tracking low-frequency AC references relative to the sampling frequency.
- * * @param[out] qr Pointer to the QR controller instance.
+ * @param[out] qr Pointer to the QR controller instance.
  * @param[in] kr Gain of the resonant term.
  * @param[in] freq_resonant Resonant center frequency (Hz).
  * @param[in] freq_cut Cutoff frequency / bandwidth half-width (Hz).
@@ -223,7 +231,7 @@ void ctl_init_qr_controller(qr_ctrl_t* qr, parameter_gt kr, parameter_gt freq_re
 /**
  * @brief Initializes a quasi-resonant (QR) controller with center frequency pre-warping.
  * @note Crucial for selective high-order harmonic elimination loops to correct continuous-to-discrete warping grid effects.
- * * @param[out] qr Pointer to the QR controller instance.
+ * @param[out] qr Pointer to the QR controller instance.
  * @param[in] kr Gain of the resonant term.
  * @param[in] freq_resonant Resonant center frequency (Hz).
  * @param[in] freq_cut Cutoff frequency / bandwidth half-width (Hz).
@@ -283,8 +291,26 @@ typedef struct _tag_ctl_qpr_controller
     ctrl_gt kp;              /**< Bounded proportional gain constant. */
 } qpr_ctrl_t, ctl_qpr_t;
 
+/**
+ * @brief Initialize the QPR controller.
+ * @param[out] qpr QPR controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] kr Resonant gain.
+ * @param[in] freq_resonant Resonance frequency in Hz.
+ * @param[in] freq_cut Cutoff frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
 void ctl_init_qpr_controller(qpr_ctrl_t* qpr, parameter_gt kp, parameter_gt kr, parameter_gt freq_resonant,
                              parameter_gt freq_cut, parameter_gt fs);
+/**
+ * @brief Initialize the QPR controller prewarped.
+ * @param[out] qpr QPR controller instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] kr Resonant gain.
+ * @param[in] freq_resonant Resonance frequency in Hz.
+ * @param[in] freq_cut Cutoff frequency in Hz.
+ * @param[in] fs Control update rate in Hz.
+ */
 void ctl_init_qpr_controller_prewarped(qpr_ctrl_t* qpr, parameter_gt kp, parameter_gt kr, parameter_gt freq_resonant,
                                        parameter_gt freq_cut, parameter_gt fs);
 
@@ -310,7 +336,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_qpr_controller(qpr_ctrl_t* qpr, ctrl_gt input
     return p_out + r_out;
 }
 
-/** 
+/**
  * @}
  */
 

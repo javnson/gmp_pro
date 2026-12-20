@@ -1,3 +1,8 @@
+/**
+ * @file ctl_continuous_pid_aw.c
+ * @brief Continuous PID aw implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/intrinsic/continuous/continuous_pid_aw.h>

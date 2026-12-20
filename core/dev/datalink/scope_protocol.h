@@ -110,6 +110,10 @@ typedef struct
     fast16_gt resource_count;               /**< Number of registered resources */
 } gmp_scope_service_t;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Initialize one Data Link Scope service.
  * @param ctx Scope service to initialize.
@@ -128,5 +132,9 @@ void gmp_scope_init(gmp_scope_service_t* ctx, gmp_datalink_t* dl,
  * @return Nonzero when the current request was claimed and answered.
  */
 fast_gt gmp_scope_rx_cb(gmp_scope_service_t* ctx);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // _FILE_GMP_SCOPE_PROTOCOL_H

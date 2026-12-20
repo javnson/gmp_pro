@@ -18,4 +18,3 @@ void ctl_init_sms_pq(ctl_sms_pq_t* pq, parameter_gt grid_freq, parameter_gt fs, 
 
     ctl_clear_sms_pq(pq);
 }
-

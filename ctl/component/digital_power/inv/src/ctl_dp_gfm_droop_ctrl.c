@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_gfm_droop_ctrl.c
+ * @brief Grid-forming power-to-frequency and power-to-voltage droop.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/inv_gfm_droop_ctrl.h>
 
+/**
+ * @brief Initialize the droop reference generator with nominal outputs and power correction disabled.
+ * @param[in,out] droop Droop-loop state for one converter.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop, const inv_gfm_droop_init_t* init)
 {
     gmp_ctl_assert(droop);

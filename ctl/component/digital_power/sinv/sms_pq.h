@@ -1,11 +1,11 @@
 /**
- * @file ctl_sms_pq.h
+ * @file sms_pq.h
  * @author GMP Library Contributors
  * @brief Single-Phase Measurement System PQ Single-Phase Instantaneous Active and Reactive Power Calculator.
- * @details Utilizes Orthogonal Signal Generation (OSG) via SOGI to calculate 
- * ripple-free instantaneous power for single-phase systems. Eliminates the 
+ * @details Utilizes Orthogonal Signal Generation (OSG) via SOGI to calculate
+ * ripple-free instantaneous power for single-phase systems. Eliminates the
  * need for sluggish double-line-frequency notch filters.
- * * @version 1.0
+ * @version 1.0
  * @copyright Copyright GMP(c) 2024-2026
  */
 
@@ -73,10 +73,10 @@ GMP_STATIC_INLINE void ctl_clear_sms_pq(ctl_sms_pq_t* pq)
 
 /**
  * @brief Executes one step of the Single-Phase Instantaneous PQ Calculation.
- * * @details 
+ * @details
  * Uses the pre-calculated v_alpha and v_beta from the system's PLL to save DSP cycles.
  * Generates i_alpha and i_beta internally using an independent SOGI.
- * * @param[in,out] pq Pointer to the PQ calculator instance.
+ * @param[in,out] pq Pointer to the PQ calculator instance.
  * @param[in] v_alpha Grid voltage alpha component (from PLL's SOGI).
  * @param[in] v_beta Grid voltage beta component (from PLL's SOGI).
  * @param[in] i_ac The raw instantaneous single-phase AC grid current feedback.

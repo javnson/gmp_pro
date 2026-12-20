@@ -1,5 +1,5 @@
-﻿/**
- * @file consultant_im.h
+/**
+ * @file acim_consultant.h
  * @brief Implements the AC Induction Motor (IM) physical model.
  *
  * @version 1.0
@@ -23,8 +23,8 @@ extern "C"
 /**
  * @defgroup CONSULTANT_IM IM Model Consultant
  * @brief Manages the electrical and magnetic physical parameters of an Induction Motor.
- * @details Acts as a standardized parameter provider for IM inner loop controllers 
- * (IFOC, MPC, DTC). Automatically derives critical operational constants such as 
+ * @details Acts as a standardized parameter provider for IM inner loop controllers
+ * (IFOC, MPC, DTC). Automatically derives critical operational constants such as
  * transient inductance, rotor time constant, and leakage factors.
  * @{
  */
@@ -58,12 +58,12 @@ typedef struct _tag_consultant_im
 /**
  * @brief Initializes the IM model and derives intrinsic physics parameters.
  * @param[out] motor Pointer to the IM consultant instance.
- * @param[in]  pp    Pole pairs.
- * @param[in]  rs    Stator resistance (Ohm).
- * @param[in]  rr    Rotor resistance (Ohm).
- * @param[in]  ls    Stator self-inductance (H).
- * @param[in]  lr    Rotor self-inductance (H).
- * @param[in]  lm    Mutual inductance (H).
+ * @param[in] pp Pole pairs.
+ * @param[in] rs Stator resistance (Ohm).
+ * @param[in] rr Rotor resistance (Ohm).
+ * @param[in] ls Stator self-inductance (H).
+ * @param[in] lr Rotor self-inductance (H).
+ * @param[in] lm Mutual inductance (H).
  */
 void ctl_consultant_im_init(ctl_consultant_im_t* motor, uint32_t pp, parameter_gt rs, parameter_gt rr, parameter_gt ls,
                             parameter_gt lr, parameter_gt lm);
@@ -72,8 +72,8 @@ void ctl_consultant_im_init(ctl_consultant_im_t* motor, uint32_t pp, parameter_g
  * @brief Calculates steady-state slip frequency based on current commands.
  * @details omega_slip = (Rr / Lr) * (Iq / Id) = (1 / tau_r) * (Iq / Id)
  * @param[in] motor Pointer to the IM consultant instance.
- * @param[in] id    D-axis magnetizing current (A).
- * @param[in] iq    Q-axis torque current (A).
+ * @param[in] id D-axis magnetizing current (A).
+ * @param[in] iq Q-axis torque current (A).
  * @return parameter_gt Slip frequency in mechanical rad/s (electrical rad/s / p).
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_im_calc_slip_rads(const ctl_consultant_im_t* motor, parameter_gt id,
@@ -89,8 +89,8 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_im_calc_slip_rads(const ctl_consul
  * @details Assuming perfect rotor flux orientation (Psi_r = Lm * Id).
  * Te = 1.5 * p * (Lm^2 / Lr) * Id * Iq
  * @param[in] motor Pointer to the IM consultant instance.
- * @param[in] id    D-axis magnetizing current (A).
- * @param[in] iq    Q-axis torque current (A).
+ * @param[in] id D-axis magnetizing current (A).
+ * @param[in] iq Q-axis torque current (A).
  * @return parameter_gt Electromagnetic torque (Nm).
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_im_calc_torque_steady(const ctl_consultant_im_t* motor, parameter_gt id,
@@ -105,7 +105,7 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_im_calc_torque_steady(const ctl_co
  * Te = 1.5 * p * (Lm / Lr) * Psi_r * Iq
  * @param[in] motor Pointer to the IM consultant instance.
  * @param[in] psi_r Estimated rotor flux magnitude (Weber).
- * @param[in] iq    Q-axis torque current (A).
+ * @param[in] iq Q-axis torque current (A).
  * @return parameter_gt Electromagnetic torque (Nm).
  */
 GMP_STATIC_INLINE parameter_gt ctl_consultant_im_calc_torque_dynamic(const ctl_consultant_im_t* motor,
@@ -118,6 +118,11 @@ GMP_STATIC_INLINE parameter_gt ctl_consultant_im_calc_torque_dynamic(const ctl_c
  * @brief Utility: Convert T-equivalent circuit inductances to Standard Ls, Lr, Lm.
  * @details Often datasheets provide L_ls (stator leakage) and L_lr (rotor leakage) instead of Ls and Lr.
  * Ls = L_ls + Lm; Lr = L_lr + Lm
+ * @param[in] l_ls Stator leakage inductance in H.
+ * @param[in] l_lr Rotor leakage inductance in H.
+ * @param[in] lm Magnetizing inductance in H.
+ * @param[out] ls_out Total stator inductance in H.
+ * @param[out] lr_out Total rotor inductance in H.
  */
 GMP_STATIC_INLINE void ctl_consultant_im_leakage_to_self_ind(parameter_gt l_ls, parameter_gt l_lr, parameter_gt lm,
                                                              parameter_gt* ls_out, parameter_gt* lr_out)

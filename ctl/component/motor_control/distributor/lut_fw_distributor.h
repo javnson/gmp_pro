@@ -1,6 +1,9 @@
 /**
  * @file lut_fw_distributor.h
- * @brief Implements a LUT-based current distributor with Field Weakening for PMASynRM / IPM.
+ * @brief Calibrated MTPA current distribution with voltage feedback.
+ * @details Table entries map nonnegative current magnitude in pu to the angle from +d towards +q in
+ * electrical turns (1.0 == 2*pi rad). Reverse torque mirrors the angle across the d axis. Keep the ordered
+ * table alive throughout operation. Update once per current-control sample at fs Hz.
  *
  * @version 1.0
  * @date 2024-10-25
@@ -21,43 +24,15 @@ extern "C"
 #endif // __cplusplus
 
 /**
- * @defgroup LUT_FW_DISTRIBUTOR LUT-based FW Distributor
- * @brief Current distributor using a 1D Lookup Table for base MTPA angle and PI for Flux Weakening.
- * @details Uses Per-Unit (PU) angles. The base angle is dynamically interpolated from a 
- * calibrated {Im, Alpha} lookup table. This is ideal for highly saturated IPMs or PMASynRMs.
- * Negative torque base angles are mirrored automatically across the d-axis (1.0 - alpha_pos).
- * Field weakening compensates this angle towards the -d axis (0.5 PU).
- * * @par Example Usage:
- * @code
- * // 1. Instantiate structures
- * ctl_lut_fw_distributor_init_t fw_init;
- * ctl_lut_fw_distributor_t fw_ctrl;
- * * // 2. User provides essential parameters & Calibration Data
- * fw_init.fs = 10000.0f;
- * fw_init.v_base = 310.0f;
- * fw_init.v_nom = 310.0f;
- * fw_init.lut_table = (const ctl_lut1d_pair_t*)MY_CALIBRATED_LUT; // 内存完全对齐，直接强转
- * fw_init.lut_size = MY_CALIBRATED_LUT_SIZE;
- * * // 3. Auto-tune the PI parameters and margins
- * ctl_autotuning_lut_fw_distributor(&fw_init);
- * * // 4. Initialize and enable the controller
- * ctl_init_lut_fw_distributor(&fw_ctrl, &fw_init);
- * ctl_enable_lut_fw_distributor(&fw_ctrl); 
- * * // 5. Real-time loop (Inside Main ISR)
- * void Main_ISR(void) {
- * ctl_step_lut_fw_distributor(&fw_ctrl, target_im, ud_fb, uq_fb);
- * ctl_vector2_t* target_idq = ctl_get_lut_fw_distributor_idq_ref(&fw_ctrl);
- * }
- * * // 6. Safe shutdown
- * ctl_disable_lut_fw_distributor(&fw_ctrl);
- * @endcode
+ * @defgroup LUT_FW_DISTRIBUTOR Calibrated MTPA current distribution
+ * @brief Map signed current to d and q references with optional field weakening.
+ * @details The feedback amplitude is the Euclidean norm of the d and q voltages divided by the voltage base.
+ * The series PI uses a positive excess over the voltage limit to increase the weakening angle. Table entries
+ * map nonnegative current magnitude in pu to the angle from +d towards +q in electrical turns (1.0 == 2*pi
+ * rad). Reverse torque mirrors the angle across the d axis. Keep the ordered table alive throughout
+ * operation.
  * @{
  */
-
-#ifndef phase_d
-#define phase_d 0
-#define phase_q 1
-#endif
 
 //================================================================================
 // Type Defines & Macros
@@ -69,19 +44,19 @@ extern "C"
 typedef struct _tag_lut_fw_distributor_init
 {
     // --- User Provided Essential Parameters ---
-    parameter_gt fs;     //!< Control loop execution frequency (Hz).
-    parameter_gt v_base; //!< Base voltage for per-unit conversion (V).
-    parameter_gt v_nom;  //!< Nominal/Max output phase voltage limit of the inverter (V).
+    parameter_gt fs; /**< Control loop execution frequency (Hz). */
+    parameter_gt v_base; /**< Base voltage for per-unit conversion (V). */
+    parameter_gt v_nom; /**< Nominal/Max output phase voltage limit of the inverter (V). */
 
     // --- Calibration Table Parameters ---
     const ctl_lut1d_pair_t* lut_table; //!< Pointer to the {Im, alpha(PU)} calibration table.
-    uint32_t lut_size;                 //!< The number of {Im, alpha} pairs.
+    uint32_t lut_size; /**< Number of calibration pairs, at least two. */
 
     // --- Auto-tunable / Optional Parameters ---
-    parameter_gt v_fw_margin;     //!< Voltage margin coefficient for FW triggering.
-    parameter_gt kp_fw;           //!< Proportional gain for FW PID controller.
-    parameter_gt ki_fw;           //!< Integral gain for FW PID controller (1/Ti).
-    parameter_gt alpha_max_fw_pu; //!< Maximum FW angle compensation limit in PU.
+    parameter_gt v_fw_margin; /**< Voltage margin coefficient for FW triggering. */
+    parameter_gt kp_fw; /**< Series proportional gain in turns per pu voltage error. */
+    parameter_gt ki_fw; /**< Series integral rate in inverse seconds. */
+    parameter_gt alpha_max_fw_pu; /**< Maximum weakening correction in electrical turns. */
 
 } ctl_lut_fw_distributor_init_t;
 
@@ -91,20 +66,20 @@ typedef struct _tag_lut_fw_distributor_init
 typedef struct _tag_lut_fw_distributor
 {
     // --- Outputs ---
-    ctl_vector2_t idq_ref;  //!< Output d-q axis current reference vector [id, iq]^T.
-    ctrl_gt delta_alpha_pu; //!< The current FW compensation angle in PU.
-    ctrl_gt alpha_out_pu;   //!< The final calculated angle in PU (for monitoring).
+    ctl_vector2_t idq_ref; /**< Direct and quadrature current references [d, q] in pu. */
+    ctrl_gt delta_alpha_pu; /**< Field-weakening correction in electrical turns. */
+    ctrl_gt alpha_out_pu; /**< Final electrical angle from +d toward +q in turns. */
 
     // --- Internal States & Limits (All in PU) ---
-    ctrl_gt vs_limit_pu;     //!< FW trigger voltage threshold in PU.
-    ctrl_gt alpha_max_fw_pu; //!< Maximum FW angle compensation in PU.
+    ctrl_gt vs_limit_pu; /**< FW trigger voltage threshold in PU. */
+    ctrl_gt alpha_max_fw_pu; /**< Maximum weakening correction in electrical turns. */
 
     // --- Control Flags ---
-    fast_gt flag_enable_fw; //!< Flag to enable (1) or disable (0) Field Weakening.
+    fast_gt flag_enable_fw; /**< Flag to enable (1) or disable (0) Field Weakening. */
 
     // --- Sub-modules ---
-    ctl_pid_t fw_pid;          //!< PID controller for Field Weakening.
-    ctl_paired_lut1d_t im_lut; //!< Paired 1D Look-Up Table object for Im -> alpha_pu mapping.
+    ctl_pid_t fw_pid; /**< PID controller for Field Weakening. */
+    ctl_paired_lut1d_t im_lut; /**< Paired 1D Look-Up Table object for Im -> alpha_pu mapping. */
 
 } ctl_lut_fw_distributor_t;
 
@@ -112,11 +87,28 @@ typedef struct _tag_lut_fw_distributor
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Set the default voltage margin, angle allowance and series PI gains.
+ * @details Call before initialization. These fixed defaults require verification against the motor and
+ * available voltage.
+ * @param[in,out] init Offline settings with frequency in Hz and voltage bases in V.
+ * @post The selected defaults are stored in init.
+ */
 void ctl_autotuning_lut_fw_distributor(ctl_lut_fw_distributor_init_t* init);
+/**
+ * @brief Initialize the current distributor and reset its PI state.
+ * @details Field weakening starts disabled. An invalid table produces zero current. The table is referenced
+ * directly.
+ * @param[out] dist Distributor storage for one motor.
+ * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
+ * @post The initialized distributor is ready for periodic calls.
+ */
 void ctl_init_lut_fw_distributor(ctl_lut_fw_distributor_t* dist, const ctl_lut_fw_distributor_init_t* init);
 
 /**
- * @brief Clears all internal states and completely resets the distributor.
+ * @brief Zero the current outputs, angle telemetry and PI memory.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The enable flag, gains and configured limits are preserved.
  */
 GMP_STATIC_INLINE void ctl_clear_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
 {
@@ -127,7 +119,9 @@ GMP_STATIC_INLINE void ctl_clear_lut_fw_distributor(ctl_lut_fw_distributor_t* di
 }
 
 /**
- * @brief Enables the Field Weakening controller safely.
+ * @brief Enable voltage feedback and clear the previous PI correction.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The first new correction appears on the next step.
  */
 GMP_STATIC_INLINE void ctl_enable_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
 {
@@ -137,7 +131,9 @@ GMP_STATIC_INLINE void ctl_enable_lut_fw_distributor(ctl_lut_fw_distributor_t* d
 }
 
 /**
- * @brief Disables the Field Weakening controller safely.
+ * @brief Disable voltage feedback and set the weakening correction to zero.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @post The next step still generates the base current reference.
  */
 GMP_STATIC_INLINE void ctl_disable_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
 {
@@ -146,13 +142,28 @@ GMP_STATIC_INLINE void ctl_disable_lut_fw_distributor(ctl_lut_fw_distributor_t* 
 }
 
 /**
- * @brief Executes one step of the LUT FW current distribution loop.
+ * @brief Resolve a signed current request into the rotor d-q frame.
+ * @details Call once per sample at fs Hz. Table entries map nonnegative current magnitude in pu to the angle
+ * from +d towards +q in electrical turns (1.0 == 2*pi rad). Reverse torque mirrors the angle across the d
+ * axis. Keep the ordered table alive throughout operation.
+ * @param[in,out] dist Distributor with valid configuration.
+ * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
+ * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
+ * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
+ * @post Read the updated d and q references from dist.
  */
 GMP_STATIC_INLINE void ctl_step_lut_fw_distributor(ctl_lut_fw_distributor_t* dist, ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
 {
     ctrl_gt alpha_pos_base_pu;
     ctrl_gt alpha_base_pu;
     ctrl_gt im_mag = (im < CTL_CTRL_CONST_ZERO) ? -im : im;
+
+    // An uncalibrated distributor must not dereference the invalid table.
+    if (!dist->im_lut.table || dist->im_lut.size < 2)
+    {
+        ctl_clear_lut_fw_distributor(dist);
+        return;
+    }
 
     // 1. Determine base angle via LUT Interpolation
     // Always interpolate using the absolute magnitude to get the 1st/2nd quadrant MTPA angle
@@ -194,21 +205,22 @@ GMP_STATIC_INLINE void ctl_step_lut_fw_distributor(ctl_lut_fw_distributor_t* dis
         dist->alpha_out_pu = alpha_base_pu + dist->delta_alpha_pu;
     }
 
-    // 4. Calculate id, iq components and store in the vector
-    ctrl_gt alpha_rad = ctl_mul(dist->alpha_out_pu, real2ctrl(CTL_PARAM_CONST_2PI));
-    dist->idq_ref.dat[phase_d] = ctl_mul(im_mag, ctl_cos(alpha_rad));
-    dist->idq_ref.dat[phase_q] = ctl_mul(im_mag, ctl_sin(alpha_rad));
+    // ctl_cos and ctl_sin take turns. The LUT already stores angles in turns.
+    dist->idq_ref.dat[phase_d] = ctl_mul(im_mag, ctl_cos(dist->alpha_out_pu));
+    dist->idq_ref.dat[phase_q] = ctl_mul(im_mag, ctl_sin(dist->alpha_out_pu));
 }
 
 /**
- * @brief Returns a pointer to the calculated d-q axis current reference vector.
+ * @brief Access the most recent pair of current references.
+ * @param[in] dist Initialized current distributor.
+ * @return Borrowed [d, q] current vector in pu. Copy it before the next update to retain a sample.
  */
 GMP_STATIC_INLINE ctl_vector2_t* ctl_get_lut_fw_distributor_idq_ref(ctl_lut_fw_distributor_t* dist)
 {
     return &dist->idq_ref;
 }
 
-/** *@} */
+/** @} */
 
 #ifdef __cplusplus
 }

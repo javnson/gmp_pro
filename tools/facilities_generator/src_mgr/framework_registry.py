@@ -7,8 +7,27 @@ class RegistrySelectionError(ValueError):
     """Raised when a project selects an invalid Facility module graph."""
 
 
+FLOAT_CONFIG = ("ctl", "component_f|_internal")
+
+
+def portable_float(selected):
+    """The portable float ABI cannot be mixed with core or CSP services."""
+    return FLOAT_CONFIG in selected and not any(root in {"core", "csp"} for root, _ in selected)
+
+
 def resolve_selected_modules(registry: dict, local_config: dict) -> list[tuple[str, str]]:
     """Return selected modules and their transitive dependencies in stable order."""
+    selected = _resolve(registry, local_config, portable=False)
+    if FLOAT_CONFIG in selected:
+        # Ignore only optional platform edges of portable math. Explicit core or
+        # Data Link requests still need the full application configuration.
+        reduced = _resolve(registry, local_config, portable=True)
+        if portable_float(reduced):
+            return reduced
+    return selected
+
+
+def _resolve(registry, local_config, portable):
     modules = registry.get("modules", {})
     pending: list[tuple[str, str]] = []
     for item in local_config.get("selected_modules", []):
@@ -42,6 +61,8 @@ def resolve_selected_modules(registry: dict, local_config: dict) -> list[tuple[s
         visited.add(key)
         resolved.append(key)
         for dependency in module_data.get("depends_on", []):
+            if portable and dependency in module_data.get("platform_dependencies", ()):
+                continue
             if not isinstance(dependency, str) or "|" not in dependency:
                 raise RegistrySelectionError(
                     f"Invalid dependency {dependency!r} declared by {root}|{module}"

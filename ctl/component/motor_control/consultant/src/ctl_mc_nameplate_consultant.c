@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_nameplate_consultant.c
+ * @brief Mc nameplate consultant implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -5,12 +10,21 @@
 
 
 // Math conversion constants
+/**
+ * @brief CONST SQRT2.
+ */
 #define CONST_SQRT2       1.41421356f
+/**
+ * @brief CONST SQRT3.
+ */
 #define CONST_SQRT3       1.73205081f
+/**
+ * @brief CONST RPM TO RADS.
+ */
 #define CONST_RPM_TO_RADS 0.104719755f // (2 * PI) / 60
 
-/**
- * @brief Parses the PMSM nameplate and generates the physical and PU models.
+/*
+ * Parses the PMSM nameplate and generates the physical and PU models.
  */
 void ctl_nameplate_build_pmsm(const ctl_nameplate_pmsm_t* np, ctl_consultant_pmsm_t* out_motor,
                               ctl_consultant_pu_pmsm_t* out_pu)
@@ -48,8 +62,8 @@ void ctl_nameplate_build_pmsm(const ctl_nameplate_pmsm_t* np, ctl_consultant_pms
     ctl_consultant_pu_pmsm_init(out_pu, v_base_peak, i_base_peak, w_base_elec, np->pole_pairs);
 }
 
-/**
- * @brief Parses the IM nameplate and generates the physical and PU models.
+/*
+ * Parses the IM nameplate and generates the physical and PU models.
  */
 void ctl_nameplate_build_im(const ctl_nameplate_im_t* np, ctl_consultant_im_t* out_motor,
                             ctl_consultant_pu_im_t* out_pu)
@@ -82,8 +96,8 @@ void ctl_nameplate_build_im(const ctl_nameplate_im_t* np, ctl_consultant_im_t* o
     ctl_consultant_pu_im_init(out_pu, v_base_peak, i_base_peak, w_base_elec, deduced_pole_pairs, 1.0f);
 }
 
-/**
- * @brief Utility: Calculates nominal IM slip frequency from nameplate.
+/*
+ * Utility: Calculates nominal IM slip frequency from nameplate.
  */
 parameter_gt ctl_nameplate_im_calc_rated_slip_rads(const ctl_nameplate_im_t* np)
 {

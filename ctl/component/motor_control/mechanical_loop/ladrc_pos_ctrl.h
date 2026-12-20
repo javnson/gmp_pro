@@ -27,8 +27,8 @@ extern "C"
 /**
  * @defgroup LADRC_POS_CONTROLLER LADRC Position Controller (PU System)
  * @brief A high-performance position loop controller using 2nd-Order LADRC.
- * @details Replaces the traditional P-PI cascaded position loop. Tracks position, 
- * velocity, and acceleration references directly using full-state feedback and 
+ * @details Replaces the traditional P-PI cascaded position loop. Tracks position,
+ * velocity, and acceleration references directly using full-state feedback and
  * a 3rd-order LESO to actively compensate for unmodeled friction and load disturbances.
  * Features a dynamic local-frame shift algorithm to absolutely prevent fixed-point overflow.
  * @{
@@ -45,7 +45,7 @@ typedef struct _tag_ladrc_pos_init
 {
     // --- System & Hardware Configurations ---
     parameter_gt fs;        //!< Execution frequency of the inner current loop (Hz).
-    uint32_t mech_division; //!< Divider ratio for the mechanical loop.
+    uint32_t mech_division; //!< Number of current-loop updates per mechanical-loop update.
 
     parameter_gt inertia;      //!< Total system inertia J (kg*m^2).
     parameter_gt torque_const; //!< Motor torque constant Kt (Nm/A).
@@ -81,12 +81,12 @@ typedef struct _tag_ladrc_pos_ctrl
 
     // --- Local Frame Tracking (Anti-Overflow mechanism) ---
     ctrl_gt prev_fbk_raw;  //!< Previous raw fractional angle from encoder (PU).
-    ctrl_gt local_fbk_pos; //!< Continuous unwrapped local feedback position.
-    ctrl_gt local_ref_pos; //!< Continuous local reference position.
+    ctrl_gt local_fbk_pos; //!< Unwrapped encoder position in mechanical turns relative to the local origin.
+    ctrl_gt local_ref_pos; //!< Target in mechanical turns relative to the same local origin as feedback.
 
     // --- Outputs & Status ---
     ctrl_gt torque_cmd;  //!< The final calculated current/torque command (PU).
-    fast_gt flag_enable; //!< Enable switch.
+    fast_gt flag_enable; //!< Nonzero enables the mechanical controller output.
 
 } ctl_ladrc_pos_ctrl_t;
 
@@ -94,10 +94,17 @@ typedef struct _tag_ladrc_pos_ctrl
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Tune the LADRC position controller.
+ * @param[in] init Motor data, per-unit bases, loop rates and tuning targets.
+ * @param[out] ctrl Destination for the initialized LADRC position controller.
+ */
 void ctl_autotuning_ladrc_pos_ctrl(ctl_ladrc_pos_init_t* init, ctl_ladrc_pos_ctrl_t* ctrl);
 
 /**
  * @brief Attaches position feedback interface.
+ * @param[in,out] ctrl LADRC position controller instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
  */
 GMP_STATIC_INLINE void ctl_attach_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, rotation_ift* pos_if)
 {
@@ -106,6 +113,7 @@ GMP_STATIC_INLINE void ctl_attach_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, rot
 
 /**
  * @brief Clears the internal states of the controller.
+ * @param[in,out] ctrl LADRC position controller instance.
  */
 GMP_STATIC_INLINE void ctl_clear_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
 {
@@ -119,7 +127,8 @@ GMP_STATIC_INLINE void ctl_clear_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
 
 /**
  * @brief Enables the controller with Bumpless Transfer.
- * @param[in] current_iq_fbk The ACTUAL Iq current (PU) measured right now to pre-load the observer.
+ * @param[in] current_iq_fbk Measured q-axis current in p.u. used to preload the observer.
+ * @param[in,out] ctrl LADRC position controller instance.
  */
 GMP_STATIC_INLINE void ctl_enable_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, ctrl_gt current_iq_fbk)
 {
@@ -140,6 +149,7 @@ GMP_STATIC_INLINE void ctl_enable_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, ctr
 
 /**
  * @brief Disables the controller.
+ * @param[in,out] ctrl LADRC position controller instance.
  */
 GMP_STATIC_INLINE void ctl_disable_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
 {
@@ -149,11 +159,11 @@ GMP_STATIC_INLINE void ctl_disable_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
 
 /**
  * @brief Executes one step of the LADRC position control loop.
- * @param[in,out] ctrl            Pointer to the controller.
- * @param[in]     target_revs     Target absolute position (Full revolutions).
- * @param[in]     target_angle_pu Target absolute position (Fractional angle 0~1 PU).
- * @param[in]     ref_vel_pu      Target feedforward velocity (PU, based on w_base).
- * @param[in]     ref_acc_pu      Target feedforward acceleration (PU/s).
+ * @param[in,out] ctrl Pointer to the controller.
+ * @param[in] target_revs Signed whole mechanical revolutions of the absolute target.
+ * @param[in] target_angle_pu Fractional mechanical turn of the absolute target, in [0, 1).
+ * @param[in] ref_vel_pu Target feedforward velocity (PU, based on w_base).
+ * @param[in] ref_acc_pu Target feedforward acceleration (PU/s).
  */
 GMP_STATIC_INLINE void ctl_step_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, int32_t target_revs, ctrl_gt target_angle_pu,
                                                ctrl_gt ref_vel_pu, ctrl_gt ref_acc_pu)
@@ -166,7 +176,7 @@ GMP_STATIC_INLINE void ctl_step_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, int32
 
     if (ctl_step_divider(&ctrl->div_mech))
     {
-        // ·ÀÓùÐÔ¶ÏÑÔ
+        // é˜²å¾¡æ€§æ–­è¨€
         gmp_ctl_assert(ctrl->pos_if != NULL);
 
         // ====================================================================
@@ -220,6 +230,8 @@ GMP_STATIC_INLINE void ctl_step_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, int32
 
 /**
  * @brief Gets the calculated current/torque command (PU).
+ * @param[in] ctrl LADRC position controller instance.
+ * @return Torque request in the controller output domain.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc_pos_cmd(const ctl_ladrc_pos_ctrl_t* ctrl)
 {
@@ -228,6 +240,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc_pos_cmd(const ctl_ladrc_pos_ctrl_t* ctrl
 
 /**
  * @brief Gets the estimated highly-filtered velocity from the LESO (in PU based on w_base).
+ * @param[in] ctrl LADRC position controller instance.
+ * @return Estimated velocity in p.u.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc_pos_velocity_pu(const ctl_ladrc_pos_ctrl_t* ctrl)
 {

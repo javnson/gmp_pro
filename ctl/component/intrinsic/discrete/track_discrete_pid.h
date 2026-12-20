@@ -1,5 +1,5 @@
 /**
- * @file tracking_pid.h
+ * @file track_discrete_pid.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief A composite PID controller with trajectory generation and execution rate division.
  * @version 0.1

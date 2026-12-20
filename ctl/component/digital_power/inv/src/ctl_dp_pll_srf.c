@@ -1,14 +1,11 @@
 /**
- * @file ctl_dp_three_phase.c
+ * @file ctl_dp_pll_srf.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Implementation for three-phase digital power controller modules.
+ * @brief Three-phase synchronous-frame PLL and frequency estimation.
  * @version 1.05
  * @date 2025-08-05
  *
  * @copyright Copyright GMP(c) 2024
- *
- * @brief Initialization functions for three-phase digital power components,
- * including the Three-Phase PLL and bridge modulation modules.
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -19,6 +16,15 @@
 
 #include <ctl/component/digital_power/inv/pll_srf.h>
 
+/**
+ * @brief Configure the SRF-PLL with proportional gain and integral and derivative times.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_Ti Integral time in seconds.
+ * @param[in] pid_Td Derivative time in seconds.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ */
 void ctl_init_sfr_pll_T(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, parameter_gt pid_Ti,
                         parameter_gt pid_Td, parameter_gt f_ctrl)
 {
@@ -34,15 +40,13 @@ void ctl_init_sfr_pll_T(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp
 }
 
 /**
- * @brief Initializes the three-phase PLL controller.
- * @ingroup CTL_PLL_API
- *
- * @param[out] pll Pointer to the @ref srf_pll_t structure to be initialized.
- * @param[in] f_base The nominal grid frequency (e.g., 50 or 60 Hz), used as the per-unit base.
- * @param[in] pid_kp Proportional gain for the phase-locking PI controller.
- * @param[in] pid_ki Integral gain for the phase-locking PI controller (in seconds).
- * @param[in] pid_kd Derivative time constant (typically 0 for a PI controller).
- * @param[in] f_ctrl The controller's execution frequency (sampling frequency) in Hz.
+ * @brief Configure the SRF-PLL with explicit proportional, integral and derivative gains.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_ki PLL integral gain per second.
+ * @param[in] pid_kd PLL derivative gain in seconds.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
  */
 void ctl_init_sfr_pll(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, parameter_gt pid_ki,
                       parameter_gt pid_kd, parameter_gt f_ctrl)
@@ -59,13 +63,13 @@ void ctl_init_sfr_pll(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, 
 }
 
 /**
- * @brief 根据带宽和阻尼比自动计算 PI 参数并初始化 SRF-PLL
- * @param[out] pll            PLL 对象指针
- * @param[in]  f_base         电网基准频率 (e.g., 50.0)
- * @param[in]  f_ctrl         控制循环频率/采样频率 (e.g., 10000.0)
- * @param[in]  voltage_mag    输入的电压矢量模长 (sqrt(alpha^2 + beta^2))。如果输入已经标幺化，则填 1.0。
- * @param[in]  bandwidth_hz   期望的 PLL 带宽 (Hz)。推荐值: 10.0 ~ 30.0 Hz
- * @param[in]  damping_factor 阻尼比。推荐值: 0.707
+ * @brief Design the SRF-PLL from operating voltage, target bandwidth and damping ratio.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+ * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
+ * @param[in] damping_factor Dimensionless PLL damping ratio.
  */
 void ctl_init_srf_pll_auto_tune(srf_pll_t* pll, parameter_gt f_base, parameter_gt f_ctrl, parameter_gt voltage_mag,
                                 parameter_gt bandwidth_hz, parameter_gt damping_factor)

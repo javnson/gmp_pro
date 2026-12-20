@@ -13,50 +13,70 @@
 extern "C" {
 #endif
 
+/**
+ * @brief Resonant tank data, conversion bases and control design limits.
+ */
 typedef struct _tag_ctl_clllc_hardware
 {
     parameter_gt fs;              /**< Nominal control execution rate (Hz). */
     parameter_gt f_res_hz;        /**< Series resonance (Hz). */
-    parameter_gt f_sw_min_hz;
-    parameter_gt f_sw_max_hz;
-    parameter_gt lm_h;
-    parameter_gt lr_primary_h;
-    parameter_gt lr_secondary_h;
-    parameter_gt cr_primary_f;
-    parameter_gt cr_secondary_f;
+    parameter_gt f_sw_min_hz; /**< Minimum switching frequency in Hz. */
+    parameter_gt f_sw_max_hz; /**< Maximum switching frequency in Hz. */
+    parameter_gt lm_h; /**< Magnetizing inductance in H. */
+    parameter_gt lr_primary_h; /**< Primary resonant inductance in H. */
+    parameter_gt lr_secondary_h; /**< Secondary resonant inductance in H. */
+    parameter_gt cr_primary_f; /**< Primary resonant capacitance in F. */
+    parameter_gt cr_secondary_f; /**< Secondary resonant capacitance in F. */
     parameter_gt transformer_ratio; /**< Ns/Np. */
-    parameter_gt c_out_f;
-    parameter_gt r_load_min_ohm;
-    parameter_gt tank_esr_ohm;
-    parameter_gt v_base;
-    parameter_gt i_base;
-    parameter_gt slope_v_pu_s;
-    parameter_gt slope_i_pu_s;
-    parameter_gt fc_current_loop;
-    parameter_gt fc_voltage_loop;
-    ctrl_gt i_limit_max;
-    ctrl_gt i_limit_min;
-    ctrl_gt modulation_max;
-    ctrl_gt modulation_min;
+    parameter_gt c_out_f; /**< Output filter capacitance in F. */
+    parameter_gt r_load_min_ohm; /**< Minimum load resistance in ohms. */
+    parameter_gt tank_esr_ohm; /**< Series loss resistance of the resonant tank in ohms. */
+    parameter_gt v_base; /**< Voltage base in V. */
+    parameter_gt i_base; /**< Base current in A. */
+    parameter_gt slope_v_pu_s; /**< Voltage reference slew rate in p.u. per second. */
+    parameter_gt slope_i_pu_s; /**< Current reference slew rate in p.u. per second. */
+    parameter_gt fc_current_loop; /**< Current-loop crossover frequency in Hz. */
+    parameter_gt fc_voltage_loop; /**< Voltage-loop crossover frequency in Hz. */
+    ctrl_gt i_limit_max; /**< Upper reference current bound in p.u. */
+    ctrl_gt i_limit_min; /**< Lower reference current bound in p.u. */
+    ctrl_gt modulation_max; /**< Upper signed modulation limit in p.u. */
+    ctrl_gt modulation_min; /**< Lower signed modulation limit in p.u. */
 } ctl_clllc_hardware_t;
 
-/** Populate DCDC Core PI/filter settings from the physical resonant tank. */
+/**
+ * @brief Populate DCDC Core PI/filter settings from the physical resonant tank.
+ * @param[out] init_config Destination for the parallel-loop gains and filter settings.
+ * @param[in] hw Resonant tank parameters, control rate and operating bounds.
+ */
 void ctl_dcdc_blueprint_clllc_parallel(ctl_dcdc_core_init_t* init_config,
                                        const ctl_clllc_hardware_t* hw);
 
+/**
+ * @brief CLLLC modulator data and operating state.
+ */
 typedef struct _tag_clllc_modulator
 {
     adv_pwm_channel_t leg[4]; /**< Primary A/B, then secondary A/B logical legs. */
-    parameter_gt timer_clock_hz;
-    parameter_gt f_nominal_hz;
-    parameter_gt f_min_hz;
-    parameter_gt f_max_hz;
-    ctrl_gt f_min_pu;
-    ctrl_gt f_max_pu;
-    ctrl_gt deadband_pu;
-    ctrl_gt max_phase_shift_pu;
+    parameter_gt timer_clock_hz; /**< Clock driving the PWM timer in Hz. */
+    parameter_gt f_nominal_hz; /**< Nominal switching frequency in Hz. */
+    parameter_gt f_min_hz; /**< Minimum switching frequency in Hz. */
+    parameter_gt f_max_hz; /**< Maximum switching frequency in Hz. */
+    ctrl_gt f_min_pu; /**< Minimum switching frequency divided by nominal frequency. */
+    ctrl_gt f_max_pu; /**< Maximum switching frequency divided by nominal frequency. */
+    ctrl_gt deadband_pu; /**< Dead time as a fraction of the nominal switching period. */
+    ctrl_gt max_phase_shift_pu; /**< Maximum phase shift as a fraction of a cycle. */
 } clllc_modulator_t;
 
+/**
+ * @brief Initialize the CLLLC modulator.
+ * @param[out] mod CLLLC modulator instance.
+ * @param[in] timer_clock_hz Clock driving the PWM timer in Hz.
+ * @param[in] f_nominal_hz Nominal switching frequency in Hz.
+ * @param[in] f_min_hz Lower switching-frequency bound in Hz.
+ * @param[in] f_max_hz Upper switching-frequency bound in Hz.
+ * @param[in] deadband_s Dead time in seconds.
+ * @param[in] max_phase_shift_pu Maximum phase shift as a fraction of a cycle.
+ */
 GMP_STATIC_INLINE void ctl_init_clllc_modulator(clllc_modulator_t* mod,
                                                  parameter_gt timer_clock_hz,
                                                  parameter_gt f_nominal_hz,
@@ -86,6 +106,8 @@ GMP_STATIC_INLINE void ctl_init_clllc_modulator(clllc_modulator_t* mod,
  * Reversing the sign therefore reverses the requested power-flow direction
  * without abandoning frequency control.  The physical sign is selected by the
  * SDPE logical-leg ordering so a wiring change does not require an algorithm edit.
+ * @param[in,out] mod CLLLC modulator instance.
+ * @param[in] formal_cmd Signed modulation request in [-1, 1]. Sign selects secondary phase direction.
  */
 GMP_STATIC_INLINE void ctl_step_clllc_modulator(clllc_modulator_t* mod, ctrl_gt formal_cmd)
 {

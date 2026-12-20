@@ -1,3 +1,8 @@
+/**
+ * @file ctl_protection.c
+ * @brief Protection implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -18,8 +23,8 @@ void ctl_init_protection_monitor(ctl_protection_monitor_t* mon, const ctl_protec
 
 #include <ctl/component/intrinsic/protection/protection_slot.h>
 
-/**
- * @brief Initializes a single-threshold protection node.
+/*
+ * Initializes a single-threshold protection node.
  */
 void ctl_init_prot_single(ctl_prot_single_t* node, uint32_t status_bit, parameter_gt threshold, uint16_t trip_limit)
 {
@@ -31,8 +36,8 @@ void ctl_init_prot_single(ctl_prot_single_t* node, uint32_t status_bit, paramete
     node->fault_record_val = CTL_CTRL_CONST_ZERO;
 }
 
-/**
- * @brief Initializes a window protection node.
+/*
+ * Initializes a window protection node.
  */
 void ctl_init_prot_window(ctl_prot_window_t* node, uint32_t status_bit, parameter_gt sup, parameter_gt inf,
                           uint16_t trip_limit)
@@ -46,8 +51,8 @@ void ctl_init_prot_window(ctl_prot_window_t* node, uint32_t status_bit, paramete
     node->fault_record_val = CTL_CTRL_CONST_ZERO;
 }
 
-/**
- * @brief Initializes a vector protection node.
+/*
+ * Initializes a vector protection node.
  */
 void ctl_init_prot_vector(ctl_prot_vector_t* node, uint32_t status_bit, parameter_gt threshold, uint16_t trip_limit)
 {
@@ -60,8 +65,8 @@ void ctl_init_prot_vector(ctl_prot_vector_t* node, uint32_t status_bit, paramete
     ctl_vector2_clear(&node->fault_record_val);
 }
 
-/**
- * @brief Initializes a thermal/stress protection node.
+/*
+ * Initializes a thermal/stress protection node.
  * @note No trip_limit_count is used here, as the time aspect is embedded in the integral.
  */
 void ctl_init_prot_thermal(ctl_prot_thermal_t* node, uint32_t status_bit, parameter_gt rated_value,

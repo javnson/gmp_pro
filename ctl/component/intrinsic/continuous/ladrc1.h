@@ -2,7 +2,7 @@
  * @file ladrc1.h
  * @brief Implements a highly optimized, Fixed-Point friendly 1st-Order LADRC.
  * @warning To maintain stability with Euler discretization, ensure the sampling frequency (fs) is at least 10 times the observer bandwidth (fo).
- * 
+ *
  * @version 1.1
  * @date 2024-10-26
  *
@@ -21,9 +21,9 @@ extern "C"
 /**
  * @defgroup LADRC1 1st-Order LADRC
  * @brief A generic 1st-order Linear Active Disturbance Rejection Controller.
- * @details Highly optimized for fixed-point execution. The sample time (h) and 
- * system gain (b0) are absorbed into pre-calculated coefficients. The disturbance 
- * state is normalized to the input scale (z2_u = z2 / b0) to prevent overflow 
+ * @details Highly optimized for fixed-point execution. The sample time (h) and
+ * system gain (b0) are absorbed into pre-calculated coefficients. The disturbance
+ * state is normalized to the input scale (z2_u = z2 / b0) to prevent overflow
  * and eliminate division in the real-time step function.
  * @{
  */
@@ -64,10 +64,10 @@ typedef struct _tag_ladrc1_t
  * @details Recalculates all internal coefficients based on new bandwidths.
  * States are preserved to guarantee bumpless parameter transition.
  * @param[out] ladrc Pointer to the LADRC instance.
- * @param[in]  b0    Estimated system gain.
- * @param[in]  fc    Controller bandwidth (Hz).
- * @param[in]  fo    Observer bandwidth (Hz).
- * @param[in]  fs    Controller execution frequency (Hz).
+ * @param[in] b0 Estimated system gain.
+ * @param[in] fc Controller bandwidth (Hz).
+ * @param[in] fo Observer bandwidth (Hz).
+ * @param[in] fs Controller execution frequency (Hz).
  */
 void ctl_upgrade_ladrc1(ctl_ladrc1_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs);
 
@@ -75,15 +75,16 @@ void ctl_upgrade_ladrc1(ctl_ladrc1_t* ladrc, parameter_gt b0, parameter_gt fc, p
  * @brief Initializes the 1st-order LADRC controller.
  * @details Sets up default limits (+/-1) and clears internal states.
  * @param[out] ladrc Pointer to the LADRC instance.
- * @param[in]  b0    Estimated system gain.
- * @param[in]  fc    Controller bandwidth (Hz).
- * @param[in]  fo    Observer bandwidth (Hz).
- * @param[in]  fs    Controller execution frequency (Hz).
+ * @param[in] b0 Estimated system gain.
+ * @param[in] fc Controller bandwidth (Hz).
+ * @param[in] fo Observer bandwidth (Hz).
+ * @param[in] fs Controller execution frequency (Hz).
  */
 void ctl_init_ladrc1(ctl_ladrc1_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs);
 
 /**
  * @brief Clears the internal observer states of the LADRC controller.
+ * @param[in,out] ladrc LADRC1 instance.
  */
 GMP_STATIC_INLINE void ctl_clear_ladrc1(ctl_ladrc1_t* ladrc)
 {
@@ -95,6 +96,9 @@ GMP_STATIC_INLINE void ctl_clear_ladrc1(ctl_ladrc1_t* ladrc)
 
 /**
  * @brief Sets the output saturation limits.
+ * @param[in,out] ladrc LADRC1 instance.
+ * @param[in] out_max Upper clamp in output units.
+ * @param[in] out_min Lower clamp in output units.
  */
 GMP_STATIC_INLINE void ctl_set_ladrc1_limit(ctl_ladrc1_t* ladrc, ctrl_gt out_max, ctrl_gt out_min)
 {
@@ -104,6 +108,9 @@ GMP_STATIC_INLINE void ctl_set_ladrc1_limit(ctl_ladrc1_t* ladrc, ctrl_gt out_max
 
 /**
  * @brief Pre-loads the observer states for bumpless transfer mode switching.
+ * @param[in,out] ladrc LADRC1 instance.
+ * @param[in] current_fbk Current feedback.
+ * @param[in] current_u Applied plant input used by the observer for this sample.
  */
 GMP_STATIC_INLINE void ctl_set_ladrc1_states(ctl_ladrc1_t* ladrc, ctrl_gt current_fbk, ctrl_gt current_u)
 {
@@ -116,8 +123,8 @@ GMP_STATIC_INLINE void ctl_set_ladrc1_states(ctl_ladrc1_t* ladrc, ctrl_gt curren
  * @details Intended for composite controllers that apply a shared multi-axis
  * limiter and then store the command actually applied to the plant.
  * @param[in,out] ladrc Pointer to the LADRC instance.
- * @param[in]     ref   The target reference value.
- * @param[in]     fbk   The current actual feedback value.
+ * @param[in] ref The target reference value.
+ * @param[in] fbk The current actual feedback value.
  * @return ctrl_gt The calculated output before output saturation.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ladrc1_raw(ctl_ladrc1_t* ladrc, ctrl_gt ref, ctrl_gt fbk)
@@ -169,6 +176,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ladrc1(ctl_ladrc1_t* ladrc, ctrl_gt ref, ctrl
 
 /**
  * @brief Gets the estimated total disturbance in terms of input equivalent (PU).
+ * @param[in] ladrc LADRC1 instance.
+ * @return Estimated disturbance referred to the input, in p.u.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_ladrc1_disturbance_pu(const ctl_ladrc1_t* ladrc)
 {

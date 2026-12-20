@@ -1,3 +1,8 @@
+/**
+ * @file ctl_sag_swell.c
+ * @brief Sag swell implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -10,7 +15,7 @@ void ctl_init_voltage_event_detector(ctl_voltage_event_detector_t* ved, paramete
                                      parameter_gt swell_threshold, parameter_gt sag_delay_ms,
                                      parameter_gt swell_delay_ms, parameter_gt nominal_freq, parameter_gt fs)
 {
-    gmp_ctl_assert(fs > 0.0f); // ∑¿¥Ù±£ª§
+    gmp_ctl_assert(fs > 0.0f); // Èò≤ÂëÜ‰øùÊä§
 
     // Initialize the SOGI. A damping factor of sqrt(2) is a common choice.
     const parameter_gt SOGI_DAMPING_FACTOR = CTL_PARAM_CONST_SQRT2;

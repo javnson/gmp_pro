@@ -1,3 +1,8 @@
+/**
+ * @file ctl_hysteresis_controller.c
+ * @brief Hysteresis controller implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

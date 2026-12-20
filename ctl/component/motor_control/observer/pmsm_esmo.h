@@ -1,5 +1,5 @@
 /**
- * @file pmsm.smo.h
+ * @file pmsm_esmo.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implements the Extended-EMF Sliding Mode Observer (ESMO) for PMSM.
  * @details This module provides a highly optimized, fixed-point sensorless
@@ -149,7 +149,7 @@ extern "C"
 	/**
 	 * @brief Core initialization function using the bare physical parameters.
 	 * @param[out] esmo Pointer to the ESMO instance.
-	 * @param[in]  init Pointer to the raw initialization structure.
+	 * @param[in] init Pointer to the raw initialization structure.
 	 */
 	void ctl_init_pmsm_esmo(ctl_pmsm_esmo_t* esmo, const ctl_pmsm_esmo_init_t* init);
 
@@ -158,9 +158,9 @@ extern "C"
 	 * @details Translates physical motor parameters into the ESMO initialization format
 	 * and automatically calculates the optimal bandwidths and cutoff frequencies
 	 * for the back-EMF filter and the Angle Tracking Observer (ATO).
-	 * * @param[out] esmo_init Pointer to the ESMO init structure to be populated.
-	 * @param[in]  cur_init  Pointer to the generic motor and current loop base configuration.
-	 * @param[in]  flux_linkage Permanent magnet flux linkage in Webers (Wb).
+	 * @param[out] esmo_init Pointer to the ESMO init structure to be populated.
+	 * @param[in] cur_init Pointer to the generic motor and current loop base configuration.
+	 * @param[in] flux_linkage Permanent magnet flux linkage in Webers (Wb).
 	 */
 	void ctl_autotune_esmo_init_from_mtr(ctl_pmsm_esmo_init_t* esmo_init,
 		const mc_foc_init_t* cur_init,
@@ -171,12 +171,12 @@ extern "C"
 	 * @details Absorbs all dimension conversions (W_base, I_base, etc.) and sampling time (Ts)
 	 * into pure fixed-point constants for extreme execution efficiency.
 	 * @param[out] esmo Pointer to the ESMO structure to be initialized.
-	 * @param[in]  motor Pointer to the PMSM physical model consultant.
-	 * @param[in]  pu Pointer to the Per-Unit base model consultant.
-	 * @param[in]  fs Controller execution frequency (Hz).
-	 * @param[in]  fc_emf Cutoff frequency for the Back-EMF extraction low-pass filter (Hz).
-	 * @param[in]  ato_bw_hz Bandwidth for the ATO/PLL tracking loop (Hz).
-	 * @param[in]  fault_time_ms Divergence confirmation debounce time (ms).
+	 * @param[in] motor Pointer to the PMSM physical model consultant.
+	 * @param[in] pu Pointer to the Per-Unit base model consultant.
+	 * @param[in] fs Controller execution frequency (Hz).
+	 * @param[in] fc_emf Cutoff frequency for the Back-EMF extraction low-pass filter (Hz).
+	 * @param[in] ato_bw_hz Bandwidth for the ATO/PLL tracking loop (Hz).
+	 * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
 	 */
 	void ctl_init_pmsm_esmo_consultant(ctl_pmsm_esmo_t* esmo, const ctl_consultant_pmsm_t* motor, const ctl_consultant_pu_pmsm_t* pu,
 		parameter_gt fs, parameter_gt fc_emf, parameter_gt ato_bw_hz, parameter_gt fault_time_ms);
@@ -261,6 +261,7 @@ extern "C"
 	 * @details This makes the configured ATO bandwidth nearly independent of
 	 * speed and DC-bus voltage, at the cost of one square root and one division
 	 * per observer step.
+	 * @param[in,out] esmo PMSM ESMO instance.
 	 */
 	GMP_STATIC_INLINE void ctl_enable_pmsm_esmo_emf_normalization(ctl_pmsm_esmo_t* esmo)
 	{
@@ -272,6 +273,7 @@ extern "C"
 	 * @warning The raw phase-detector gain is then proportional to |E|. Retune
 	 * the ATO at the intended operating speed; its bandwidth is no longer
 	 * invariant with speed or DC-bus voltage.
+	 * @param[in,out] esmo PMSM ESMO instance.
 	 */
 	GMP_STATIC_INLINE void ctl_disable_pmsm_esmo_emf_normalization(ctl_pmsm_esmo_t* esmo)
 	{

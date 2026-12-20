@@ -72,18 +72,18 @@ typedef struct _tag_sogi_planner
     ctrl_gt planner_acc_pu; //!< Ideal planned acceleration (PU/s) extracted NOISE-FREE from SOGI.
 
     // --- Target ---
-    int32_t target_revs;
-    ctrl_gt target_angle;
+    int32_t target_revs; //!< Whole turns of the position reference.
+    ctrl_gt target_angle; //!< Fractional turn of the commanded mechanical position.
 
     // --- Protection States ---
-    ctrl_gt tracking_err_limit;
-    uint32_t divergence_cnt;
-    uint32_t divergence_limit;
+    ctrl_gt tracking_err_limit; //!< Tracking error limit.
+    uint32_t divergence_cnt; //!< Divergence count.
+    uint32_t divergence_limit; //!< Divergence limit.
 
     // --- Flags ---
-    fast_gt flag_enable;
-    fast_gt flag_fault_divergence;
-    fast_gt flag_target_reached;
+    fast_gt flag_enable; //!< Nonzero when enable is active.
+    fast_gt flag_fault_divergence; //!< Nonzero when fault divergence is active.
+    fast_gt flag_target_reached; //!< Nonzero when target reached is active.
 
 } ctl_sogi_planner_t;
 
@@ -91,10 +91,22 @@ typedef struct _tag_sogi_planner
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Initialize the SOGI planner.
+ * @param[out] planner SOGI planner instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_sogi_planner(ctl_sogi_planner_t* planner, const ctl_sogi_planner_init_t* init);
 
+#ifndef CTL_POS_ERR_4PARAM_DEFINED
+#define CTL_POS_ERR_4PARAM_DEFINED
 /**
  * @brief Safely calculates pure position difference (Target - Feedback).
+ * @param[in] t_revs Whole turns of the position reference.
+ * @param[in] t_ang Fractional turn of the commanded mechanical position.
+ * @param[in] f_revs Whole turns of the measured position.
+ * @param[in] f_ang Fractional turn of the measured mechanical position.
+ * @return Calculation position error 4param result.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_calc_pos_err_4param(int32_t t_revs, ctrl_gt t_ang, int32_t f_revs, ctrl_gt f_ang)
 {
@@ -105,7 +117,14 @@ GMP_STATIC_INLINE ctrl_gt ctl_calc_pos_err_4param(int32_t t_revs, ctrl_gt t_ang,
         return real2ctrl(-100.0f);
     return real2ctrl((float)d_revs) + (t_ang - f_ang);
 }
+#endif // CTL_POS_ERR_4PARAM_DEFINED
 
+/**
+ * @brief Connect the SOGI planner.
+ * @param[in,out] planner SOGI planner instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] div_shared Divider interface for div shared.
+ */
 GMP_STATIC_INLINE void ctl_attach_sogi_planner(ctl_sogi_planner_t* planner, rotation_ift* pos_if,
                                                ctl_divider_t* div_shared)
 {
@@ -119,6 +138,7 @@ GMP_STATIC_INLINE void ctl_attach_sogi_planner(ctl_sogi_planner_t* planner, rota
 
 /**
  * @brief Bumpless Sync: Snaps the planner's states to the actual motor feedback.
+ * @param[in,out] planner SOGI planner instance.
  */
 GMP_STATIC_INLINE void ctl_sync_sogi_planner(ctl_sogi_planner_t* planner)
 {
@@ -140,6 +160,12 @@ GMP_STATIC_INLINE void ctl_sync_sogi_planner(ctl_sogi_planner_t* planner)
     planner->flag_target_reached = 1;
 }
 
+/**
+ * @brief Set the SOGI target.
+ * @param[in,out] planner SOGI planner instance.
+ * @param[in] target_revs Whole turns of the position reference.
+ * @param[in] target_angle Fractional turn of the commanded mechanical position.
+ */
 GMP_STATIC_INLINE void ctl_set_sogi_target(ctl_sogi_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
 {
     planner->target_revs = target_revs;
@@ -149,6 +175,7 @@ GMP_STATIC_INLINE void ctl_set_sogi_target(ctl_sogi_planner_t* planner, int32_t 
 
 /**
  * @brief Executes Time-Division Multiplexed (TDM) SOGI Trajectory Planning.
+ * @param[in,out] planner SOGI planner instance.
  */
 GMP_STATIC_INLINE void ctl_step_sogi_planner_tdm(ctl_sogi_planner_t* planner)
 {

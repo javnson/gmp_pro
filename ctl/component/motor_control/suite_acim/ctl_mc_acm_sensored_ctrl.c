@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_acm_sensored_ctrl.c
+ * @brief Mc acm sensored controller implementation.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>

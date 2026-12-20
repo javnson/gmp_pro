@@ -1,3 +1,8 @@
+/**
+ * @file ctl_if_pwm_spwm.c
+ * @brief Bind phase-current feedback and initialize sinusoidal PWM with compensation disabled.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

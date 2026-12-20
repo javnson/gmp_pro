@@ -76,9 +76,10 @@ void ctl_init_pid_Tmode(ctl_pid_t* hpid, parameter_gt kp, parameter_gt Ti, param
  * @details Calculates ki = Kp * Ki * T and kd = Kp * Kd/T.
  * @param[out] hpid Pointer to the PID controller instance.
  * @param[in] kp Proportional gain.
- * @param[in] Ti Integral gain (Hz).
- * @param[in] Td Derivative gain (seconds).
+ *
  * @param[in] fs Sampling frequency (Hz).
+ * @param[in] ki Continuous integral gain.
+ * @param[in] kd Derivative gain.
  */
 void ctl_init_pid(ctl_pid_t* hpid, parameter_gt kp, parameter_gt ki, parameter_gt kd, parameter_gt fs);
 
@@ -159,12 +160,12 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_pid_ser(ctl_pid_t* hpid, ctrl_gt input)
 
 /**
  * @brief Executes one step of the parallel-form IP (Integral-Proportional) controller.
- * @details In an IP controller, the Proportional term acts ONLY on the feedback 
+ * @details In an IP controller, the Proportional term acts ONLY on the feedback
  * (to prevent setpoint kick/overshoot), while the Integral term acts on the error.
  * Output = -Kp * feedback + Ki * sum(target - feedback)
- * * @param[in,out] hpid     Pointer to the PID controller instance.
- * @param[in]     target   The target reference value.
- * @param[in]     feedback The current actual feedback value.
+ * @param[in,out] hpid Pointer to the PID controller instance.
+ * @param[in] target The target reference value.
+ * @param[in] feedback The current actual feedback value.
  * @return ctrl_gt The calculated controller output.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ipd_par(ctl_pid_t* hpid, ctrl_gt target, ctrl_gt feedback)
@@ -195,9 +196,9 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ipd_par(ctl_pid_t* hpid, ctrl_gt target, ctrl
 /**
  * @brief Executes one step of the series-form IP (Integral-Proportional) controller.
  * @details Output = Kp * [ -feedback + 1/Ti * sum(target - feedback) ]
- * * @param[in,out] hpid     Pointer to the PID controller instance.
- * @param[in]     target   The target reference value.
- * @param[in]     feedback The current actual feedback value.
+ * @param[in,out] hpid Pointer to the PID controller instance.
+ * @param[in] target The target reference value.
+ * @param[in] feedback The current actual feedback value.
  * @return ctrl_gt The calculated controller output.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ipd_ser(ctl_pid_t* hpid, ctrl_gt target, ctrl_gt feedback)
@@ -304,6 +305,7 @@ GMP_STATIC_INLINE void ctl_pid_clamping_correction(ctl_pid_t* hpid)
  * @brief Corrects the PID integrator state based on the actual limited output.
  * Used for anti-windup when the output is limited by external logic (e.g., circular limitation).
  * @param[out] hpid Pointer to the PID controller instance.
+ * @param[in] real_out Command actually applied after external limiting, in output units.
  */
 GMP_STATIC_INLINE void ctl_pid_clamping_correction_using_real_output(ctl_pid_t* hpid, ctrl_gt real_out)
 {

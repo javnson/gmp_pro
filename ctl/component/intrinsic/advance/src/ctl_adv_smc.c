@@ -1,3 +1,8 @@
+/**
+ * @file ctl_adv_smc.c
+ * @brief Adv SMC implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

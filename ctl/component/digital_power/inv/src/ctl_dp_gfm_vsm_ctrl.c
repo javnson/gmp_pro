@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_gfm_vsm_ctrl.c
+ * @brief Virtual synchronous machine frequency and voltage references.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/inv_gfm_vsm_ctrl.h>
 
+/**
+ * @brief Initialize power filters, virtual inertia and nominal references with swing dynamics disabled.
+ * @param[in,out] vsm Virtual synchronous machine state for one converter.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm, const inv_gfm_vsm_init_t* init)
 {
     gmp_ctl_assert(vsm);

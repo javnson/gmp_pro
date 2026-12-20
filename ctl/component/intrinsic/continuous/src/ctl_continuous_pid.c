@@ -1,3 +1,8 @@
+/**
+ * @file ctl_continuous_pid.c
+ * @brief Continuous PID implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

@@ -47,8 +47,8 @@ extern "C"
  * @f$
  * \text{bias}_{\text{p.u.}} = \frac{V_{\text{bias}}}{V_{\text{ref}}}
  * @f$
- * @param Vref The ADC reference voltage.
- * @param Vbias The bias voltage applied to the sensor or ADC input.
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Vbias Zero-signal voltage measured at the ADC input in V.
  * @return The calculated bias in per-unit.
  */
 GMP_STATIC_INLINE parameter_gt ctl_bias_calc_via_Vref_Vbias(parameter_gt Vref, parameter_gt Vbias)
@@ -66,8 +66,8 @@ GMP_STATIC_INLINE parameter_gt ctl_bias_calc_via_Vref_Vbias(parameter_gt Vref, p
  * @f$
  * \text{bias}_{\text{p.u.}} = \frac{R_2}{R_1 + R_2}
  * @f$
- * @param R1 The resistance of the resistor connected between Vref and the output tap.
- * @param R2 The resistance of the resistor connected between the output tap and GND.
+ * @param[in] R1 The resistance of the resistor connected between Vref and the output tap.
+ * @param[in] R2 The resistance of the resistor connected between the output tap and GND.
  * @return The calculated bias in per-unit.
  */
 GMP_STATIC_INLINE parameter_gt ctl_bias_calc_via_res_divider(parameter_gt R1, parameter_gt R2)

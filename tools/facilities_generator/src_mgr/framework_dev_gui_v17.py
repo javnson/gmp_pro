@@ -1,12 +1,13 @@
+import copy
 import os
 import time
 import json
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
 from pathlib import Path
-import copy
 
 from framework_data_model_v4 import FrameworkDataModel
+from framework_module_search import attach_search
 import framework_validator
 import framework_orphan_checker_v4 as framework_orphan_checker
 
@@ -76,6 +77,7 @@ class FrameworkDevGUI:
         left_frame = ttk.Frame(self.paned_window)
         self.paned_window.add(left_frame, weight=1)
         
+        self.search_entry = attach_search(self, left_frame)
         tree_frame = ttk.Frame(left_frame)
         tree_frame.pack(fill=tk.BOTH, expand=True)
         tree_scroll = ttk.Scrollbar(tree_frame)
@@ -284,6 +286,7 @@ class FrameworkDevGUI:
         self.all_available_modules.sort()
 
     def refresh_tree(self):
+        self.module_index = None
         for item in self.tree.get_children(): self.tree.delete(item)
         self.update_available_modules()
 
@@ -761,18 +764,23 @@ class FrameworkDevGUI:
             return
 
         target_mod = self.registry["modules"][root_name][mod_key]
+        original = copy.deepcopy(target_mod)
         target_mod["description"] = self.entry_desc.get().strip()
         target_mod["src_patterns"] = [f.strip() for f in self.txt_src.get(1.0, tk.END).split('\n') if f.strip()]
         target_mod["inc_patterns"] = [f.strip() for f in self.txt_inc.get(1.0, tk.END).split('\n') if f.strip()]
         target_mod["inc_dirs"] = [f.strip() for f in self.txt_inc_dirs.get(1.0, tk.END).split('\n') if f.strip()]
         target_mod["help_docs"] = [f.strip() for f in self.txt_help_docs.get(1.0, tk.END).split('\n') if f.strip()]
-        target_mod["depends_on"] = self.get_all_checked_deps() 
+        deps = self.get_all_checked_deps()
+        if set(deps) != set(target_mod["depends_on"]):
+            target_mod["depends_on"] = deps
         
         # Only inject task tracking into NON-INTERNAL modules
         if not mod_key.endswith("_internal"):
             target_mod["tasks"] = copy.deepcopy(self.current_tasks_buffer)
 
-        self.mark_dirty()
+        if target_mod != original:
+            self.mark_dirty()
+            self.module_index = None
         if show_msg: messagebox.showinfo("Saved to Memory", f"Changes for '{mod_key}' applied to buffer.")
         
         icon, status_text = self.model.get_module_status(mod_key, target_mod)

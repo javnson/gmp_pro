@@ -1,5 +1,5 @@
 /**
- * @file pmsm_hfi.c
+ * @file ctl_mc_pmsm_hfi.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implementation of the Pulsating Sinusoidal HFI Observer.
  *

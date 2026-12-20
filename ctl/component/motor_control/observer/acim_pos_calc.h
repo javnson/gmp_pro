@@ -1,8 +1,8 @@
 /**
- * @file im_pos_calc.h
+ * @file acim_pos_calc.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implements the rotor-flux position and slip calculator for sensored ACIM IFOC.
- * @details This module computes the slip frequency and electrical synchronous 
+ * @details This module computes the slip frequency and electrical synchronous
  * angle required for Indirect Field-Oriented Control (IFOC) when a physical
  * rotor-speed sensor is available.
  *
@@ -80,14 +80,14 @@ typedef struct _tag_im_pos_calc_t
     ctrl_gt i_md_pu; //!< Estimated d-axis magnetizing current (PU).
 
     // --- Pre-calculated Scale Factors ---
-    ctrl_gt sf_lpf_kr;
-    ctrl_gt sf_slip_const;
-    ctrl_gt sf_mech_to_elec;
-    ctrl_gt sf_w_to_angle;
-    ctrl_gt i_md_min_limit;
+    ctrl_gt sf_lpf_kr; //!< Sf LPF kr.
+    ctrl_gt sf_slip_const; //!< Sf slip const.
+    ctrl_gt sf_mech_to_elec; //!< Sf mechanical to elec.
+    ctrl_gt sf_w_to_angle; //!< Sf w to angle.
+    ctrl_gt i_md_min_limit; //!< I md minimum limit.
 
     // --- Flags ---
-    fast_gt flag_enable;
+    fast_gt flag_enable; //!< Nonzero when enable is active.
 
 } ctl_im_pos_calc_t;
 
@@ -98,24 +98,25 @@ typedef struct _tag_im_pos_calc_t
 /**
  * @brief Core initialization function using explicit scale factors.
  * @param[out] calc Pointer to the calculator instance.
- * @param[in]  init Pointer to the raw initialization structure.
+ * @param[in] init Pointer to the raw initialization structure.
  */
 void ctl_init_im_pos_calc(ctl_im_pos_calc_t* calc, const ctl_im_pos_calc_init_t* init);
 
 /**
  * @brief Advanced initialization function utilizing the IM Consultant models.
- * @details Automatically calculates slip constants and integrators based on the 
+ * @details Automatically calculates slip constants and integrators based on the
  * rotor time constant (@f$ \tau_r @f$) and PU base values.
- * @param[out] calc  Pointer to the calculator instance.
- * @param[in]  motor Pointer to the IM physical model consultant.
- * @param[in]  pu    Pointer to the Per-Unit base model consultant.
- * @param[in]  fs    Controller execution frequency (Hz).
+ * @param[out] calc Pointer to the calculator instance.
+ * @param[in] motor Pointer to the IM physical model consultant.
+ * @param[in] pu Pointer to the Per-Unit base model consultant.
+ * @param[in] fs Controller execution frequency (Hz).
  */
 void ctl_init_im_pos_calc_consultant(ctl_im_pos_calc_t* calc, const ctl_consultant_im_t* motor,
                                      const ctl_consultant_pu_im_t* pu, parameter_gt fs);
 
 /**
  * @brief Safely clears all internal integrators and angle states.
+ * @param[in,out] calc IM position calculation instance.
  */
 GMP_STATIC_INLINE void ctl_clear_im_pos_calc(ctl_im_pos_calc_t* calc)
 {
@@ -126,10 +127,18 @@ GMP_STATIC_INLINE void ctl_clear_im_pos_calc(ctl_im_pos_calc_t* calc)
     calc->enc_out.elec_position = CTL_CTRL_CONST_ZERO;
 }
 
+/**
+ * @brief Enable the IM position calculation.
+ * @param[in,out] calc IM position calculation instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_im_pos_calc(ctl_im_pos_calc_t* calc)
 {
     calc->flag_enable = 1;
 }
+/**
+ * @brief Disable the IM position calculation.
+ * @param[in,out] calc IM position calculation instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_im_pos_calc(ctl_im_pos_calc_t* calc)
 {
     calc->flag_enable = 0;
@@ -137,12 +146,12 @@ GMP_STATIC_INLINE void ctl_disable_im_pos_calc(ctl_im_pos_calc_t* calc)
 
 /**
  * @brief Executes one high-frequency step of the IFOC Slip and Angle calculation.
- * @param[in,out] calc          Pointer to the calculator instance.
- * @param[in]     i_sd          Measured d-axis stator current (PU).
- * @param[in]     i_sq          q-axis stator current (PU). A limited reference
+ * @param[in,out] calc Pointer to the calculator instance.
+ * @param[in] i_sd Measured d-axis stator current (PU).
+ * @param[in] i_sq q-axis stator current (PU). A limited reference
  *                              may be used by IFOC to reduce slip-angle noise;
  *                              measured current is preferred for diagnostics.
- * @param[in]     omega_mech_pu Measured mechanical rotor speed from encoder (PU).
+ * @param[in] omega_mech_pu Measured mechanical rotor speed from encoder (PU).
  * @return The newly calculated electrical synchronous angle (PU).
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_im_pos_calc(ctl_im_pos_calc_t* calc, ctrl_gt i_sd, ctrl_gt i_sq,

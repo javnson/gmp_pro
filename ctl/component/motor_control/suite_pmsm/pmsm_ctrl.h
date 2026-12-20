@@ -37,17 +37,17 @@ extern "C"
  * ### PMSM Bare-metal Controller Usage Guide:
  *
  * 1.  **Attach Physical Interfaces:**
- * - Use @ref ctl_attach_pmsm_bare_output to attach the PWM output interface.
+ * - Use @ref ctl_attach_pmsm_output to attach the PWM output interface.
  * - Use functions within the `mtr_interface` to attach input interfaces like ADC, encoders, etc.
  *
  * 2.  **Initialize the Controller:**
- * - Fill the @ref pmsm_bare_controller_init_t struct to specify motor and controller parameters.
- * - Call @ref ctl_init_pmsm_bare_controller to initialize the controller entity.
+ * - Fill the @ref pmsm_controller_init_t struct to specify motor and controller parameters.
+ * - Call @ref ctl_init_pmsm_controller to initialize the controller entity.
  *
  * 3.  **Select Operating Mode and Provide a Target:**
  * This controller supports various operating modes. Enter a mode by calling its corresponding switching function and
  * provide a target value using a set function.
- * - **V¦Á¦Â Mode**: @ref ctl_pmsm_ctrl_valphabeta_mode, @ref ctl_set_pmsm_ctrl_valphabeta
+ * - **VÎ±Î² Mode**: @ref ctl_pmsm_ctrl_valphabeta_mode, @ref ctl_set_pmsm_ctrl_valphabeta
  * - **Voltage (Vdq) Mode**: @ref ctl_pmsm_ctrl_voltage_mode, @ref ctl_set_pmsm_ctrl_vdq_ff
  * - **Current (Idq) Mode**: @ref ctl_pmsm_ctrl_current_mode, @ref ctl_set_pmsm_ctrl_idq_ff
  * - **Velocity Mode**: @ref ctl_pmsm_ctrl_velocity_mode, @ref ctl_set_pmsm_ctrl_speed
@@ -80,16 +80,25 @@ extern "C"
  */
 
 #ifndef MTR_CTRL_CURRENT_MEASUREMENT_PHASES
+/**
+ * @brief MTR CTRL CURRENT MEASUREMENT PHASES.
+ */
 #define MTR_CTRL_CURRENT_MEASUREMENT_PHASES                                                                            \
     ((3)) /**< @brief Selects the number of current measurement phases (2 or 3). */
 #endif
 
 #ifndef MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES
+/**
+ * @brief MTR CTRL VOLTAGE MEASUREMENT PHASES.
+ */
 #define MTR_CTRL_VOLTAGE_MEASUREMENT_PHASES                                                                            \
     ((3)) /**< @brief Selects the number of voltage measurement phases (0, 2, or 3). */
 #endif
 
 #ifndef MTR_CTRL_FEEDFORWARD_STRATEGY
+/**
+ * @brief MTR CTRL FEEDFORWARD STRATEGY.
+ */
 #define MTR_CTRL_FEEDFORWARD_STRATEGY                                                                                  \
     (1) /**< @brief Selects the feedforward strategy (0 for manual, 1 for decoupling). */
 #endif
@@ -192,8 +201,18 @@ typedef struct _tag_pmsm_controller_init
  */
 
 // --- Initialization and Attachment ---
+/**
+ * @brief Initialize the PMSM controller.
+ * @param[out] ctrl PMSM controller instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_pmsm_controller(pmsm_controller_t* ctrl, pmsm_controller_init_t* init);
-void ctl_attach_pmsm_output(pmsm_controller_t* ctrl, tri_pwm_ift* pwm_out);
+/**
+ * @brief Connect the PMSM output.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[out] pwm Three-phase PWM interface that receives the compare commands.
+ */
+void ctl_attach_pmsm_output(pmsm_controller_t* ctrl, tri_pwm_ift* pwm);
 
 // --- Core Controller Logic ---
 
@@ -316,22 +335,34 @@ GMP_STATIC_INLINE void ctl_step_pmsm_ctrl(pmsm_controller_t* ctrl)
 
 // --- Enable / Disable Functions ---
 
-/** @brief Enables the master switch for the controller. */
+/**
+ * @brief Enables the master switch for the controller.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_pmsm_ctrl(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_controller = 1;
 }
-/** @brief Disables the master switch for the controller. */
+/**
+ * @brief Disables the master switch for the controller.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_pmsm_ctrl(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_controller = 0;
 }
-/** @brief Enables the PWM output stage. */
+/**
+ * @brief Enables the PWM output stage.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
 }
-/** @brief Disables the PWM output stage. */
+/**
+ * @brief Disables the PWM output stage.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 0;
@@ -339,7 +370,10 @@ GMP_STATIC_INLINE void ctl_disable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
 
 // --- Mode Control and Setpoint Functions ---
 
-/** @brief Switches to V¦Á¦Â open-loop mode. */
+/**
+ * @brief Switches to VÎ±Î² open-loop mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_pmsm_ctrl_valphabeta_mode(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -349,7 +383,12 @@ GMP_STATIC_INLINE void ctl_pmsm_ctrl_valphabeta_mode(pmsm_controller_t* ctrl)
     ctrl->flag_enable_position_ctrl = 0;
 }
 
-/** @brief Sets the target V¦Á and V¦Â voltages. */
+/**
+ * @brief Sets the target VÎ± and VÎ² voltages.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] valpha Stationary alpha-axis voltage in p.u.
+ * @param[in] vbeta Stationary beta-axis voltage in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_pmsm_ctrl_valphabeta(pmsm_controller_t* ctrl, ctrl_gt valpha, ctrl_gt vbeta)
 {
     ctrl->vab0_set.dat[phase_alpha] = valpha;
@@ -357,7 +396,10 @@ GMP_STATIC_INLINE void ctl_set_pmsm_ctrl_valphabeta(pmsm_controller_t* ctrl, ctr
     ctrl->vab0_set.dat[phase_0] = 0;
 }
 
-/** @brief Switches to Vdq open-loop voltage mode. */
+/**
+ * @brief Switches to Vdq open-loop voltage mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_pmsm_ctrl_voltage_mode(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -367,14 +409,22 @@ GMP_STATIC_INLINE void ctl_pmsm_ctrl_voltage_mode(pmsm_controller_t* ctrl)
     ctrl->flag_enable_position_ctrl = 0;
 }
 
-/** @brief Sets the target Vd and Vq voltages. */
+/**
+ * @brief Sets the target Vd and Vq voltages.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] vd Direct-axis voltage in p.u.
+ * @param[in] vq Quadrature-axis voltage in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_pmsm_ctrl_vdq_ff(pmsm_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
 {
     ctrl->vdq_ff.dat[phase_d] = vd;
     ctrl->vdq_ff.dat[phase_q] = vq;
 }
 
-/** @brief Switches to Idq closed-loop current mode. */
+/**
+ * @brief Switches to Idq closed-loop current mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_pmsm_ctrl_current_mode(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -384,14 +434,22 @@ GMP_STATIC_INLINE void ctl_pmsm_ctrl_current_mode(pmsm_controller_t* ctrl)
     ctrl->flag_enable_position_ctrl = 0;
 }
 
-/** @brief Sets the target Id and Iq currents. */
+/**
+ * @brief Sets the target Id and Iq currents.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] id Direct-axis current in p.u.
+ * @param[in] iq Quadrature-axis current in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_pmsm_ctrl_idq_ff(pmsm_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
 {
     ctrl->idq_ff.dat[phase_d] = id;
     ctrl->idq_ff.dat[phase_q] = iq;
 }
 
-/** @brief Switches to closed-loop velocity mode. */
+/**
+ * @brief Switches to closed-loop velocity mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_pmsm_ctrl_velocity_mode(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -401,13 +459,20 @@ GMP_STATIC_INLINE void ctl_pmsm_ctrl_velocity_mode(pmsm_controller_t* ctrl)
     ctrl->flag_enable_position_ctrl = 0;
 }
 
-/** @brief Sets the target velocity. */
+/**
+ * @brief Sets the target velocity.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] spd Speed command in p.u. on the motor speed base.
+ */
 GMP_STATIC_INLINE void ctl_set_pmsm_ctrl_speed(pmsm_controller_t* ctrl, ctrl_gt spd)
 {
     ctrl->speed_set = spd;
 }
 
-/** @brief Switches to closed-loop position mode. */
+/**
+ * @brief Switches to closed-loop position mode.
+ * @param[in,out] ctrl PMSM controller instance.
+ */
 GMP_STATIC_INLINE void ctl_pmsm_ctrl_position_mode(pmsm_controller_t* ctrl)
 {
     ctrl->flag_enable_output = 1;
@@ -417,7 +482,12 @@ GMP_STATIC_INLINE void ctl_pmsm_ctrl_position_mode(pmsm_controller_t* ctrl)
     ctrl->flag_enable_position_ctrl = 1;
 }
 
-/** @brief Sets the target position. */
+/**
+ * @brief Sets the target position.
+ * @param[in,out] ctrl PMSM controller instance.
+ * @param[in] revolution Whole mechanical turns of the reference.
+ * @param[in] pos Fractional mechanical turn, 1.0 == 2*pi rad.
+ */
 GMP_STATIC_INLINE void set_pmsm_ctrl_position(pmsm_controller_t* ctrl, int32_t revolution, ctrl_gt pos)
 {
     ctrl->revolution_set = revolution;

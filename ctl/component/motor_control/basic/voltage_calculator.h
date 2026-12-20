@@ -27,7 +27,7 @@ extern "C"
 /**
  * @defgroup MC_VOLTAGE_CALCULATOR Voltage Calculator
  * @brief Calculates AC phase voltages from DC bus voltage and SVPWM signals.
- * @details 
+ * @details
  * This module reconstructs the three-phase AC voltages (Ua, Ub, Uc) and the
  * stationary reference frame voltages (Ualpha, Ubeta) from the measured DC bus
  * voltage and the commanded SVPWM duty cycle values.

@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_pid.c
+ * @brief Discrete PID implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

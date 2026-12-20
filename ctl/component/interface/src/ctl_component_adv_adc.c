@@ -1,3 +1,8 @@
+/**
+ * @file ctl_component_adv_adc.c
+ * @brief Bind an ADC code conversion channel to a caller-owned calibration table.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 

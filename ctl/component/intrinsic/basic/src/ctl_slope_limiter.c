@@ -1,3 +1,8 @@
+/**
+ * @file ctl_slope_limiter.c
+ * @brief Slope limiter implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <math.h>

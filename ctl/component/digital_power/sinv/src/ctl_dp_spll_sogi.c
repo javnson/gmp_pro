@@ -1,3 +1,8 @@
+/**
+ * @file ctl_dp_spll_sogi.c
+ * @brief Dp spll SOGI implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 

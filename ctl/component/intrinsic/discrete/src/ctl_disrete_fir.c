@@ -1,5 +1,5 @@
 /**
- * @file ctl_common_init.c
+ * @file ctl_disrete_fir.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief
  * @version 0.1
@@ -24,17 +24,17 @@ fast_gt ctl_init_fir_filter(ctl_fir_filter_t* fir, uint32_t order, const ctrl_gt
     fir->output = 0.0f;
     fir->buffer_index = 0;
 
-    // ¶¯Ì¬·ÖÅä×´Ì¬»º³åÇø
-    // ÂË²¨Æ÷µÄ×´Ì¬£¨¼´¹ıÈ¥µÄÊäÈëÑù±¾£©ĞèÒªÒ»¸ö»º³åÇø¡£Æä´óĞ¡µÈÓÚÂË²¨Æ÷µÄ½×Êı¡£
-    // Ê¹ÓÃ¶¯Ì¬ÄÚ´æ·ÖÅä¿ÉÒÔÊ¹Ä£¿éÊÊÓ¦ÈÎÒâ½×ÊıµÄÂË²¨Æ÷¡£
+    // åŠ¨æ€åˆ†é…çŠ¶æ€ç¼“å†²åŒº
+    // æ»¤æ³¢å™¨çš„çŠ¶æ€ï¼ˆå³è¿‡å»çš„è¾“å…¥æ ·æœ¬ï¼‰éœ€è¦ä¸€ä¸ªç¼“å†²åŒºã€‚å…¶å¤§å°ç­‰äºæ»¤æ³¢å™¨çš„é˜¶æ•°ã€‚
+    // ä½¿ç”¨åŠ¨æ€å†…å­˜åˆ†é…å¯ä»¥ä½¿æ¨¡å—é€‚åº”ä»»æ„é˜¶æ•°çš„æ»¤æ³¢å™¨ã€‚
     fir->buffer = (ctrl_gt*)malloc(order * sizeof(ctrl_gt));
     if (fir->buffer == NULL)
     {
-        return 0; // ÄÚ´æ·ÖÅäÊ§°Ü
+        return 0; // å†…å­˜åˆ†é…å¤±è´¥
     }
 
-    // ½«»º³åÇø³õÊ¼»¯ÎªÁã
+    // å°†ç¼“å†²åŒºåˆå§‹åŒ–ä¸ºé›¶
     ctl_clear_fir_filter(fir);
 
-    return 1; // ³É¹¦
+    return 1; // æˆåŠŸ
 }

@@ -32,7 +32,7 @@ extern "C"
 
 /**
  * @brief Standard paired data point structure {x, y}.
- * @details Memory layout is identical to custom structs like {im, alpha}, 
+ * @details Memory layout is identical to custom structs like {im, alpha},
  * allowing safe type-casting from user-defined calibration tables.
  */
 typedef struct _tag_lut1d_pair
@@ -52,15 +52,15 @@ typedef struct _tag_paired_lut1d
 
 /**
  * @brief Initializes a Paired 1D Look-Up Table.
- * @param[out] lut   Pointer to the Paired 1D LUT instance.
- * @param[in]  table Pointer to the array of {x, y} structured data.
- * @param[in]  size  The number of elements in the table array.
+ * @param[out] lut Pointer to the Paired 1D LUT instance.
+ * @param[in] table Pointer to the array of {x, y} structured data.
+ * @param[in] size The number of elements in the table array.
  */
 void ctl_init_paired_lut1d(ctl_paired_lut1d_t* lut, const ctl_lut1d_pair_t* table, uint32_t size);
 
 /**
  * @brief Performs a binary search to find the index of the lower bound for a target value.
- * @param[in] lut    Pointer to the Paired 1D LUT instance.
+ * @param[in] lut Pointer to the Paired 1D LUT instance.
  * @param[in] target The input value (x) to search for.
  * @return int32_t The index of the grid point immediately to the left of (or equal to) the target.
  * Returns -1 if the target is below the first element.
@@ -95,7 +95,7 @@ GMP_STATIC_INLINE int32_t ctl_search_paired_lut1d_index(const ctl_paired_lut1d_t
 
 /**
  * @brief Performs 1D linear interpolation on paired data.
- * @param[in] lut    Pointer to the Paired 1D LUT instance.
+ * @param[in] lut Pointer to the Paired 1D LUT instance.
  * @param[in] target The input x-value at which to interpolate.
  * @return ctrl_gt The interpolated y-value.
  */

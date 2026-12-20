@@ -1,3 +1,8 @@
+/**
+ * @file ctl_sogi.c
+ * @brief SOGI implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 

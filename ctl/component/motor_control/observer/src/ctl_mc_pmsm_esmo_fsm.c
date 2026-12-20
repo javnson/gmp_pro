@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_pmsm_esmo_fsm.c
+ * @brief Mc PMSM ESMO fsm implementation.
+ */
+
 #include <ctl/component/motor_control/observer/pmsm_esmo_fsm.h>
 
 void ctl_init_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm, ctl_pmsm_esmo_t* esmo_ptr, ctl_slope_f_pu_controller* if_slope_ptr,

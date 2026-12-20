@@ -24,40 +24,51 @@ extern "C"
 {
 #endif
 
+/**
+ * @brief Selectable states for angle switch state.
+ */
 typedef enum _tag_angle_switch_state
 {
-    ANGLE_SWITCH_IDLE_A = 0,
-    ANGLE_SWITCH_IDLE_B,
-    ANGLE_SWITCH_TRANS_A2B,
-    ANGLE_SWITCH_TRANS_B2A
+    ANGLE_SWITCH_IDLE_A = 0, //!< Track angle and speed from source A.
+    ANGLE_SWITCH_IDLE_B, //!< Track angle and speed from source B.
+    ANGLE_SWITCH_TRANS_A2B, //!< Ramp the angular offset to zero while blending speed toward source B.
+    ANGLE_SWITCH_TRANS_B2A //!< Ramp the angular offset to zero while blending speed toward source A.
 } angle_switch_state_e;
 
+/**
+ * @brief Angle switcher data and operating state.
+ */
 typedef struct _tag_angle_switcher
 {
-    rotation_ift* src_a;
-    rotation_ift* src_b;
-    velocity_ift* spd_a;
-    velocity_ift* spd_b;
+    rotation_ift* src_a; //!< Retained position interface for source A, in turns.
+    rotation_ift* src_b; //!< Retained position interface for source B, in turns.
+    velocity_ift* spd_a; //!< Retained speed feedback from source A on the common p.u. base.
+    velocity_ift* spd_b; //!< Retained speed feedback from source B on the common p.u. base.
 
-    rotation_ift out_enc;
-    velocity_ift out_spd;
+    rotation_ift out_enc; //!< Position in turns after applying the transfer offset.
+    velocity_ift out_spd; //!< Speed after source selection or blending, in p.u.
 
-    angle_switch_state_e state;
+    angle_switch_state_e state; //!< Active source or direction of transfer.
     ctrl_gt weight;              //!< Source-B ownership: 0 = A, 1 = B.
     ctrl_gt weight_step;         //!< Transfer progress per ISR tick.
     ctrl_gt transition_progress; //!< Current transfer progress, [0, 1].
     ctrl_gt angle_offset_pu;     //!< Captured output minus target angle, shortest path.
-    ctrl_gt transition_speed_start;
+    ctrl_gt transition_speed_start; //!< Output speed at the start of transfer, in p.u.
 
     ctrl_gt speed_match_enter_pu; //!< Enter tolerance for |speed A - speed B|.
     ctrl_gt speed_match_exit_pu;  //!< Larger exit tolerance providing hysteresis.
-    uint32_t qualify_ticks_required;
-    uint32_t qualify_ticks;
-    fast_gt flag_speed_qualification;
-    fast_gt requested_source_b;
-    fast_gt request_pending;
+    uint32_t qualify_ticks_required; //!< Number of qualifying control ticks required before transfer.
+    uint32_t qualify_ticks; //!< Accumulated ticks of acceptable speed mismatch.
+    fast_gt flag_speed_qualification; //!< Nonzero when speed qualification is active.
+    fast_gt requested_source_b; //!< Nonzero selects source B. Zero selects source A.
+    fast_gt request_pending; //!< Nonzero while a requested transfer awaits qualification.
 } ctl_angle_switcher_t;
 
+/**
+ * @brief Wrap the electrical angle to a single positive turn.
+ * @param[in] angle Angular input in turns, 1.0 == 2*pi rad.
+ * @return Angle in [0, 1) turns, where 1.0 == 2*pi rad.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_helper_wrap_angle_pu(ctrl_gt angle)
 {
     ctrl_gt result = ctl_mod_1(angle);
@@ -66,6 +77,12 @@ GMP_STATIC_INLINE ctrl_gt ctl_helper_wrap_angle_pu(ctrl_gt angle)
     return result;
 }
 
+/**
+ * @brief Compute the shortest signed angular displacement.
+ * @param[in] target Target angle in turns.
+ * @param[in] current Current angle in turns.
+ * @return Target minus current angle in [-0.5, 0.5) turns.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_helper_diff_angle_pu(ctrl_gt target, ctrl_gt current)
 {
     ctrl_gt difference = ctl_mod_1(target - current);
@@ -76,6 +93,12 @@ GMP_STATIC_INLINE ctrl_gt ctl_helper_diff_angle_pu(ctrl_gt target, ctrl_gt curre
     return difference;
 }
 
+/**
+ * @brief Convert the desired transition duration to controller ticks.
+ * @param[in,out] ctx Angle switcher instance.
+ * @param[in] transition_time_s Duration of the offset ramp in seconds.
+ * @param[in] isr_frequency_hz Control update rate in Hz.
+ */
 GMP_STATIC_INLINE void ctl_set_angle_switcher_duration(ctl_angle_switcher_t* ctx,
                                                         parameter_gt transition_time_s,
                                                         parameter_gt isr_frequency_hz)
@@ -84,15 +107,23 @@ GMP_STATIC_INLINE void ctl_set_angle_switcher_duration(ctl_angle_switcher_t* ctx
     ctx->weight_step = real2ctrl((ticks > 1.0f) ? (1.0f / ticks) : 1.0f);
 }
 
+/**
+ * @brief Initialize the electrical angle selector and its transition clock.
+ * @param[out] ctx Angle switcher instance.
+ * @param[in] transition_time_s Duration of the offset ramp in seconds.
+ * @param[in] isr_frequency_hz Control update rate in Hz.
+ */
 void ctl_init_angle_switcher(ctl_angle_switcher_t* ctx, parameter_gt transition_time_s,
                              parameter_gt isr_frequency_hz);
 
 /**
  * @brief Enables noise-tolerant speed matching before a requested handover.
- * @param enter_tolerance_pu Speed mismatch below which qualification accumulates.
- * @param exit_tolerance_pu Speed mismatch above which qualification resets.
- * @param qualify_time_s Required continuous/held qualification duration.
+ * @param[in] enter_tolerance_pu Speed mismatch below which qualification accumulates.
+ * @param[in] exit_tolerance_pu Speed mismatch above which qualification resets.
+ * @param[in] qualify_time_s Required speed qualification time in seconds, excluding held ticks.
  * @note The two speed ports must have identical physical meaning and PU base.
+ * @param[in,out] ctx Angle switcher instance.
+ * @param[in] isr_frequency_hz Control update rate in Hz.
  */
 GMP_STATIC_INLINE void ctl_configure_angle_switcher_speed_qualification(
     ctl_angle_switcher_t* ctx, parameter_gt enter_tolerance_pu,
@@ -112,12 +143,22 @@ GMP_STATIC_INLINE void ctl_configure_angle_switcher_speed_qualification(
     ctx->flag_speed_qualification = 1;
 }
 
+/**
+ * @brief Disable the angle switcher speed qualification.
+ * @param[in,out] ctx Angle switcher instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_angle_switcher_speed_qualification(ctl_angle_switcher_t* ctx)
 {
     ctx->flag_speed_qualification = 0;
     ctx->qualify_ticks = 0U;
 }
 
+/**
+ * @brief Bind the two position sources for subsequent transfer updates.
+ * @param[in,out] ctx Angle switcher instance.
+ * @param[in] source_a Position feedback from source A in turns.
+ * @param[in] source_b Position feedback from source B in turns.
+ */
 GMP_STATIC_INLINE void ctl_attach_angle_switcher(ctl_angle_switcher_t* ctx,
                                                   rotation_ift* source_a,
                                                   rotation_ift* source_b)
@@ -128,7 +169,12 @@ GMP_STATIC_INLINE void ctl_attach_angle_switcher(ctl_angle_switcher_t* ctx,
         ctx->out_enc = *source_a;
 }
 
-/** Attach optional speeds belonging to the exact same frame as each angle. */
+/**
+ * @brief Attach optional speeds belonging to the exact same frame as each angle.
+ * @param[in,out] ctx Angle switcher instance.
+ * @param[in] speed_a Speed from source A in the shared per-unit frame.
+ * @param[in] speed_b Speed from source B in the shared per-unit frame.
+ */
 GMP_STATIC_INLINE void ctl_attach_angle_switcher_speed(ctl_angle_switcher_t* ctx,
                                                        velocity_ift* speed_a,
                                                        velocity_ift* speed_b)
@@ -139,7 +185,11 @@ GMP_STATIC_INLINE void ctl_attach_angle_switcher_speed(ctl_angle_switcher_t* ctx
         ctx->out_spd = *speed_a;
 }
 
-/** Immediately selects one source; intended for initialization and reset only. */
+/**
+ * @brief Immediately selects one source; intended for initialization and reset only.
+ * @param[in,out] ctx Angle switcher instance.
+ * @param[in] select_source_b Nonzero selects source B. Zero selects source A.
+ */
 GMP_STATIC_INLINE void ctl_select_angle_source_immediate(ctl_angle_switcher_t* ctx,
                                                          fast_gt select_source_b)
 {
@@ -160,10 +210,11 @@ GMP_STATIC_INLINE void ctl_select_angle_source_immediate(ctl_angle_switcher_t* c
 
 /**
  * @brief Requests a bumpless handover.
- * @param target_source_b Nonzero selects B; zero selects A.
+ * @param[in] target_source_b Nonzero selects B; zero selects A.
  * @details With speed qualification enabled, the request remains pending until
  * the two speed sources satisfy the configured tolerance, hysteresis and
  * debounce contract. Without qualification, transfer starts immediately.
+ * @param[in,out] ctx Angle switcher instance.
  */
 GMP_STATIC_INLINE void ctl_begin_angle_transition(ctl_angle_switcher_t* ctx,
                                                    fast_gt target_source_b)
@@ -185,6 +236,11 @@ GMP_STATIC_INLINE void ctl_begin_angle_transition(ctl_angle_switcher_t* ctx,
     ctx->qualify_ticks = 0U;
 }
 
+/**
+ * @brief Trigger angle transition.
+ * @param[in,out] ctx Angle switcher instance.
+ * @param[in] target_source_b Nonzero selects source B. Zero selects source A.
+ */
 GMP_STATIC_INLINE void ctl_trigger_angle_transition(ctl_angle_switcher_t* ctx,
                                                      fast_gt target_source_b)
 {
@@ -203,7 +259,10 @@ GMP_STATIC_INLINE void ctl_trigger_angle_transition(ctl_angle_switcher_t* ctx,
         ctl_begin_angle_transition(ctx, ctx->requested_source_b);
 }
 
-/** Cancel a not-yet-started qualified request; an active transfer is unchanged. */
+/**
+ * @brief Cancel a not-yet-started qualified request; an active transfer is unchanged.
+ * @param[in,out] ctx Angle switcher instance.
+ */
 GMP_STATIC_INLINE void ctl_cancel_angle_transition_request(ctl_angle_switcher_t* ctx)
 {
     if ((ctx->state == ANGLE_SWITCH_IDLE_A) || (ctx->state == ANGLE_SWITCH_IDLE_B))
@@ -213,6 +272,11 @@ GMP_STATIC_INLINE void ctl_cancel_angle_transition_request(ctl_angle_switcher_t*
     }
 }
 
+/**
+ * @brief Advance speed qualification and blend the residual angle offset once per control interrupt.
+ * @param[in,out] ctx Angle switcher instance.
+ * @return Electrical position in turns, where 1.0 == 2*pi rad.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_step_angle_switcher(ctl_angle_switcher_t* ctx)
 {
     rotation_ift* target_position;

@@ -8,7 +8,7 @@
  * @copyright Copyright GMP(c) 2025
  */
 
-/** 
+/**
  * @defgroup CTL_BASIC_VIRTUAL_IMP Virtual Impedance module (Header)
  * @{
  * @ingroup CTL_DP_LIB
@@ -39,9 +39,9 @@ typedef struct _tag_vir_imp
     ctrl_gt gain_R; //!< Proportional gain (R).
 
     // Virtual Inductor Implementation
-    // We use a biquad filter to implement the transfer function: 
+    // We use a biquad filter to implement the transfer function:
     // @f[ H(s) = L * s / (tau*s + 1) @f]
-    ctl_biquad_filter_t diff_filter;
+    ctl_biquad_filter_t diff_filter; //!< Diff filter.
 
     // Output
     ctrl_gt out; //!< Calculated voltage drop (V_inj).
@@ -50,9 +50,17 @@ typedef struct _tag_vir_imp
 
 /**
  * @brief Initializes the Virtual Impedance module.
+ * @param[out] imp Virtual impedance instance.
+ * @param[in] R_vir Virtual series resistance in ohms.
+ * @param[in] L_vir Virtual series inductance in H.
+ * @param[in] fs Control update rate in Hz.
  */
 void ctl_init_vir_imp(vir_imp_t* imp, const parameter_gt R_vir, const parameter_gt L_vir, parameter_gt fs);
 
+/**
+ * @brief Reset the virtual impedance.
+ * @param[in,out] imp Virtual impedance instance.
+ */
 GMP_STATIC_INLINE void ctl_clear_vir_imp(vir_imp_t* imp)
 {
     ctl_clear_biquad_filter(&imp->diff_filter);
@@ -60,9 +68,9 @@ GMP_STATIC_INLINE void ctl_clear_vir_imp(vir_imp_t* imp)
 
 /**
  * @brief Executes one step of the Virtual Impedance simulation.
- * @param imp Pointer to the module.
- * @param input_current Current (usually filtered) to apply impedance to.
- * @return Voltage injection value.
+ * @param[in,out] imp Virtual impedance with differentiator state.
+ * @param[in] input_current Sampled current in A, or p.u. on the matching impedance base.
+ * @return Series voltage drop in V, or p.u. for a per-unit impedance model.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_vir_imp(vir_imp_t* imp, ctrl_gt input_current)
 {

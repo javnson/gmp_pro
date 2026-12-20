@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_gfm_virtual_impedance.c
+ * @brief Grid-forming d-q virtual impedance correction and voltage limits.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h>
 
+/**
+ * @brief Configure the d-q impedance and optional magnitude limit with voltage-drop correction disabled.
+ * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
+ * @param[in] init Virtual resistance, reactance and voltage limit in p.u.
+ */
 void ctl_init_inv_gfm_virtual_impedance(
     inv_gfm_virtual_impedance_t* impedance,
     const inv_gfm_virtual_impedance_init_t* init)

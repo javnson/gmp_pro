@@ -1,11 +1,16 @@
+/**
+ * @file ctl_mc_mech_consultant.c
+ * @brief Mc mechanical consultant implementation.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/consultant/mech_consultant.h>
 
-/**
- * @brief Initializes and validates the 1-Mass rigid mechanical model.
+/*
+ * Initializes and validates the 1-Mass rigid mechanical model.
  */
 void ctl_consultant_mech1_init(ctl_consultant_mech1_t* mech, parameter_gt j_tot, parameter_gt b_vis)
 {
@@ -29,8 +34,8 @@ void ctl_consultant_mech1_init(ctl_consultant_mech1_t* mech, parameter_gt j_tot,
     }
 }
 
-/**
- * @brief Initializes and validates the 2-Mass flexible mechanical model.
+/*
+ * Initializes and validates the 2-Mass flexible mechanical model.
  * @details Automatically calculates the resonance and anti-resonance frequencies
  * based on the physical properties of the transmission system.
  */

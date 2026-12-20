@@ -1,3 +1,8 @@
+/**
+ * @file ctl_adv_rc.c
+ * @brief Adv repetitive controller implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_biquad_filter.c
+ * @brief Discrete biquad filter implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////
@@ -220,4 +225,14 @@ parameter_gt ctl_get_biquad_gain(ctl_biquad_filter_t* obj, parameter_gt fs, para
 
     // 5. Total gain = |N(w)| / |D(w)|.
     return mag_num / mag_den;
+}
+
+void ctl_init_biquad_allpass(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt fc, parameter_gt Q)
+{
+    // The all-pass and notch denominators agree. Reverse the normalized
+    // denominator coefficients to obtain a unit-magnitude numerator.
+    ctl_init_biquad_notch(obj, fs, fc, Q);
+    obj->b[0] = obj->a[1];
+    obj->b[1] = obj->a[0];
+    obj->b[2] = CTL_CTRL_CONST_1;
 }

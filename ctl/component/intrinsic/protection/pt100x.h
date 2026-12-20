@@ -1,11 +1,11 @@
 /**
- * @file ctl_protection.h
+ * @file pt100x.h
  * @author GMP Library Contributors
  * @brief Specialized Power Electronics Protection Library.
- * 
+ *
  * @details
- * Temperature Sensor Node (PT100 / PT1000 Specific) 
- * 
+ * Temperature Sensor Node (PT100 / PT1000 Specific)
+ *
  * @version 2.0 (Specialized Node Architecture)
  * @copyright Copyright GMP(c) 2024-2026
  */
@@ -23,7 +23,7 @@ extern "C"
 /**
  * @brief Protection node for PT100/PT1000 temperature sensors.
  * @details Converts raw ADC input to Ohms, calculates real-time Celsius temperature,
- * and trips if the temperature exceeds the safe limit. 
+ * and trips if the temperature exceeds the safe limit.
  * Optimized to use only 1 subtraction and 2 multiplications per step.
  */
 typedef struct _tag_prot_pt_sensor_t
@@ -46,23 +46,23 @@ typedef struct _tag_prot_pt_sensor_t
 
 /**
  * @brief Initializes a PT-series temperature protection node.
- * 
+ *
  * @param[out] node Pointer to the temperature protection node.
- * @param[in]  status_bit The error bitmask for this fault.
- * @param[in]  temp_limit_c Maximum allowed temperature in Celsius.
- * @param[in]  adc_gain The hardware-specific gain mapping ADC PU to Ohms.
- * @param[in]  r0 Sensor base resistance (100.0f for PT100, 1000.0f for PT1000).
- * @param[in]  alpha Temperature coefficient (typically 0.00385f for Platinum).
- * @param[in]  trip_limit Debounce count.
+ * @param[in] status_bit The error bitmask for this fault.
+ * @param[in] temp_limit_c Maximum allowed temperature in Celsius.
+ * @param[in] adc_gain The hardware-specific gain mapping ADC PU to Ohms.
+ * @param[in] r0 Sensor base resistance (100.0f for PT100, 1000.0f for PT1000).
+ * @param[in] alpha Temperature coefficient (typically 0.00385f for Platinum).
+ * @param[in] trip_limit Debounce count.
  */
 void ctl_init_prot_pt_sensor(ctl_prot_pt_sensor_t* node, uint32_t status_bit, parameter_gt temp_limit_c,
                              parameter_gt adc_gain, parameter_gt r0, parameter_gt alpha, uint16_t trip_limit);
 
 /**
  * @brief Step: Evaluates PT100/PT1000 Temperature Protection (Peak Mode).
- * @note Because thermal dynamics are extremely slow, this function should IDEALLY 
+ * @note Because thermal dynamics are extremely slow, this function should IDEALLY
  * be placed in the slow background loop (e.g., 1ms or 10ms task), NOT the 20kHz ISR.
- * 
+ *
  * @param[in,out] node Pointer to the temperature node.
  * @param[in] raw_adc_input The raw ADC feedback (Voltage, PU, or raw integer).
  * @return uint32_t The status bit if tripped, otherwise 0.
@@ -104,6 +104,12 @@ GMP_STATIC_INLINE uint32_t ctl_task_prot_pt_sensor(ctl_prot_pt_sensor_t* node, c
     return 0;
 }
 
+/**
+ * @brief Process one platinum resistance sensor reading and evaluate its protection state.
+ * @param[in,out] node Prot pt sensor instance.
+ * @param[in] raw_adc_input Raw converter sample in counts.
+ * @return The active protection bit, or zero if the input does not trip the configured protection.
+ */
 GMP_STATIC_INLINE uint32_t ctl_step_prot_pt_sensor(ctl_prot_pt_sensor_t* node, ctrl_gt raw_adc_input)
 {
     return ctl_task_prot_pt_sensor(node, raw_adc_input);

@@ -1,9 +1,9 @@
 /**
- * @file ctl_dcdc_core.h
+ * @file dcdc_core.h
  * @brief Universal Digital Power DCDC Controller Core.
- * @details This module implements a high-performance, cross-topology digital control 
- * core for Single-Input Single-Output (SISO) DC-DC converters (e.g., Buck, Boost, 
- * Buck-Boost, Phase-Shifted Full-Bridge, LLC, DAB). It abstracts the underlying 
+ * @details This module implements a high-performance, cross-topology digital control
+ * core for Single-Input Single-Output (SISO) DC-DC converters (e.g., Buck, Boost,
+ * Buck-Boost, Phase-Shifted Full-Bridge, LLC, DAB). It abstracts the underlying
  * hardware modulation via a "Formal Voltage" control command.
  */
 
@@ -84,7 +84,7 @@ typedef struct _tag_dcdc_core_t
 
 /**
  * @brief Offline parameter configuration structure for DCDC Core initialization.
- * @details Allocates physical constraints and controller parameters using floating-point 
+ * @details Allocates physical constraints and controller parameters using floating-point
  * types for maximum quantization precision prior to fixed-point conversion.
  */
 typedef struct _tag_dcdc_core_init_t
@@ -125,6 +125,7 @@ void ctl_init_dcdc_core(ctl_dcdc_core_t* core, const ctl_dcdc_core_init_t* init_
 
 /**
  * @brief Clears all historical internal states and accumulators of the DCDC core.
+ * @param[in,out] core DCDC core instance.
  */
 GMP_STATIC_INLINE void ctl_clear_dcdc_core(ctl_dcdc_core_t* core)
 {
@@ -147,6 +148,9 @@ GMP_STATIC_INLINE void ctl_clear_dcdc_core(ctl_dcdc_core_t* core)
 
 /**
  * @brief Configures safety protection limits for the final formal voltage output.
+ * @param[in,out] core DCDC core instance.
+ * @param[in] max_limit Upper clamp in output units.
+ * @param[in] min_limit Lower clamp in output units.
  */
 GMP_STATIC_INLINE void ctl_set_dcdc_core_limits(ctl_dcdc_core_t* core, ctrl_gt max_limit, ctrl_gt min_limit)
 {
@@ -156,7 +160,7 @@ GMP_STATIC_INLINE void ctl_set_dcdc_core_limits(ctl_dcdc_core_t* core, ctrl_gt m
 
 /**
  * @brief Binds external hardware ADC interface channels to the DCDC core.
- * @param[out] core Pointer to the DCDC core instance.
+ * @param[in,out] core Pointer to the DCDC core instance.
  * @param[in] _v_in Pointer to input voltage ADC interface.
  * @param[in] _v_out Pointer to output voltage ADC interface.
  * @param[in] _i_L Pointer to inductor current ADC interface.
@@ -363,7 +367,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_dcdc_core_cascade_generic(ctl_dcdc_core_t* co
         return ctl_step_dcdc_current_loop(core);
 
     case CTL_DCDC_MODE_VOLTAGELOOP:
-        /* Note: Production firmware calls ctl_step_dcdc_cascade or parallel directly 
+        /* Note: Production firmware calls ctl_step_dcdc_cascade or parallel directly
                based on predefined topology to eliminate this branch cost. */
         return ctl_step_dcdc_cascade(core);
 
@@ -388,7 +392,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_dcdc_core_parallel_generic(ctl_dcdc_core_t* c
         return ctl_step_dcdc_output_current_loop(core);
 
     case CTL_DCDC_MODE_VOLTAGELOOP:
-        /* Note: Production firmware calls ctl_step_dcdc_cascade or parallel directly 
+        /* Note: Production firmware calls ctl_step_dcdc_cascade or parallel directly
                based on predefined topology to eliminate this branch cost. */
         return ctl_step_dcdc_parallel(core);
 

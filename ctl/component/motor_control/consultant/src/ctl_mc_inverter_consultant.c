@@ -1,11 +1,16 @@
+/**
+ * @file ctl_mc_inverter_consultant.c
+ * @brief Mc inverter consultant implementation.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/consultant/inverter_consultant.h>
 
-/**
- * @brief Initializes and validates the Inverter hardware model.
+/*
+ * Initializes and validates the Inverter hardware model.
  */
 void ctl_consultant_inverter_init(ctl_consultant_inverter_t* inv, parameter_gt v_bus_nom, parameter_gt i_max_peak,
                                   parameter_gt f_pwm, parameter_gt f_ctrl, parameter_gt dt_sec, parameter_gt m_max)

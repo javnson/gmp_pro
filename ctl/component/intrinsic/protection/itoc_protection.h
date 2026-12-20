@@ -1,5 +1,5 @@
 /**
- * @file trip_protector.h
+ * @file itoc_protection.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Provides a three-stage inverse-time trip protector (circuit breaker model).
  * @version 0.1

@@ -1,19 +1,24 @@
+/**
+ * @file ctl_mc_ladrc_pos_ctrl.c
+ * @brief Mc LADRC position controller implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/mechanical_loop/ladrc_pos_ctrl.h>
 
-/**
- * @brief Auto-tunes and Initializes the LADRC Position Controller.
- * * @details
- * **Per-Unit Gain Calculation ($b_{0\_pu}$):**
- * The physical plant is modeled as: $J \ddot{\theta}_{rad} = K_t I_q + T_L$
+/*
+ * Auto-tunes and Initializes the LADRC Position Controller.
+ * @details
+ * **Per-Unit Gain Calculation (@f$b_{0\_pu}@f$):**
+ * The physical plant is modeled as: @f$J \ddot{\theta}_{rad} = K_t I_q + T_L@f$
  * We configure the internal LADRC to operate strictly in `Revolutions`.
- * Since $\theta_{rad} = \theta_{rev} \cdot 2\pi$, the plant becomes:
- * $\ddot{\theta}_{rev} \cdot 2\pi = \frac{K_t}{J} (I_{pu} \cdot I_{base}) + f$
- * $\ddot{\theta}_{rev} = \left( \frac{K_t \cdot I_{base}}{J \cdot 2\pi} \right) I_{pu} + f_{rev}$
+ * Since @f$\theta_{rad} = \theta_{rev} \cdot 2\pi@f$, the plant becomes:
+ * @f$\ddot{\theta}_{rev} \cdot 2\pi = \frac{K_t}{J} (I_{pu} \cdot I_{base}) + f@f$
+ * @f$\ddot{\theta}_{rev} = \left( \frac{K_t \cdot I_{base}}{J \cdot 2\pi} \right) I_{pu} + f_{rev}@f$
  * * Thus, the mathematically pure PU system gain is:
- * $$ b_{0\_pu} = \frac{K_t \cdot I_{base}}{J \cdot 2\pi} $$
+ * @f[ b_{0\_pu} = \frac{K_t \cdot I_{base}}{J \cdot 2\pi} @f]
  */
 void ctl_autotuning_ladrc_pos_ctrl(ctl_ladrc_pos_init_t* init, ctl_ladrc_pos_ctrl_t* ctrl)
 {

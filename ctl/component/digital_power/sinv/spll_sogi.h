@@ -1,5 +1,5 @@
 /**
- * @file spll.h
+ * @file spll_sogi.h
  * @author javnson (javnson@zju.edu.cn)
  * @brief Implements a Single-Phase Phase-Locked Loop (SPLL) using a Second-Order Generalized Integrator (SOGI).
  * @version 1.05
@@ -51,30 +51,30 @@ typedef struct _tag_single_phase_pll
 {
     /*-- Outputs --*/
     ctrl_gt frequency; /**< Estimated grid frequency in per-unit (1.0 = nominal frequency). */
-    ctrl_gt theta;     /**< Estimated grid phase angle in per-unit (0 to 1.0 represents 0 to 2*pi). */
-    vector2_gt phasor; /**< Output phasor containing sin(theta) and cos(theta). */
-    ctrl_gt v_mag;     /**< Estimated Grid Voltage Amplitude (Peak Value). */
+    ctrl_gt theta;     /**< Electrical phase in turns, 1.0 == 2*pi rad. */
+    vector2_gt phasor; /**< Sine and cosine evaluated before advancing the phase. */
+    ctrl_gt v_mag;     /**< Signed d-axis voltage in p.u., equal to the peak estimate at lock. */
 
     /*-- Internal Variables --*/
     vector2_gt uab;     /**< Alpha-Beta voltage (SOGI output) */
-    vector2_gt udq;     /**< The input voltage transformed into the d-q rotating frame. */
-    ctrl_gt freq_error; /**< The frequency error term from the loop filter (PI controller output). */
+    vector2_gt udq;     /**< Rotating-frame voltage in p.u. at the previous electrical phase. */
+    ctrl_gt freq_error; /**< PI correction in p.u. of nominal grid frequency. */
 
     /*-- Parameters --*/
-    ctrl_gt freq_sf; /**< Scaling factor to convert per-unit frequency to per-step phase increment. */
+    ctrl_gt freq_sf; /**< Electrical turns per sample at nominal frequency, fg/fs. */
 
     /*-- Submodules --*/
     discrete_sogi_t sogi;            /**< The SOGI-based orthogonal signal generator. */
     ctl_pid_t spll_ctrl;             /**< The PI controller that acts as the loop filter. */
     ctl_low_pass_filter_t filter_uq; /**< Low-pass filter for the q-axis component to reduce harmonics. */
 
-} ctl_single_phase_pll, spll_sogi_t;
+} ctl_single_phase_pll, spll_sogi_t; /**< Alias for the single-phase SOGI PLL state. */
 
 /**
  * @brief Initializes the Single-Phase PLL module.
  * @param[out] spll Pointer to the Single-Phase PLL instance.
- * @param[in] gain Proportional gain (Kp) for the PLL's PI loop filter.
- * @param[in] ki Integral time constant (s) for the PLL's PI loop filter.
+ * @param[in] gain PI gain in p.u. frequency correction per p.u. quadrature voltage.
+ * @param[in] ki Series PI integral gain in inverse seconds.
  * @param[in] fc Cutoff frequency (Hz) for the q-axis low-pass filter.
  * @param[in] fg Nominal grid frequency (e.g., 50 or 60 Hz).
  * @param[in] fs Controller execution frequency (Hz).
@@ -85,7 +85,7 @@ void ctl_init_single_phase_pll(ctl_single_phase_pll* spll, parameter_gt gain, pa
 /**
  * @brief Initializes the Single-Phase PLL module.
  * @param[out] spll Pointer to the Single-Phase PLL instance.
- * @param[in] gain Proportional gain (Kp) for the PLL's PI loop filter.
+ * @param[in] gain PI gain in p.u. frequency correction per p.u. quadrature voltage.
  * @param[in] Ti Integral time constant (s) for the PLL's PI loop filter.
  * @param[in] fc Cutoff frequency (Hz) for the q-axis low-pass filter.
  * @param[in] fg Nominal grid frequency (e.g., 50 or 60 Hz).
@@ -115,9 +115,12 @@ GMP_STATIC_INLINE void ctl_clear_single_phase_pll(ctl_single_phase_pll* spll)
 }
 
 /**
- * @brief Executes one step of the Single-Phase PLL algorithm.
+ * @brief Update the single-phase PLL once per voltage sample at fs.
+ * @details The Park transform uses the phase at the start of the tick. The PI corrects frequency in p.u.
+ * of fg. The final angle advances by frequency times fg/fs in turns, 1.0 == 2*pi rad.
+ * The stored phasor still represents the start of the tick.
  * @param[in,out] spll Pointer to the Single-Phase PLL instance.
- * @param[in] ac_input The instantaneous value of the single-phase AC input signal.
+ * @param[in] ac_input Instantaneous terminal voltage in p.u. at the PLL sample rate.
  */
 GMP_STATIC_INLINE void ctl_step_single_phase_pll(ctl_single_phase_pll* spll, ctrl_gt ac_input)
 {

@@ -91,6 +91,10 @@ typedef struct _tag_dsa_trigger
     fast_gt flag_is_force_trigger; //!< Force trigger at next step, this variable will auto clear.
 } ctl_dsa_trigger_t;
 
+/**
+ * @brief Reset the DSA trigger.
+ * @param[in,out] obj Edge detector with its previous sample and AUTO timeout counter.
+ */
 GMP_STATIC_INLINE void ctl_clear_dsa_trigger(ctl_dsa_trigger_t* obj)
 {
     obj->prev_input = 0;
@@ -98,6 +102,14 @@ GMP_STATIC_INLINE void ctl_clear_dsa_trigger(ctl_dsa_trigger_t* obj)
     obj->flag_is_first_step = 0;
 }
 
+/**
+ * @brief Set the acquisition trigger condition and reset its history.
+ * @param[out] obj Edge detector with its previous sample and AUTO timeout counter.
+ * @param[in] trigger_option Trigger edge or level selection.
+ * @param[in] trigger_level Trigger threshold in sample units.
+ * @param[in] trigger_suppression AUTO timeout in seconds. The timer counts trigger evaluations at the input sample rate.
+ * @param[in] isr_freq Input sampling frequency in Hz before decimation.
+ */
 GMP_STATIC_INLINE void ctl_init_dsa_trigger(ctl_dsa_trigger_t* obj, ctl_dsa_trigger_option_t trigger_option,
                                             parameter_gt trigger_level,
                                             parameter_gt trigger_suppression, // unit, s
@@ -112,8 +124,8 @@ GMP_STATIC_INLINE void ctl_init_dsa_trigger(ctl_dsa_trigger_t* obj, ctl_dsa_trig
 
 /**
  * @brief Evaluates the trigger logic based on the current signal input.
- * @param[in,out] obj Pointer to the DSA trigger instance.
- * @param[in]     input The current value of the source signal under observation.
+ * @param[in,out] obj Pointer to the Edge detector with its previous sample and AUTO timeout counter.
+ * @param[in] input The current value of the source signal under observation.
  * @return fast_gt Returns 1 if a trigger condition (edge or timeout) is met, otherwise 0.
  */
 GMP_STATIC_INLINE fast_gt ctl_step_dsa_trigger(ctl_dsa_trigger_t* obj, ctrl_gt input)
@@ -186,8 +198,8 @@ GMP_STATIC_INLINE fast_gt ctl_step_dsa_trigger(ctl_dsa_trigger_t* obj, ctrl_gt i
 
 /**
  * @brief State machine for the DSA data logger.
- * @note if @ctl_dsa_logger_t::flag_single_trigger is set after each sample the result 
- * will keep and waiting at DSA_LOGGER_COMPLETE state.  
+ * @note Single-shot mode holds a completed buffer until it is armed again.
+ * The four-channel recorder always requires explicit rearming after completion.
  */
 typedef enum _tag_ctl_dsa_logger_sm
 {
@@ -215,6 +227,15 @@ typedef struct _tag_dsa_logger
 
 /**
  * @brief Initializes the segmented block layout multi-channel DSA logger module.
+ * @param[out] logger Trigger, sampling divider and channel-major capture buffer.
+ * @param[in,out] mem_pool Caller-owned storage for recorded samples.
+ * @param[in] capacity Total number of ctrl_gt elements across all channels.
+ * @param[in] channels Number of synchronous channels, from one through four.
+ * @param[in] divider_step Positive input ticks per stored sample after the trigger.
+ * @param[in] trigger_option Trigger edge or level selection.
+ * @param[in] trigger_level Trigger threshold in sample units.
+ * @param[in] trigger_suppression AUTO timeout in seconds. The timer counts trigger evaluations at the input sample rate.
+ * @param[in] isr_freq Input sampling frequency in Hz before decimation.
  */
 void ctl_init_dsa_logger(ctl_dsa_logger_t* logger, ctrl_gt* mem_pool, uint32_t capacity, uint16_t channels,
                          uint32_t divider_step, ctl_dsa_trigger_option_t trigger_option, parameter_gt trigger_level,
@@ -238,9 +259,9 @@ void ctl_init_dsa_logger(ctl_dsa_logger_t* logger, ctrl_gt* mem_pool, uint32_t c
 
 /**
  * @brief Update the trigger mode and level for a DSA logger.
- * @param logger Logger instance to configure.
- * @param trigger_option Trigger comparison mode.
- * @param trigger_level Trigger threshold in controller units.
+ * @param[in,out] logger Logger instance to configure.
+ * @param[in] trigger_option Trigger comparison mode.
+ * @param[in] trigger_level Trigger threshold in controller units.
  */
 GMP_STATIC_INLINE void ctl_set_dsa_logger_trigger(ctl_dsa_logger_t* logger,
                                                   ctl_dsa_trigger_option_t trigger_option,
@@ -256,6 +277,9 @@ GMP_STATIC_INLINE void ctl_set_dsa_logger_trigger(ctl_dsa_logger_t* logger,
 
 /**
  * @brief Step handler for 1-channel signal logging.
+ * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
+ * @param[in] trig_signal Sample used to evaluate the trigger condition.
+ * @param[in] log_signal Sample to store when the trigger fires or the sampling divider expires.
  */
 GMP_STATIC_INLINE void ctl_step_dsa_logger_1ch(ctl_dsa_logger_t* logger, ctrl_gt trig_signal, ctrl_gt log_signal)
 {
@@ -303,6 +327,10 @@ GMP_STATIC_INLINE void ctl_step_dsa_logger_1ch(ctl_dsa_logger_t* logger, ctrl_gt
 
 /**
  * @brief Step handler for 2-channel segmented continuous block logging.
+ * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
+ * @param[in] trig_signal Sample used to evaluate the trigger condition.
+ * @param[in] log_signal_ch1 Synchronous sample for channel 1.
+ * @param[in] log_signal_ch2 Synchronous sample for channel 2.
  */
 GMP_STATIC_INLINE void ctl_step_dsa_logger_2ch(ctl_dsa_logger_t* logger, ctrl_gt trig_signal, ctrl_gt log_signal_ch1,
                                                ctrl_gt log_signal_ch2)
@@ -354,6 +382,11 @@ GMP_STATIC_INLINE void ctl_step_dsa_logger_2ch(ctl_dsa_logger_t* logger, ctrl_gt
 
 /**
  * @brief Step handler for 3-channel segmented continuous block logging.
+ * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
+ * @param[in] trig_signal Sample used to evaluate the trigger condition.
+ * @param[in] log_signal_ch1 Synchronous sample for channel 1.
+ * @param[in] log_signal_ch2 Synchronous sample for channel 2.
+ * @param[in] log_signal_ch3 Synchronous sample for channel 3.
  */
 GMP_STATIC_INLINE void ctl_step_dsa_logger_3ch(ctl_dsa_logger_t* logger, ctrl_gt trig_signal, ctrl_gt log_signal_ch1,
                                                ctrl_gt log_signal_ch2, ctrl_gt log_signal_ch3)
@@ -406,6 +439,12 @@ GMP_STATIC_INLINE void ctl_step_dsa_logger_3ch(ctl_dsa_logger_t* logger, ctrl_gt
 
 /**
  * @brief Step handler for 4-channel segmented continuous block logging.
+ * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
+ * @param[in] trig_signal Sample used to evaluate the trigger condition.
+ * @param[in] log_signal_ch1 Synchronous sample for channel 1.
+ * @param[in] log_signal_ch2 Synchronous sample for channel 2.
+ * @param[in] log_signal_ch3 Synchronous sample for channel 3.
+ * @param[in] log_signal_ch4 Synchronous sample for channel 4.
  */
 GMP_STATIC_INLINE void ctl_step_dsa_logger_4ch(ctl_dsa_logger_t* logger, ctrl_gt trig_signal, ctrl_gt log_signal_ch1,
                                                ctrl_gt log_signal_ch2, ctrl_gt log_signal_ch3, ctrl_gt log_signal_ch4)
@@ -453,11 +492,19 @@ GMP_STATIC_INLINE void ctl_step_dsa_logger_4ch(ctl_dsa_logger_t* logger, ctrl_gt
     }
 }
 
+/**
+ * @brief Select single-shot acquisition for the next trigger.
+ * @param[in,out] dsa Trigger, sampling divider and channel-major capture buffer.
+ */
 GMP_STATIC_INLINE void dsa_enable_single_trigger(ctl_dsa_logger_t* dsa)
 {
     dsa->flag_single_trigger = 1;
 }
 
+/**
+ * @brief Request automatic rearming for the one-, two- and three-channel loggers.
+ * @param[in,out] dsa Trigger, sampling divider and channel-major capture buffer.
+ */
 GMP_STATIC_INLINE void dsa_disable_single_triigger(ctl_dsa_logger_t* dsa)
 {
     dsa->flag_single_trigger = 0;
@@ -478,8 +525,8 @@ typedef struct _tag_basic_trigger
 
 /**
  * @brief Initializes the basic trigger object.
- * @param trigger Pointer to the `basic_trigger_t` object.
- * @param cell_size The size of the buffer that will be used for logging.
+ * @param[in,out] trigger Pointer to the `basic_trigger_t` object.
+ * @param[in] cell_size The size of the buffer that will be used for logging.
  */
 GMP_STATIC_INLINE void dsa_init_basic_trigger(basic_trigger_t* trigger, addr32_gt cell_size)
 {
@@ -493,8 +540,8 @@ GMP_STATIC_INLINE void dsa_init_basic_trigger(basic_trigger_t* trigger, addr32_g
  * @brief Executes one step of the trigger logic.
  * @details This function should be called in every control cycle. It checks for the
  * trigger condition (negative-to-positive zero crossing) and manages the recording process.
- * @param trigger Pointer to the `basic_trigger_t` object.
- * @param monitor The current value of the signal to be monitored.
+ * @param[in,out] trigger Pointer to the `basic_trigger_t` object.
+ * @param[in] monitor The current value of the signal to be monitored.
  * @return 1 if the trigger is active (i.e., data should be recorded), 0 otherwise.
  */
 GMP_STATIC_INLINE fast_gt dsa_step_trigger(basic_trigger_t* trigger, ctrl_gt monitor)
@@ -532,7 +579,7 @@ GMP_STATIC_INLINE fast_gt dsa_step_trigger(basic_trigger_t* trigger, ctrl_gt mon
  * @brief Gets the current array index for data logging.
  * @warning This function has a side effect: it may reset the `target_index` if it
  * has overrun the buffer size. This is generally not good practice for a 'get' function.
- * @param trigger Pointer to the `basic_trigger_t` object.
+ * @param[in] trigger Pointer to the `basic_trigger_t` object.
  * @return The 0-based index for the logging buffer.
  */
 GMP_STATIC_INLINE addr32_gt dsa_get_trigger_index(basic_trigger_t* trigger)

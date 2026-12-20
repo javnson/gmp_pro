@@ -1,10 +1,15 @@
+/**
+ * @file ctl_mc_pu_consultant.c
+ * @brief Mc p.u. consultant implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/consultant/pu_consultant.h>
 
-/**
- * @brief Initializes the PMSM PU model.
+/*
+ * Initializes the PMSM PU model.
  */
 void ctl_consultant_pu_pmsm_init(ctl_consultant_pu_pmsm_t* pu, parameter_gt v_base, parameter_gt i_base,
                                  parameter_gt w_base, uint32_t pole_pairs)
@@ -35,8 +40,8 @@ void ctl_consultant_pu_pmsm_init(ctl_consultant_pu_pmsm_t* pu, parameter_gt v_ba
     pu->T_base = pu->P_base / w_mech_base;
 }
 
-/**
- * @brief Initializes the IM PU model with secondary base derivation.
+/*
+ * Initializes the IM PU model with secondary base derivation.
  */
 void ctl_consultant_pu_im_init(ctl_consultant_pu_im_t* pu, parameter_gt v_base, parameter_gt i_base,
                                parameter_gt w_base, uint32_t pole_pairs, parameter_gt turns_ratio)

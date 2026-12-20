@@ -33,10 +33,7 @@ applications in `ctl/suite`.
 - Register new headers and sources in
   `tools/facilities_generator/src_mgr/gmp_framework_dic.json` so project source
   managers can select them.
-- Include concrete module headers. The current `digital_power.h`,
-  `motor_control.h`, and `intrinsic.h` umbrella headers still contain legacy
-  include paths and are not reliable public entry points; `dsa.h` has no such
-  missing include at the time of this audit.
+- Four C indexes group current modules. For smaller exports, select concrete headers in the [resource manager](../../tools/facilities_generator/src_mgr/README.md). See [float C](../component_f/README.md), [C++17 templates](../../cctl/ctl_component/README.md) and the [numerical bench](../../cctl/tb/ctl_component_test/README.md).
 
 ## Starting points
 

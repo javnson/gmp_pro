@@ -62,12 +62,12 @@ extern "C"
  */
 typedef struct _tag_channel_base_t
 {
-    ctrl_gt value;
+    ctrl_gt value; //!< Signal value in the interface domain.
 } adc_ift, dac_ift, pwm_ift, cap_ift;
 
 /**
  * @brief Gets the result from a single ADC channel interface.
- * @param adc Pointer to the `adc_ift` object.
+ * @param[in] adc Pointer to the `adc_ift` object.
  * @return The ADC value in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_adc_result(adc_ift* adc)
@@ -80,8 +80,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_adc_result(adc_ift* adc)
 
 /**
  * @brief Sets the target for a single PWM channel interface.
- * @param pwm Pointer to the `pwm_ift` object.
- * @param target The target value in per-unit.
+ * @param[in,out] pwm Pointer to the `pwm_ift` object.
+ * @param[in] target The target value in per-unit.
  */
 GMP_STATIC_INLINE void ctl_set_pwm_target(pwm_ift* pwm, ctrl_gt target)
 {
@@ -90,8 +90,8 @@ GMP_STATIC_INLINE void ctl_set_pwm_target(pwm_ift* pwm, ctrl_gt target)
 
 /**
  * @brief Sets the target for a single DAC channel interface.
- * @param dac Pointer to the `dac_ift` object.
- * @param target The target value in per-unit.
+ * @param[in,out] dac Pointer to the `dac_ift` object.
+ * @param[in] target The target value in per-unit.
  */
 GMP_STATIC_INLINE void ctl_set_dac_target(dac_ift* dac, ctrl_gt target)
 {
@@ -107,12 +107,12 @@ GMP_STATIC_INLINE void ctl_set_dac_target(dac_ift* dac, ctrl_gt target)
  */
 typedef struct _tag_dual_channel_base_t
 {
-    vector2_gt value;
+    vector2_gt value; //!< Signal value in the interface domain.
 } dual_adc_ift, dual_dac_ift, dual_pwm_ift;
 
 /**
  * @brief Gets the differential result from a dual ADC interface (ch0 - ch1).
- * @param adc Pointer to the `dual_adc_ift` object.
+ * @param[in] adc Pointer to the `dual_adc_ift` object.
  * @return The differential value.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_adc_diff_result(dual_adc_ift* adc)
@@ -122,8 +122,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_adc_diff_result(dual_adc_ift* adc)
 
 /**
  * @brief Gets the result from a dual ADC interface as a 2D vector.
- * @param adc Pointer to the `dual_adc_ift` object.
- * @param vec Pointer to a `vector2_gt` to store the result.
+ * @param[in] adc Pointer to the `dual_adc_ift` object.
+ * @param[out] vec Pointer to a `vector2_gt` to store the result.
  */
 GMP_STATIC_INLINE void ctl_get_dual_adc_result_vec(dual_adc_ift* adc, vector2_gt* vec)
 {
@@ -132,9 +132,9 @@ GMP_STATIC_INLINE void ctl_get_dual_adc_result_vec(dual_adc_ift* adc, vector2_gt
 
 /**
  * @brief Sets the targets for a dual PWM interface.
- * @param pwm Pointer to the `dual_pwm_ift` object.
- * @param phase1 Target value for the first channel.
- * @param phase2 Target value for the second channel.
+ * @param[in,out] pwm Pointer to the `dual_pwm_ift` object.
+ * @param[in] phase1 Target value for the first channel.
+ * @param[in] phase2 Target value for the second channel.
  */
 GMP_STATIC_INLINE void ctl_set_dual_pwm(dual_pwm_ift* pwm, ctrl_gt phase1, ctrl_gt phase2)
 {
@@ -144,8 +144,8 @@ GMP_STATIC_INLINE void ctl_set_dual_pwm(dual_pwm_ift* pwm, ctrl_gt phase1, ctrl_
 
 /**
  * @brief Sets the targets for a dual PWM interface using a 2D vector.
- * @param pwm Pointer to the `dual_pwm_ift` object.
- * @param vec Pointer to a `vector2_gt` containing the target values.
+ * @param[in,out] pwm Pointer to the `dual_pwm_ift` object.
+ * @param[in] vec Pointer to a `vector2_gt` containing the target values.
  */
 GMP_STATIC_INLINE void ctl_set_dual_pwm_vec(dual_pwm_ift* pwm, vector2_gt* vec)
 {
@@ -154,9 +154,9 @@ GMP_STATIC_INLINE void ctl_set_dual_pwm_vec(dual_pwm_ift* pwm, vector2_gt* vec)
 
 /**
  * @brief Sets the targets for a dual DAC interface.
- * @param dac Pointer to the `dual_dac_ift` object.
- * @param phase1 Target value for the first channel.
- * @param phase2 Target value for the second channel.
+ * @param[in,out] dac Pointer to the `dual_dac_ift` object.
+ * @param[in] phase1 Target value for the first channel.
+ * @param[in] phase2 Target value for the second channel.
  */
 GMP_STATIC_INLINE void ctl_set_dual_dac(dual_dac_ift* dac, ctrl_gt phase1, ctrl_gt phase2)
 {
@@ -173,7 +173,7 @@ GMP_STATIC_INLINE void ctl_set_dual_dac(dual_dac_ift* dac, ctrl_gt phase1, ctrl_
  */
 typedef struct _tag_tri_channel_base_t
 {
-    vector3_gt value;
+    vector3_gt value; //!< Signal value in the interface domain.
 } tri_adc_ift, tri_dac_ift, tri_pwm_ift;
 
 /*---------------------------------------------------------------------------*/
@@ -185,7 +185,7 @@ typedef struct _tag_tri_channel_base_t
  */
 typedef struct _tag_quad_channel_base_t
 {
-    vector4_gt value;
+    vector4_gt value; //!< Signal value in the interface domain.
 } quad_adc_ift, quad_dac_ift, quad_pwm_ift;
 
 /**

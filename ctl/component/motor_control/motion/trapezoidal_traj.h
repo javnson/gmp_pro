@@ -1,5 +1,5 @@
 /**
- * @file trapezoidal_trajectory.h
+ * @file trapezoidal_traj.h
  * @brief Implements an industrial-grade Trapezoidal Trajectory Planner (Speed PU Base).
  *
  * @version 1.3
@@ -80,10 +80,20 @@ typedef struct _tag_trap_planner
 // Function Prototypes & Inline Definitions
 //================================================================================
 
+/**
+ * @brief Initialize the trap planner.
+ * @param[out] planner Trap planner instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 void ctl_init_trap_planner(ctl_trap_planner_t* planner, const ctl_trap_planner_init_t* init);
 
 /**
  * @brief Internal Helper: Safely calculates pure position difference (Target - Feedback).
+ * @param[in] t_revs Whole turns of the position reference.
+ * @param[in] t_ang Fractional turn of the commanded mechanical position.
+ * @param[in] f_revs Whole turns of the measured position.
+ * @param[in] f_ang Fractional turn of the measured mechanical position.
+ * @return Calculation pure position error result.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_calc_pure_pos_err(int32_t t_revs, ctrl_gt t_ang, int32_t f_revs, ctrl_gt f_ang)
 {
@@ -97,6 +107,9 @@ GMP_STATIC_INLINE ctrl_gt ctl_calc_pure_pos_err(int32_t t_revs, ctrl_gt t_ang, i
 
 /**
  * @brief Attaches feedback and shared divider to the planner.
+ * @param[in,out] planner Trap planner instance.
+ * @param[in] pos_if Position feedback interface. Keep it valid while attached.
+ * @param[in] div_shared Divider interface for div shared.
  */
 GMP_STATIC_INLINE void ctl_attach_trap_planner(ctl_trap_planner_t* planner, rotation_ift* pos_if,
                                                ctl_divider_t* div_shared)
@@ -111,6 +124,7 @@ GMP_STATIC_INLINE void ctl_attach_trap_planner(ctl_trap_planner_t* planner, rota
 
 /**
  * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
+ * @param[in,out] planner Trap planner instance.
  */
 GMP_STATIC_INLINE void ctl_sync_trap_planner(ctl_trap_planner_t* planner)
 {
@@ -129,6 +143,9 @@ GMP_STATIC_INLINE void ctl_sync_trap_planner(ctl_trap_planner_t* planner)
 
 /**
  * @brief Sets a new absolute target position.
+ * @param[in,out] planner Trap planner instance.
+ * @param[in] target_revs Whole turns of the position reference.
+ * @param[in] target_angle Fractional turn of the commanded mechanical position.
  */
 GMP_STATIC_INLINE void ctl_set_trap_target(ctl_trap_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
 {
@@ -139,6 +156,7 @@ GMP_STATIC_INLINE void ctl_set_trap_target(ctl_trap_planner_t* planner, int32_t 
 
 /**
  * @brief Executes Time-Division Multiplexed (TDM) Trajectory Planning & Protection.
+ * @param[in,out] planner Trap planner instance.
  */
 GMP_STATIC_INLINE void ctl_step_trap_planner_tdm(ctl_trap_planner_t* planner)
 {

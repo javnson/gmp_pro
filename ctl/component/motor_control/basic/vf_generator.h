@@ -2,6 +2,8 @@
  * @file vf_generator.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Provides open-loop V/F (Voltage/Frequency) profile generators for motor control.
+ * @details The angle outputs represent electrical turns (1.0 == 2*pi rad). Call each step once per
+ * interrupt at the frequency passed to its initializer. A negative target reverses rotation.
  * @version 0.2
  * @date 2024-09-30
  *
@@ -167,7 +169,7 @@ typedef struct _tag_slope_f_pu
     /** @brief Encoder output interface, provides position information. */
     rotation_ift enc;
 
-    /** @brief Input: The target frequency for the generator in pu. 
+    /** @brief Input: The target frequency for the generator in pu.
      * 1.0 pu = Motor Rated Electrical Frequency. */
     ctrl_gt target_freq_pu;
 
@@ -175,7 +177,7 @@ typedef struct _tag_slope_f_pu
     ctrl_gt current_freq_pu;
 
     /** @brief Coefficient to convert frequency PU to Ramp Generator Slope (Step).
-     * Calculation: (Rated_Freq_Hz / ISR_Freq_Hz). 
+     * Calculation: (Rated_Freq_Hz / ISR_Freq_Hz).
      * Real_Step = current_freq_pu * ratio_freq_pu_to_step. */
     ctrl_gt ratio_freq_pu_to_step;
 
@@ -238,10 +240,10 @@ GMP_STATIC_INLINE void ctl_clear_slope_f_pu(ctl_slope_f_pu_controller* ctrl)
 
 /**
  * @brief Sets the target frequency (Converting Hz input to PU).
- * @param ctrl Controller instance.
- * @param target_freq_hz Target frequency in Hz.
- * @param rated_krpm Motor rated speed (Base).
- * @param pole_pairs Motor pole pairs (Base).
+ * @param[in,out] ctrl Controller instance.
+ * @param[in] target_freq_hz Target frequency in Hz.
+ * @param[in] rated_krpm Motor rated speed (Base).
+ * @param[in] pole_pairs Motor pole pairs (Base).
  */
 GMP_STATIC_INLINE void ctl_set_slope_f_pu_freq(ctl_slope_f_pu_controller* ctrl, parameter_gt target_freq_hz,
                                                parameter_gt rated_krpm, parameter_gt pole_pairs)
@@ -280,20 +282,20 @@ typedef struct _tag_const_vf
     /** @brief Encoder output interface, provides position information. */
     rotation_ift enc;
 
-    /** @brief Input: The target frequency in Hz. */
+    /** @brief Signed target in electrical turns per interrupt (frequency / isr_freq). */
     ctrl_gt target_frequency;
 
     /** @brief Output: The calculated target voltage magnitude (p.u.). */
     ctrl_gt target_voltage;
 
-    /** @brief Output: The current instantaneous frequency in Hz. */
+    /** @brief Slew-limited electrical frequency in turns per interrupt. */
     ctrl_gt current_freq;
 
-    /** @brief A small frequency range around zero where the output voltage is forced to zero. */
+    /** @brief Zero-voltage threshold in turns per interrupt. Set after initialization if needed. */
     ctrl_gt freq_deadband;
 
     /**
-     * @brief The constant V/F ratio (Volts per Hertz).
+     * @brief Voltage gain in pu per electrical turn per interrupt, scaled from the input pu/Hz ratio.
      * @details This parameter defines the proportional relationship between voltage and frequency.
      * The underlying electromagnetic principle is:
      * @f[ E = 4.44 \cdot N \cdot \Phi \cdot f = V_{ratio} \cdot f @f]
@@ -318,6 +320,12 @@ typedef struct _tag_const_vf
 
 /**
  * @brief Initializes the Constant V/F Controller.
+ * @details The ISR frequency is the second argument. The signed target in Hz is converted to turns
+ * per interrupt, and the voltage request is bias plus the gain times the absolute frequency in Hz.
+ * For fixed point, both the scaled gain (voltage_over_frequency times isr_freq) and the slope step
+ * (freq_slope divided by isr_freq squared) must be representable in ctrl_gt.
+ * @pre Positive ISR rate, frequency slew limit and voltage bound. Use a nonnegative ratio and bias.
+ * @post Starts at zero speed, zero angle and zero voltage with a zero deadband.
  * @param[out] ctrl Pointer to the ctl_const_vf_controller object.
  * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
  * @param[in] frequency The initial target frequency in Hz.
@@ -334,6 +342,7 @@ void ctl_init_const_vf_controller(ctl_const_vf_controller* ctrl, parameter_gt is
  * @brief Executes one step of the constant V/F controller.
  * @details This function calculates the next frequency and the corresponding voltage
  * magnitude based on the V/F profile. It then generates the next electrical angle.
+ * The voltage is zero inside the frequency deadband, including at standstill.
  * @param[in,out] ctrl Pointer to the ctl_const_vf_controller object.
  * @return ctrl_gt The calculated target voltage amplitude (p.u.).
  */
@@ -374,8 +383,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_const_vf(ctl_const_vf_controller* ctrl)
  */
 void ctl_set_const_vf_target_freq(ctl_const_vf_controller* ctrl, parameter_gt target_freq, parameter_gt isr_freq);
 
-/** 
- * @} 
+/**
+ * @}
  */ // end of ConstVFGen group
 
 #ifdef __cplusplus

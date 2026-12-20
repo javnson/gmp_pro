@@ -1,13 +1,13 @@
 /**
- * @file ctl_sinv_rc_core.h
+ * @file sinv_rc_core.h
  * @author GMP Library Contributors
  * @brief Single-Phase Inverter/Rectifier Resonant Control Core.
- * 
+ *
  * @details
  * This module acts as the ultimate inner AC current loop for single-phase grid-tied systems.
  * Features rigorous analytical FOC-style initialization, Transient-Detected smart FDRC,
  * external memory buffer injection, and switchable Phase-Lead Grid Voltage Feedforward.
- * 
+ *
  * @version 4.0 (Analytical Auto-Tuning Release)
  * @copyright Copyright GMP(c) 2024-2026
  */
@@ -34,7 +34,7 @@ extern "C"
 
 /**
  * @brief Auto-tuning initialization structure for the SINV RC Core.
- * @details Users populate physical parameters and buffer pointers here. 
+ * @details Users populate physical parameters and buffer pointers here.
  * If tuning targets are left as 0, the auto-tuner will analytically calculate optimal defaults.
  */
 typedef struct _tag_sinv_rc_init_t
@@ -130,9 +130,9 @@ void ctl_auto_tuning_sinv_rc(ctl_sinv_rc_init_t* init);
 /**
  * @brief Initializes the SINV RC core using the tuned parameters.
  * @param[out] core Pointer to the core structure.
- * @param[in]  init Pointer to the populated and tuned init structure.
- * @param[in]  rc_buffer Pointer to the pre-allocated memory array for the FDRC delay line.
- * @param[in]  rc_buf_capacity The total number of elements allocated in the rc_buffer.
+ * @param[in] init Pointer to the populated and tuned init structure.
+ * @param[in] rc_buffer Pointer to the pre-allocated memory array for the FDRC delay line.
+ * @param[in] rc_buf_capacity The total number of elements allocated in the rc_buffer.
  */
 void ctl_init_sinv_rc_core(ctl_sinv_rc_core_t* core, const ctl_sinv_rc_init_t* init, ctrl_gt* rc_buffer,
                            uint32_t rc_buf_capacity);
@@ -140,11 +140,11 @@ void ctl_init_sinv_rc_core(ctl_sinv_rc_core_t* core, const ctl_sinv_rc_init_t* i
 /**
  * @brief Binds ADC interfaces to the RC Core for zero-copy data fetching.
  * @note This MUST be called during system initialization before `ctl_step_sinv_rc_core` is executed.
- * 
- * @param[out] core Pointer to the RC core structure.
- * @param[in]  _u_dc Pointer to the DC bus voltage interface.
- * @param[in]  _u_ac Pointer to the Grid AC voltage interface.
- * @param[in]  _i_ac Pointer to the Inverter AC current interface.
+ *
+ * @param[in,out] core Pointer to the RC core structure.
+ * @param[in] _u_dc Pointer to the DC bus voltage interface.
+ * @param[in] _u_ac Pointer to the Grid AC voltage interface.
+ * @param[in] _i_ac Pointer to the Inverter AC current interface.
  */
 GMP_STATIC_INLINE void ctl_attach_sinv_rc(ctl_sinv_rc_core_t* core, adc_ift* _u_dc, adc_ift* _u_ac, adc_ift* _i_ac)
 {
@@ -153,6 +153,10 @@ GMP_STATIC_INLINE void ctl_attach_sinv_rc(ctl_sinv_rc_core_t* core, adc_ift* _u_
     core->v_grid_fdbk = _u_ac;
 }
 
+/**
+ * @brief Reset the SINV repetitive controller core.
+ * @param[in,out] core SINV repetitive controller core instance.
+ */
 GMP_STATIC_INLINE void ctl_clear_sinv_rc_core(ctl_sinv_rc_core_t* core)
 {
     ctl_clear_qpr_controller(&core->qpr_ctrl);
@@ -198,9 +202,9 @@ GMP_STATIC_INLINE void ctl_disable_sinv_rc_fdrc(ctl_sinv_rc_core_t* core)
  * @brief Executes one step of the Single-Phase RC Core.
  * @details Fetches data directly via bound ADC interface pointers. If the controller
  * is disabled, it bypasses the calculation and retains the previous (or zeroed) output.
- * 
+ *
  * @param[in,out] core Pointer to the RC core instance.
- * @param[in]     i_ref Instantaneous AC current reference command (PU).
+ * @param[in] i_ref Instantaneous AC current reference command (PU).
  * @return ctrl_gt Final output voltage reference (duty cycle PU) after DC bus compensation.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_sinv_rc_core(ctl_sinv_rc_core_t* core, ctrl_gt i_ref)
@@ -276,7 +280,11 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_sinv_rc_core(ctl_sinv_rc_core_t* core, ctrl_g
     return core->v_out_ref;
 }
 
-/** Update the FDRC frequency cache outside the high-frequency control path. */
+/**
+ * @brief Update the FDRC frequency cache outside the high-frequency control path.
+ * @param[in,out] core SINV repetitive controller core instance.
+ * @param[in] frequency_hz Electrical grid frequency in Hz for the repetitive-control delay.
+ */
 GMP_STATIC_INLINE void ctl_set_sinv_rc_fundamental_frequency(ctl_sinv_rc_core_t* core, parameter_gt frequency_hz)
 {
     core->fundamental_freq = frequency_hz;

@@ -13,7 +13,6 @@
 #define _FILE_KNOB_POS_LOOP_H_
 
 #include <ctl/component/intrinsic/basic/divider.h>
-#include <ctl/component/motor_control/motion/basic_pos_loop_p.h>
 
 #ifdef __cplusplus
 extern "C"
@@ -70,14 +69,33 @@ typedef struct _tag_pmsm_knob_pos_loop
 
 } ctl_pmsm_knob_pos_loop;
 
-void ctl_init_knob_pos_loop(ctl_pmsm_knob_pos_loop* knob, ctrl_gt kp, ctrl_gt speed_limit, uint16_t knob_step,
-                            uint32_t division);
+/**
+ * @brief Set the number of detents per turn, speed clamp and control divider.
+ * @param[out] knob PMSM knob position loop instance.
+ * @param[in] kp Proportional gain.
+ * @param[in] speed_limit Absolute clamp on the speed reference.
+ * @param[in] knob_step Number of detents per mechanical revolution.
+ * @param[in] division Number of interrupt ticks between loop updates.
+ */
+GMP_STATIC_INLINE void ctl_init_knob_pos_loop(ctl_pmsm_knob_pos_loop* knob, ctrl_gt kp, ctrl_gt speed_limit,
+                                              uint16_t knob_step, uint32_t division)
+{
+    gmp_ctl_assert(knob_step > 0 && knob_step <= INT16_MAX);
+    gmp_ctl_assert(division > 0);
+    knob->knob_step = knob_step;
+    knob->kp = kp;
+    knob->speed_limit = speed_limit;
+    knob->actual_pos = knob->target_pos = 0;
+    knob->output_pos = 0;
+    knob->actual_ang = knob->target_ang = knob->speed_ref = CTL_CTRL_CONST_ZERO;
+    ctl_init_divider(&knob->div, division);
+}
 
 /**
  * @brief Executes one step of the haptic knob control logic.
  * @details This function calculates the nearest detent position and computes a speed
  * reference to move towards it.
- * @param knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
+ * @param[in,out] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
  */
 GMP_STATIC_INLINE void ctl_step_knob_pos_loop(ctl_pmsm_knob_pos_loop* knob)
 {
@@ -115,9 +133,9 @@ GMP_STATIC_INLINE void ctl_step_knob_pos_loop(ctl_pmsm_knob_pos_loop* knob)
 
 /**
  * @brief Inputs the feedback position from a multi-turn encoder.
- * @param knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
- * @param actual_pos The actual position (number of full rotations).
- * @param actual_ang The actual angle within a rotation (0.0 to 1.0 p.u.).
+ * @param[in,out] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
+ * @param[in] actual_pos The actual position (number of full rotations).
+ * @param[in] actual_ang The actual angle within a rotation (0.0 to 1.0 p.u.).
  */
 GMP_STATIC_INLINE void ctl_input_knob_pos(ctl_pmsm_knob_pos_loop* knob, int32_t actual_pos, ctrl_gt actual_ang)
 {
@@ -128,8 +146,8 @@ GMP_STATIC_INLINE void ctl_input_knob_pos(ctl_pmsm_knob_pos_loop* knob, int32_t 
 /**
  * @brief Inputs the feedback position from a single-turn encoder.
  * @details Reconstructs the multi-turn count by detecting angle wrap-arounds.
- * @param knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
- * @param actual_ang The actual angle from the single-turn encoder (0.0 to 1.0 p.u.).
+ * @param[in,out] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
+ * @param[in] actual_ang The actual angle from the single-turn encoder (0.0 to 1.0 p.u.).
  */
 GMP_STATIC_INLINE void ctl_input_knob_pos_via_only_ang(ctl_pmsm_knob_pos_loop* knob, ctrl_gt actual_ang)
 {
@@ -149,7 +167,7 @@ GMP_STATIC_INLINE void ctl_input_knob_pos_via_only_ang(ctl_pmsm_knob_pos_loop* k
 
 /**
  * @brief Gets the current detent index.
- * @param knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
+ * @param[in] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
  * @return The index of the current detent.
  */
 GMP_STATIC_INLINE int16_t ctl_get_knob_index(ctl_pmsm_knob_pos_loop* knob)
@@ -159,7 +177,7 @@ GMP_STATIC_INLINE int16_t ctl_get_knob_index(ctl_pmsm_knob_pos_loop* knob)
 
 /**
  * @brief Gets the calculated target speed reference.
- * @param knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
+ * @param[in] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
  * @return The speed reference output.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_knob_target_speed(ctl_pmsm_knob_pos_loop* knob)
@@ -169,7 +187,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_get_knob_target_speed(ctl_pmsm_knob_pos_loop* knob
 
 /**
  * @brief Gets the target angle (the center of the current detent).
- * @param knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
+ * @param[in] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
  * @return The target angle in per-unit.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_knob_target_angle(ctl_pmsm_knob_pos_loop* knob)

@@ -1,5 +1,5 @@
 /**
- * @file pmsm_hall_obs.c
+ * @file ctl_mc_bldc_hall.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implementation of the Hall Sensor Position Observer & Interpolator.
  *
@@ -19,7 +19,7 @@
 
 /**
  * @brief Maps the 3-bit Hall State (index 0-7) to the Center Electrical Angle (PU) of that sector.
- * @details 
+ * @details
  * - State 5 (101): Center 30 deg  -> 1/12 PU
  * - State 4 (100): Center 90 deg  -> 3/12 PU
  * - State 6 (110): Center 150 deg -> 5/12 PU

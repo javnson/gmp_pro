@@ -1,10 +1,15 @@
+/**
+ * @file ctl_mc_ato_pll.c
+ * @brief Mc ato PLL implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/motor_control/observer/ato_pll.h>
 
-/**
- * @brief Auto-tunes and initializes the Angle Tracking Observer.
- * @details Absorbs all dimension conversions (W_base, 2*PI) and sampling time (Ts) 
+/*
+ * Auto-tunes and initializes the Angle Tracking Observer.
+ * @details Absorbs all dimension conversions (W_base, 2*PI) and sampling time (Ts)
  * into pure fixed-point constants for extreme execution efficiency.
  */
 void ctl_init_ato_pll(ctl_ato_pll_t* pll, parameter_gt bandwidth_hz, parameter_gt damping_ratio,

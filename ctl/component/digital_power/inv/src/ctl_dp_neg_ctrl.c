@@ -1,3 +1,8 @@
+/**
+ * @file ctl_dp_neg_ctrl.c
+ * @brief Negative-sequence voltage and current control for three-phase inverters.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -11,22 +16,24 @@
 #include <ctl/component/digital_power/inv/gfl_core.h>
 
 /**
- * @brief Auto-tuning Negative Sequence Controller parameters.
+ * @brief Derive sequence-filter and loop parameters from the positive-sequence design.
+ * @param[out] neg_init Negative-sequence filter, gains and output limits.
+ * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
  */
-void ctl_auto_tuning_neg_inv(inv_neg_ctrl_init_t* neg_init, const gfl_inv_ctrl_init_t* _gfl_init)
+void ctl_auto_tuning_neg_inv(inv_neg_ctrl_init_t* neg_init, const gfl_inv_ctrl_init_t* gfl_init)
 {
     gmp_ctl_assert(neg_init);
-    gmp_ctl_assert(_gfl_init);
+    gmp_ctl_assert(gfl_init);
 
     // 1. Copy Basic System Parameters
-    neg_init->fs = _gfl_init->fs;
-    neg_init->freq_base = _gfl_init->freq_base;
+    neg_init->fs = gfl_init->fs;
+    neg_init->freq_base = gfl_init->freq_base;
 
     // 2. Tuning Separation Filter (Biquad LPF)
     // Goal: Attenuate 2*freq_base (100Hz) ripple significantly.
     // Strategy: Set fc at approx freq_base / 2.5 (e.g., 20Hz for 50Hz grid).
     // This offers a trade-off between ripple attenuation and delay.
-    neg_init->seq_filter_fc = _gfl_init->freq_base / 2.5f;
+    neg_init->seq_filter_fc = gfl_init->freq_base / 2.5f;
     //neg_init->seq_filter_q = 0.707f; // Butterworth response
     neg_init->seq_filter_q = 5.0f; // Butterworth response
 
@@ -51,11 +58,11 @@ void ctl_auto_tuning_neg_inv(inv_neg_ctrl_init_t* neg_init, const gfl_inv_ctrl_i
     // expects raw Kp/Ki. However, looking at ctl_update_gfl_inv_coeff, it calculates Kp inside.
     // BUT inv_neg_ctrl_init_t stores raw Kp/Ki. So we calculate them here.
 
-    parameter_gt L_val = _gfl_init->grid_filter_L;
+    parameter_gt L_val = gfl_init->grid_filter_L;
     parameter_gt kp_c_si = CTL_PARAM_CONST_2PI * neg_current_bw * L_val;
 
     // Convert to P.U.
-    neg_init->kp_current = kp_c_si * _gfl_init->i_base / _gfl_init->v_base;
+    neg_init->kp_current = kp_c_si * gfl_init->i_base / gfl_init->v_base;
 
     // Ki: Place zero at low frequency (e.g., BW / 10) to eliminate steady state error
     // Ki = Kp * 2*pi * f_zero
@@ -71,13 +78,13 @@ void ctl_auto_tuning_neg_inv(inv_neg_ctrl_init_t* neg_init, const gfl_inv_ctrl_i
 
     // Plant Model: I = C * dv/dt (Capacitor dominates)
     // If no C (L filter), voltage control is invalid, but we calculate anyway.
-    parameter_gt C_val = (_gfl_init->grid_filter_C > 1e-9f) ? _gfl_init->grid_filter_C : 1e-5f; // prevent zero
+    parameter_gt C_val = (gfl_init->grid_filter_C > 1e-9f) ? gfl_init->grid_filter_C : 1e-5f; // prevent zero
 
     parameter_gt kp_v_si = CTL_PARAM_CONST_2PI * neg_voltage_bw * C_val;
 
     // Convert to P.U. (Note: Output is Current Ref, Input is Voltage)
     // Gain units: A/V. P.U. conversion factor is V_base / I_base.
-    neg_init->kp_voltage = kp_v_si * _gfl_init->v_base / _gfl_init->i_base;
+    neg_init->kp_voltage = kp_v_si * gfl_init->v_base / gfl_init->i_base;
 
     // Ki
     neg_init->ki_voltage = CTL_PARAM_CONST_2PI * (neg_voltage_bw / 5.0f);
@@ -86,7 +93,9 @@ void ctl_auto_tuning_neg_inv(inv_neg_ctrl_init_t* neg_init, const gfl_inv_ctrl_i
 }
 
 /**
- * @brief Update Negative Sequence Controller coefficients.
+ * @brief Apply negative-sequence filters, gains and limits before running the controller.
+ * @param[in,out] neg Negative-sequence controller state.
+ * @param[in] neg_init Negative-sequence filter, gains and output limits.
  */
 void ctl_update_neg_inv_coeff(inv_neg_ctrl_t* neg, const inv_neg_ctrl_init_t* neg_init)
 {
@@ -94,7 +103,7 @@ void ctl_update_neg_inv_coeff(inv_neg_ctrl_t* neg, const inv_neg_ctrl_init_t* ne
 
     gmp_ctl_assert(neg);
     gmp_ctl_assert(neg_init);
-    // _gfl_init is used here if we needed L/C again, but since neg_init already
+    // gfl_init is used here if we needed L/C again, but since neg_init already
     // contains the calculated Kp/Ki, we rely on neg_init.
 
     // 1. Init Separation Filters (Biquad LPF)
@@ -124,7 +133,9 @@ void ctl_update_neg_inv_coeff(inv_neg_ctrl_t* neg, const inv_neg_ctrl_init_t* ne
 }
 
 /**
- * @brief Initialize Negative Sequence Controller.
+ * @brief Initialize sequence extraction and negative-sequence current and voltage control.
+ * @param[in,out] neg Negative-sequence controller state.
+ * @param[in] neg_init Negative-sequence filter, gains and output limits.
  */
 void ctl_init_neg_inv(inv_neg_ctrl_t* neg, const inv_neg_ctrl_init_t* neg_init)
 {

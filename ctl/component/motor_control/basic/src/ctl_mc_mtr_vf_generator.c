@@ -1,7 +1,9 @@
 /**
- * @file ctl_motor_init.c
+ * @file ctl_mc_mtr_vf_generator.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief
+ * @brief Configure electrical angle ramps and open-loop voltage profiles.
+ * @details Public parameters and units are defined in vf_generator.h. Electrical angle uses turns
+ * (1.0 == 2*pi rad). The ramp advances once per control interrupt.
  * @version 0.1
  * @date 2024-09-30
  *
@@ -65,12 +67,6 @@ void ctl_set_slope_f_freq(
 
 /**
  * @brief Initializes the Constant Slope Frequency Controller (PU).
- * @param[out] ctrl Pointer to the ctl_slope_f_pu_controller object.
- * @param[in] frequency The initial target frequency in Hz.
- * @param[in] freq_slope The maximum rate of frequency change in Hz/s.
- * @param[in] rated_krpm The motor rated speed in krpm (Base value source).
- * @param[in] pole_pairs The motor pole pairs (Base value source).
- * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
  */
 void ctl_init_const_slope_f_pu_controller(ctl_slope_f_pu_controller* ctrl, parameter_gt frequency,
                                           parameter_gt freq_slope, parameter_gt rated_krpm, parameter_gt pole_pairs,
@@ -119,43 +115,32 @@ void ctl_init_const_slope_f_pu_controller(ctl_slope_f_pu_controller* ctrl, param
 
 // VF controller
 
-void ctl_init_const_vf_controller(
-    // controller object
-    ctl_const_vf_controller* ctrl,
-    // target frequency, Hz
-    parameter_gt frequency,
-    // frequency slope, Hz/s
-    parameter_gt freq_slope,
-    // voltage range
-    ctrl_gt voltage_bound,
-    // Voltage Frequency constant
-    // unit p.u./Hz, p.u.
-    ctrl_gt voltage_over_frequency, ctrl_gt voltage_bias,
-    // ISR frequency
-    parameter_gt isr_freq)
+void ctl_init_const_vf_controller(ctl_const_vf_controller* ctrl, parameter_gt isr_freq, parameter_gt frequency,
+                                  parameter_gt freq_slope, ctrl_gt voltage_bound, ctrl_gt voltage_over_frequency,
+                                  ctrl_gt voltage_bias)
 {
-    ctrl->enc.elec_position = 0;
-    ctrl->enc.position = 0;
+    gmp_ctl_assert(ctrl);
+    gmp_ctl_assert(isr_freq > CTL_PARAM_CONST_ZERO);
+    gmp_ctl_assert(freq_slope > CTL_PARAM_CONST_ZERO);
+    gmp_ctl_assert(voltage_bound > CTL_CTRL_CONST_ZERO);
 
-    // init ramp frequency is 0
+    ctrl->enc.elec_position = CTL_CTRL_CONST_ZERO;
+    ctrl->enc.position = CTL_CTRL_CONST_ZERO;
+    ctrl->enc.revolutions = 0;
     ctl_init_ramp_generator_via_freq(&ctrl->rg, isr_freq, 0, 1, 0);
 
-    ctrl->target_frequency = frequency / isr_freq;
-    ctrl->target_voltage = 0;
-
-#if !defined CTRL_GT_IS_FIXED
-    ctrl->v_over_f = real2ctrl(voltage_over_frequency * isr_freq);
-#elif defined CTRL_GT_IS_FLOAT
-    ctrl->v_over_f = real2ctrl(voltage_over_frequency * isr_freq / (2 ^ GLOBAL_Q));
-#else
-#error("The system does not specify ctrl_gt is float or fixed. You should define CTRL_GT_IS_FLOAT or CTRL_GT_IS_FIXED.")
-#endif // CTRL_GT_IS_XXX
+    // The ramp takes electrical turns per tick. Convert the V/Hz gain once in the parameter domain.
+    ctrl->target_frequency = param2ctrl(frequency / isr_freq);
+    ctrl->current_freq = CTL_CTRL_CONST_ZERO;
+    ctrl->freq_deadband = CTL_CTRL_CONST_ZERO;
+    ctrl->target_voltage = CTL_CTRL_CONST_ZERO;
+    ctrl->v_over_f = param2ctrl(ctrl2param(voltage_over_frequency) * isr_freq);
     ctrl->v_bias = voltage_bias;
 
-    ctl_init_slope_limiter(&ctrl->freq_slope, real2ctrl(freq_slope / isr_freq), -real2ctrl(freq_slope / isr_freq),
-                           isr_freq);
-
-    ctl_init_saturation(&ctrl->volt_sat, voltage_bound, -voltage_bound);
+    // The limiter divides this normalized rate per second by the sample frequency internally.
+    ctl_init_slope_limiter(&ctrl->freq_slope, freq_slope / isr_freq, -freq_slope / isr_freq, isr_freq);
+    ctl_init_saturation(&ctrl->volt_sat, -voltage_bound, voltage_bound);
+    ctrl->volt_sat.out = CTL_CTRL_CONST_ZERO;
 }
 
 // change target frequency

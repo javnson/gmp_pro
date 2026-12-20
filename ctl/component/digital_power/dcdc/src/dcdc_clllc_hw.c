@@ -2,6 +2,12 @@
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/component/digital_power/dcdc/clllc.h>
 
+/**
+ * @brief Apply the design ceiling to the requested CLLLC loop crossover.
+ * @param[in] requested Requested loop crossover frequency in Hz.
+ * @param[in] limit Upper bound on loop crossover in Hz.
+ * @return Requested frequency in Hz when positive and within the ceiling, otherwise the ceiling.
+ */
 static parameter_gt clllc_limit_fc(parameter_gt requested, parameter_gt limit)
 {
     if (requested <= 0.0f || requested > limit)

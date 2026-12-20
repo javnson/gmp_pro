@@ -16,20 +16,29 @@ extern "C"
 {
 #endif
 
-/** @brief Number of channels exported by every suite hardware scope. */
 #ifndef CTL_DSA_DL_SCOPE_CHANNELS
+/**
+ * @brief Maximum simultaneous channels in a scope sample tuple.
+ */
 #define CTL_DSA_DL_SCOPE_CHANNELS 4U
 #endif // CTL_DSA_DL_SCOPE_CHANNELS
 
-/** @brief Default capture depth when a project does not provide one. */
 #ifndef GMP_DL_SCOPE_DEPTH
+/**
+ * @brief Default sample capacity per channel.
+ */
 #define GMP_DL_SCOPE_DEPTH 100U
 #endif // GMP_DL_SCOPE_DEPTH
 
 /** @brief Default command allocated to the independent Scope service. */
 #define CTL_DSA_DL_SCOPE_DEFAULT_CMD 0x60U
 
-/** @brief Workspace elements required for published and pre-trigger storage. */
+/**
+ * @brief Size the published and pre-trigger storage together.
+ * @param[in] channels Number of simultaneous channels, from one through four.
+ * @param[in] depth Samples retained per channel in each half of the buffer.
+ * @return Required workspace size in ctrl_gt elements.
+ */
 #define CTL_DSA_DL_SCOPE_STORAGE_ELEMENTS(channels, depth) \
     (2UL * (uint32_t)(channels) * (uint32_t)(depth))
 
@@ -59,14 +68,14 @@ typedef struct
 
 /**
  * @brief Initialize a fixed four-channel DSA Data Link Scope.
- * @param scope Scope object to initialize.
- * @param dl Data Link object that owns the Scope command.
- * @param command Scope service command, normally 0x60.
- * @param name Stable English resource name; NULL selects "Control Scope".
- * @param buffer Published sample buffer with four times @p depth elements.
- * @param history Pre-trigger history buffer with four times @p depth elements.
- * @param depth Number of samples per channel; must be nonzero.
- * @param sample_rate_hz Sampling frequency in hertz; must be nonzero.
+ * @param[out] scope Scope object to initialize.
+ * @param[in,out] dl Data Link object that owns the Scope command.
+ * @param[in] command Scope service command, normally 0x60.
+ * @param[in] name Stable English resource name; NULL selects "Control Scope".
+ * @param[in,out] buffer Published sample buffer with four times @p depth elements.
+ * @param[in,out] history Pre-trigger history buffer with four times @p depth elements.
+ * @param[in] depth Number of samples per channel; must be nonzero.
+ * @param[in] sample_rate_hz Sampling frequency in hertz; must be nonzero.
  */
 void ctl_init_dsa_dl_scope(ctl_dsa_dl_scope_t* scope, gmp_datalink_t* dl,
                            uint16_t command, const char* name,
@@ -78,6 +87,14 @@ void ctl_init_dsa_dl_scope(ctl_dsa_dl_scope_t* scope, gmp_datalink_t* dl,
  * @details The first half becomes the published capture and the second half
  *          becomes private pre-trigger history. Initial trigger settings are
  *          rising edge, channel zero, level zero, 50% trigger position.
+ * @param[out] scope Data Link recorder and acquisition state.
+ * @param[in,out] dl Data Link instance that owns the service.
+ * @param[in] command Data Link command code assigned to the recorder.
+ * @param[in] name Human-readable resource name.
+ * @param[in,out] workspace Contiguous storage for published and pre-trigger samples.
+ * @param[in] workspace_elements Total ctrl_gt elements, a positive multiple of twice the channel count.
+ * @param[in] channels Number of synchronous channels, from one through four.
+ * @param[in] sample_rate_hz Sample rate before decimation in Hz.
  * @return Nonzero when the workspace and configuration are valid.
  */
 fast_gt ctl_init_dsa_dl_scope_workspace(
@@ -85,28 +102,42 @@ fast_gt ctl_init_dsa_dl_scope_workspace(
     const char* name, ctrl_gt* workspace, uint32_t workspace_elements,
     uint16_t channels, uint32_t sample_rate_hz);
 
-/** @brief Return the service descriptor appended to a Data Link. */
+/**
+ * @brief Return the service descriptor appended to a Data Link.
+ * @param[in,out] scope Data Link recorder and acquisition state.
+ * @return Address of the embedded facility, or a null pointer for a null scope.
+ */
 GMP_STATIC_INLINE gmp_dl_facility_t* ctl_dsa_dl_scope_facility(
     ctl_dsa_dl_scope_t* scope)
 {
     return (scope == NULL) ? NULL : &scope->service.facility;
 }
 
-/** @brief Process one array containing one through four channel samples. */
+/**
+ * @brief Process one array containing one through four channel samples.
+ * @param[in,out] scope Data Link recorder and acquisition state.
+ * @param[in] channels Array of simultaneous channel samples.
+ * @param[in] channel_count Number of supplied channel samples.
+ */
 void ctl_step_dsa_dl_scope(ctl_dsa_dl_scope_t* scope,
                            const ctrl_gt* channels, uint16_t channel_count);
 
-/** @brief Process one two-channel sample tuple. */
+/**
+ * @brief Process one two-channel sample tuple.
+ * @param[in,out] scope Data Link recorder and acquisition state.
+ * @param[in] channel_0 Synchronous sample for channel 0.
+ * @param[in] channel_1 Synchronous sample for channel 1.
+ */
 void ctl_step_dsa_dl_scope_2ch(ctl_dsa_dl_scope_t* scope,
                                ctrl_gt channel_0, ctrl_gt channel_1);
 
 /**
  * @brief Process one four-channel sample in the real-time interrupt.
- * @param scope Initialized scope object.
- * @param channel_0 First channel and default trigger source.
- * @param channel_1 Second channel.
- * @param channel_2 Third channel.
- * @param channel_3 Fourth channel.
+ * @param[in,out] scope Initialized scope object.
+ * @param[in] channel_0 First channel and default trigger source.
+ * @param[in] channel_1 Second channel.
+ * @param[in] channel_2 Third channel.
+ * @param[in] channel_3 Fourth channel.
  */
 void ctl_step_dsa_dl_scope_4ch(ctl_dsa_dl_scope_t* scope,
                                ctrl_gt channel_0, ctrl_gt channel_1,
@@ -114,7 +145,7 @@ void ctl_step_dsa_dl_scope_4ch(ctl_dsa_dl_scope_t* scope,
 
 /**
  * @brief Dispatch the current Data Link packet to the Scope service.
- * @param scope Initialized scope object.
+ * @param[in,out] scope Initialized scope object.
  * @return Nonzero when the Scope service handled the packet.
  */
 fast_gt ctl_dsa_dl_scope_rx_cb(ctl_dsa_dl_scope_t* scope);

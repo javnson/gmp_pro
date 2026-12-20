@@ -1,3 +1,8 @@
+/**
+ * @file pmsm_offline_id_sm.h
+ * @brief PMSM offline id sm control interface.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/component/intrinsic/basic/state_sequencer.h>
@@ -27,7 +32,7 @@ extern "C"
 
 /**
  * @brief State enumeration for the Stator Resistance (Rs) & Dead-Time (DT) sub-state machine.
- * * @details This state machine executes a nested loop sequence to identify Rs and Vcomp:
+ * @details This state machine executes a nested loop sequence to identify Rs and Vcomp:
  * Outer Loop: 6 electrical rotor positions (Angles).
  * Inner Loop: N discrete current levels (Steps).
  * * Execution Flow:
@@ -35,60 +40,60 @@ extern "C"
  */
 typedef enum _tag_pmsm_offline_id_rs_dt_sm
 {
-    /** * @brief 0: Idle / Bypassed.
-     * @details PWM is off or the module is skipped. Safe state. 
+    /** @brief 0: Idle / Bypassed.
+     * @details PWM is off or the module is skipped. Safe state.
      */
     PMSM_ID_RSDT_DISABLED = 0,
 
-    /** * @brief 1: Initialization.
+    /** @brief 1: Initialization.
      * @details Triggers the background loop to pre-calculate tick delays and current arrays.
-     * @note Debug: Resets `angle_idx` = 0, `step_idx` = 0, `tick_timer` = 0. 
+     * @note Debug: Resets `angle_idx` = 0, `step_idx` = 0, `tick_timer` = 0.
      */
     PMSM_ID_RSDT_INIT,
 
-    /** * @brief 2: Mechanical & Electrical Alignment.
-     * @details Forces the FOC static angle to `angle_pu_array[angle_idx]` and injects maximum 
+    /** @brief 2: Mechanical & Electrical Alignment.
+     * @details Forces the FOC static angle to `angle_pu_array[angle_idx]` and injects maximum
      * current to pull the rotor to the target position.
-     * @note Debug: `tick_timer` increments until it reaches `align_ticks` (derived from `cfg.align_time_s`). 
+     * @note Debug: `tick_timer` increments until it reaches `align_ticks` (derived from `cfg.align_time_s`).
      */
     PMSM_ID_RSDT_ALIGN_SETTLE,
 
-    /** * @brief 3: Step Current Transient Delay.
-     * @details Applies the specific target current `current_step_array[step_idx]` and waits for 
+    /** @brief 3: Step Current Transient Delay.
+     * @details Applies the specific target current `current_step_array[step_idx]` and waits for
      * the L/R inductive transient to fully decay into a steady DC state.
-     * @note Debug: `tick_timer` increments until it reaches `measure_delay_ticks` (derived from `cfg.measure_delay_s`). 
+     * @note Debug: `tick_timer` increments until it reaches `measure_delay_ticks` (derived from `cfg.measure_delay_s`).
      */
     PMSM_ID_RSDT_STEP_DELAY,
 
-    /** * @brief 4: Data Measurement & Accumulation.
+    /** @brief 4: Data Measurement & Accumulation.
      * @details Integrates voltage commands (`vdq_ref`) and actual currents (`idq0`) over a fixed number of ISR cycles.
-     * @note Debug: `tick_timer` increments until it reaches `cfg.measure_points`. 
+     * @note Debug: `tick_timer` increments until it reaches `cfg.measure_points`.
      * Variables `sum_u` and `sum_i` will actively accumulate during this state.
      */
     PMSM_ID_RSDT_MEASURE,
 
-    /** * @brief 5: Loop Evaluation & Routing.
-     * @details A 0-tick transient state. Evaluates if all steps for the current angle are done, 
+    /** @brief 5: Loop Evaluation & Routing.
+     * @details A 0-tick transient state. Evaluates if all steps for the current angle are done,
      * and if all 6 angles are completed.
-     * @note Debug: Watch `step_idx` and `angle_idx` increment here. Routes back to `STEP_DELAY`, 
+     * @note Debug: Watch `step_idx` and `angle_idx` increment here. Routes back to `STEP_DELAY`,
      * `ALIGN_SETTLE`, or moves forward to `CALCULATE`.
      */
     PMSM_ID_RSDT_STEP_EVALUATE,
 
-    /** * @brief 6: Least-Squares Calculation.
-     * @details Hands over execution to the background loop to perform linear regression on the 
+    /** @brief 6: Least-Squares Calculation.
+     * @details Hands over execution to the background loop to perform linear regression on the
      * accumulated Data Analyzer points. Output is safely clamped to 0V/0A.
      * @note Debug: Watch for `rs_mean` and `vcomp_mean` to be populated in the main context.
      */
     PMSM_ID_RSDT_CALCULATE,
 
-    /** * @brief 7: Identification Complete.
-     * @details Signals the master state machine that Rs and DT parameters have been successfully 
+    /** @brief 7: Identification Complete.
+     * @details Signals the master state machine that Rs and DT parameters have been successfully
      * updated in the global consultant structure. Output is disabled.
      */
     PMSM_ID_RSDT_COMPLETE,
 
-    /** * @brief 8: Fault / Exception.
+    /** @brief 8: Fault / Exception.
      * @details Entered upon over-current, timeout, or mathematical singularities during fitting.
      * Output is immediately disabled.
      */
@@ -137,10 +142,10 @@ typedef struct _tag_pmsm_offline_id_rs_dt
     // --- Identification Results ---
     parameter_gt rs_array[6];    /*!< Identified resistance (PU). */
     parameter_gt vcomp_array[6]; /*!< Identified dead-time voltage (PU). */
-    parameter_gt rs_mean;
-    parameter_gt rs_var;
-    parameter_gt vcomp_mean;
-    parameter_gt vcomp_var;
+    parameter_gt rs_mean; //!< Stator resistance mean.
+    parameter_gt rs_var; //!< Stator resistance var.
+    parameter_gt vcomp_mean; //!< Vcomp mean.
+    parameter_gt vcomp_var; //!< Vcomp var.
 
 } pmsm_offline_id_rs_dt_t;
 
@@ -158,34 +163,34 @@ typedef enum _tag_pmsm_offline_id_ld_lq_sm
                                             Reset step counters and clear Data Analyzer buffers. */
 
     PMSM_ID_LDQ_BIAS_SETTLE, /*!< 2: Apply DC Bias Current (Id_bias or Iq_bias) using PI controllers.
-                                            Wait for the L/R transient to settle. 
+                                            Wait for the L/R transient to settle.
                                             If testing unsaturated L (bias=0A), just wait for I=0. */
 
     PMSM_ID_LDQ_PULSE_MEASURE, /*!< 3: Open-loop Voltage Pulse Injection.
-                                            Suspend PI controllers. Inject a fixed voltage vector (e.g., U_test) 
+                                            Suspend PI controllers. Inject a fixed voltage vector (e.g., U_test)
                                             on the active axis for a VERY SHORT duration (e.g., 500us ~ 2ms).
                                             Trigger Data Analyzer to record high-speed current slope (di/dt). */
 
     PMSM_ID_LDQ_COOLDOWN, /*!< 4: Flux/Energy Reset.
-                                            Apply 0V (zero vector) or re-enable PI to drive current back to the 
-                                            bias level or 0A. Wait until current is fully discharged to prevent 
+                                            Apply 0V (zero vector) or re-enable PI to drive current back to the
+                                            bias level or 0A. Wait until current is fully discharged to prevent
                                             current runaway on the next pulse. */
 
     PMSM_ID_LDQ_STEP_EVALUATE, /*!< 5: Loop Controller.
                                             - If bias steps remain: Update bias current, go to BIAS_SETTLE.
-                                            - If axis is D and D is done: Switch to Q-axis (theta += 90 deg), 
+                                            - If axis is D and D is done: Switch to Q-axis (theta += 90 deg),
                                               reset steps, go to BIAS_SETTLE.
                                             - If both D and Q are mapped: Go to CALCULATE. */
 
-    PMSM_ID_LDQ_CALCULATE, /*!< 6: Trigger Math library. 
+    PMSM_ID_LDQ_CALCULATE, /*!< 6: Trigger Math library.
                                             Calculate L = (U_ref - Rs*I - V_comp) / (di/dt) for each point.
                                             Fit the L-I saturation polynomial curves for D and Q axes. */
 
     PMSM_ID_LDQ_COMPLETE, /*!< 7: Update the ctl_consultant_pu_pmsm_t structure.
                                             Signal the main state machine to proceed. */
 
-    PMSM_ID_LDQ_FAULT /*!< 8: Exception handling. Triggered by over-current during pulse, 
-                                            unintended rotor movement (if encoder detects delta_theta > threshold), 
+    PMSM_ID_LDQ_FAULT /*!< 8: Exception handling. Triggered by over-current during pulse,
+                                            unintended rotor movement (if encoder detects delta_theta > threshold),
                                             or DA timeout. */
 
 } pmsm_offline_id_ld_lq_sm_t;
@@ -250,9 +255,9 @@ typedef enum _tag_pmsm_offline_id_flux_sm
     /** @brief 0: Disabled/Bypass. Safe state. */
     PMSM_ID_FLUX_DISABLED = 0,
 
-    /** @brief 1: Initialization. 
-     * @details Pre-calculates step sizes and timing ticks in the background loop. 
-     * @note Debug: Resets `step_idx` = 0, `is_first_entry` = 1. 
+    /** @brief 1: Initialization.
+     * @details Pre-calculates step sizes and timing ticks in the background loop.
+     * @note Debug: Resets `step_idx` = 0, `is_first_entry` = 1.
      */
     PMSM_ID_FLUX_INIT,
 
@@ -339,33 +344,36 @@ typedef struct _tag_pmsm_offline_id_flux
 // ============================================================================
 
 #ifndef PMSM_ID_ENCODER_MAX_ANCHORS
+/**
+ * @brief PMSM ID ENCODER MAX ANCHORS.
+ */
 #define PMSM_ID_ENCODER_MAX_ANCHORS (32U)
 #endif
 
 /** @brief Encoder calibration sub-state machine. */
 typedef enum _tag_pmsm_offline_id_encoder_sm
 {
-    PMSM_ID_ENCODER_DISABLED = 0,
-    PMSM_ID_ENCODER_INIT,
-    PMSM_ID_ENCODER_NOISE_CHECK,
-    PMSM_ID_ENCODER_ALIGN_ZERO,
-    PMSM_ID_ENCODER_SWEEP,
-    PMSM_ID_ENCODER_ANCHOR_SETTLE,
-    PMSM_ID_ENCODER_CALCULATE,
-    PMSM_ID_ENCODER_COMPLETE,
-    PMSM_ID_ENCODER_FAULT
+    PMSM_ID_ENCODER_DISABLED = 0, //!< PMSM ID ENCODER DISABLED.
+    PMSM_ID_ENCODER_INIT, //!< PMSM ID ENCODER INIT.
+    PMSM_ID_ENCODER_NOISE_CHECK, //!< PMSM ID ENCODER NOISE CHECK.
+    PMSM_ID_ENCODER_ALIGN_ZERO, //!< PMSM ID ENCODER ALIGN ZERO.
+    PMSM_ID_ENCODER_SWEEP, //!< PMSM ID ENCODER SWEEP.
+    PMSM_ID_ENCODER_ANCHOR_SETTLE, //!< PMSM ID ENCODER ANCHOR SETTLE.
+    PMSM_ID_ENCODER_CALCULATE, //!< PMSM ID ENCODER CALCULATE.
+    PMSM_ID_ENCODER_COMPLETE, //!< PMSM ID ENCODER COMPLETE.
+    PMSM_ID_ENCODER_FAULT //!< PMSM ID ENCODER FAULT.
 } pmsm_offline_id_encoder_sm_t;
 
 /** @brief Diagnosed encoder failure reason. */
 typedef enum _tag_pmsm_offline_id_encoder_fault
 {
-    PMSM_ID_ENCODER_FAULT_NONE = 0,
-    PMSM_ID_ENCODER_FAULT_INVALID_CONFIG,
-    PMSM_ID_ENCODER_FAULT_RANDOM_JUMP,
-    PMSM_ID_ENCODER_FAULT_NO_MOTION,
-    PMSM_ID_ENCODER_FAULT_NONUNIFORM,
-    PMSM_ID_ENCODER_FAULT_ZERO_RETURN,
-    PMSM_ID_ENCODER_FAULT_TIMEOUT
+    PMSM_ID_ENCODER_FAULT_NONE = 0, //!< PMSM ID ENCODER FAULT NONE.
+    PMSM_ID_ENCODER_FAULT_INVALID_CONFIG, //!< PMSM ID ENCODER FAULT INVALID CONFIG.
+    PMSM_ID_ENCODER_FAULT_RANDOM_JUMP, //!< PMSM ID ENCODER FAULT RANDOM JUMP.
+    PMSM_ID_ENCODER_FAULT_NO_MOTION, //!< PMSM ID ENCODER FAULT NO MOTION.
+    PMSM_ID_ENCODER_FAULT_NONUNIFORM, //!< PMSM ID ENCODER FAULT NONUNIFORM.
+    PMSM_ID_ENCODER_FAULT_ZERO_RETURN, //!< PMSM ID ENCODER FAULT ZERO RETURN.
+    PMSM_ID_ENCODER_FAULT_TIMEOUT //!< PMSM ID ENCODER FAULT TIMEOUT.
 } pmsm_offline_id_encoder_fault_t;
 
 /** @brief User settings for sensored encoder calibration. */
@@ -387,31 +395,31 @@ typedef struct _tag_pmsm_oid_cfg_encoder
 /** @brief Runtime and result storage for sensored encoder calibration. */
 typedef struct _tag_pmsm_offline_id_encoder
 {
-    pmsm_offline_id_encoder_sm_t sm;
-    pmsm_offline_id_encoder_fault_t fault;
-    pmsm_oid_cfg_encoder_t cfg;
+    pmsm_offline_id_encoder_sm_t sm; //!< Sm.
+    pmsm_offline_id_encoder_fault_t fault; //!< Fault.
+    pmsm_oid_cfg_encoder_t cfg; //!< Cfg.
 
-    uint32_t noise_ticks;
-    uint32_t align_ticks;
-    uint32_t anchor_ticks;
-    uint32_t sweep_timeout_ticks;
-    uint32_t cycle_count;
-    uint32_t sweep_tick;
+    uint32_t noise_ticks; //!< Noise in control interrupts.
+    uint32_t align_ticks; //!< Align in control interrupts.
+    uint32_t anchor_ticks; //!< Anchor in control interrupts.
+    uint32_t sweep_timeout_ticks; //!< Sweep timeout in control interrupts.
+    uint32_t cycle_count; //!< Cycle count.
+    uint32_t sweep_tick; //!< Sweep tick.
 
-    ctrl_gt last_position_pu;
-    ctrl_gt first_anchor_pu;
-    ctrl_gt stationary_min_pu;
-    ctrl_gt stationary_max_pu;
-    ctrl_gt cycle_net_motion_pu;
-    ctrl_gt command_angle_pu;
-    ctrl_gt align_current_pu_ctrl;
-    ctrl_gt max_sample_jump_pu_ctrl;
-    ctrl_gt sweep_step_pu;
-    fast_gt cycle_ready;
+    ctrl_gt last_position_pu; //!< Last position in p.u.
+    ctrl_gt first_anchor_pu; //!< First anchor in p.u.
+    ctrl_gt stationary_min_pu; //!< Stationary minimum in p.u.
+    ctrl_gt stationary_max_pu; //!< Stationary maximum in p.u.
+    ctrl_gt cycle_net_motion_pu; //!< Cycle net motion in p.u.
+    ctrl_gt command_angle_pu; //!< Command angle in p.u.
+    ctrl_gt align_current_pu_ctrl; //!< Align current p.u. controller.
+    ctrl_gt max_sample_jump_pu_ctrl; //!< Maximum sample jump p.u. controller.
+    ctrl_gt sweep_step_pu; //!< Sweep step in p.u.
+    fast_gt cycle_ready; //!< Cycle ready.
 
-    parameter_gt cycle_motion_pu[PMSM_ID_ENCODER_MAX_ANCHORS];
-    parameter_gt encoder_offset_pu;
-    uint16_t identified_pole_pairs;
+    parameter_gt cycle_motion_pu[PMSM_ID_ENCODER_MAX_ANCHORS]; //!< Cycle motion in p.u.
+    parameter_gt encoder_offset_pu; //!< Electrical angle in turns, 1.0 == 2*pi rad.
+    uint16_t identified_pole_pairs; //!< Identified pole pairs.
 } pmsm_offline_id_encoder_t;
 
 // ============================================================================
@@ -424,16 +432,16 @@ typedef struct _tag_pmsm_offline_id_encoder
  */
 typedef enum _tag_pmsm_offline_id_mech_sm
 {
-    PMSM_ID_MECH_DISABLED = 0,
-    PMSM_ID_MECH_INIT,
-    PMSM_ID_MECH_ACCEL_TO_WINDOW,
-    PMSM_ID_MECH_ACCEL_RECORD,
-    PMSM_ID_MECH_ACCEL_TO_PWM_OFF,
-    PMSM_ID_MECH_COAST_TO_WINDOW,
-    PMSM_ID_MECH_COAST_RECORD,
-    PMSM_ID_MECH_CALCULATE,
-    PMSM_ID_MECH_COMPLETE,
-    PMSM_ID_MECH_FAULT
+    PMSM_ID_MECH_DISABLED = 0, //!< PMSM ID MECH DISABLED.
+    PMSM_ID_MECH_INIT, //!< PMSM ID MECH INIT.
+    PMSM_ID_MECH_ACCEL_TO_WINDOW, //!< PMSM ID MECH ACCEL TO WINDOW.
+    PMSM_ID_MECH_ACCEL_RECORD, //!< PMSM ID MECH ACCEL RECORD.
+    PMSM_ID_MECH_ACCEL_TO_PWM_OFF, //!< PMSM ID MECH ACCEL TO PWM OFF.
+    PMSM_ID_MECH_COAST_TO_WINDOW, //!< PMSM ID MECH COAST TO WINDOW.
+    PMSM_ID_MECH_COAST_RECORD, //!< PMSM ID MECH COAST RECORD.
+    PMSM_ID_MECH_CALCULATE, //!< PMSM ID MECH CALCULATE.
+    PMSM_ID_MECH_COMPLETE, //!< PMSM ID MECH COMPLETE.
+    PMSM_ID_MECH_FAULT //!< PMSM ID MECH FAULT.
 
 } pmsm_offline_id_mech_sm_t;
 
@@ -461,22 +469,22 @@ typedef struct _tag_pmsm_offline_id_mech
     pmsm_offline_id_mech_sm_t sm; /*!< Sub-SM: Current state of Mechanical identification. */
     pmsm_oid_cfg_mech_t cfg;      /*!< Configuration specific to this module. */
 
-    uint32_t timeout_ticks;
-    uint32_t elapsed_ticks;
+    uint32_t timeout_ticks; //!< Timeout in control interrupts.
+    uint32_t elapsed_ticks; //!< Elapsed in control interrupts.
 
     uint32_t da_idx_accel_start; /*!< DA start index for acceleration phase. */
     uint32_t da_idx_accel_end;   /*!< DA end index for acceleration phase. */
     uint32_t da_idx_decel_start; /*!< DA start index for deceleration phase. */
     uint32_t da_idx_decel_end;   /*!< DA end index for deceleration phase. */
 
-    parameter_gt accel_slope;
-    parameter_gt accel_intercept;
-    parameter_gt accel_r2;
-    parameter_gt coast_slope;
-    parameter_gt coast_intercept;
-    parameter_gt coast_r2;
-    parameter_gt average_accel_iq_pu;
-    parameter_gt load_torque_Nm;
+    parameter_gt accel_slope; //!< Accel slope.
+    parameter_gt accel_intercept; //!< Accel intercept.
+    parameter_gt accel_r2; //!< Accel r2.
+    parameter_gt coast_slope; //!< Coast slope.
+    parameter_gt coast_intercept; //!< Coast intercept.
+    parameter_gt coast_r2; //!< Coast r2.
+    parameter_gt average_accel_iq_pu; //!< Average accel IQ in p.u.
+    parameter_gt load_torque_Nm; //!< Load torque Nm.
 
 } pmsm_offline_id_mech_t;
 
@@ -493,7 +501,7 @@ typedef enum _tag_pmsm_offline_id_sm
     PMSM_OFFLINE_ID_DISABLED = 0, /*!< 0: Idle. PWM is OFF. Identification system is inactive. */
 
     // --- Phase 0: Manual Verification & Readiness ---
-    PMSM_OFFLINE_ID_TEST_RUN, /*!< 1: Test Run Mode. User manually drives motor in I/F mode. 
+    PMSM_OFFLINE_ID_TEST_RUN, /*!< 1: Test Run Mode. User manually drives motor in I/F mode.
                                            Purpose: Verify phase sequence, current sensor integrity, etc. */
 
     PMSM_OFFLINE_ID_READY, /*!< 2: Ready State. Acts as the staging ground for the automated sequence.
@@ -555,7 +563,7 @@ typedef struct _tag_ctl_pmsm_offline_id_init
     parameter_gt i_base; /*!< Base Phase Current Peak (A). */
     parameter_gt w_base; /*!< Base Electrical Angular Velocity (rad/s). */
 
-    pmsm_oid_cfg_basic_t cfg_basic;
+    pmsm_oid_cfg_basic_t cfg_basic; //!< Cfg basic.
 
     // --- Identification Stage Configurations ---
     pmsm_oid_cfg_rs_dt_t cfg_rs_dt; /*!< Config: Resistance & Dead-time. */
@@ -683,8 +691,20 @@ void ctl_step_oid_flux_isr(ctl_pmsm_offline_id_t* ctx);
  */
 void ctl_loop_oid_flux(ctl_pmsm_offline_id_t* ctx);
 
+/**
+ * @brief Initialize the encoder identification state for the offline motor identification sequence.
+ * @param[out] ctx PMSM offline id instance.
+ */
 void ctl_init_oid_encoder(ctl_pmsm_offline_id_t* ctx);
+/**
+ * @brief Advance the oid encoder isr once per update.
+ * @param[in,out] ctx PMSM offline id instance.
+ */
 void ctl_step_oid_encoder_isr(ctl_pmsm_offline_id_t* ctx);
+/**
+ * @brief Loop oid encoder.
+ * @param[in,out] ctx PMSM offline id instance.
+ */
 void ctl_loop_oid_encoder(ctl_pmsm_offline_id_t* ctx);
 
 //
@@ -729,10 +749,10 @@ void ctl_loop_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx);
 
 /**
  * @brief Initializes the complete PMSM Offline Identification Master State Machine.
- * @param[out] ctx          Pointer to the master offline ID context.
- * @param[in]  init_cfg     Pointer to the configuration "checkup form".
- * @param[in]  dsa_buffer   Pointer to the memory pool for the DSA Scope.
- * @param[in]  dsa_capacity Total capacity of the DSA Scope memory buffer.
+ * @param[out] ctx Pointer to the master offline ID context.
+ * @param[in] init_cfg Pointer to the configuration "checkup form".
+ * @param[in] dsa_buffer Pointer to the memory pool for the DSA Scope.
+ * @param[in] dsa_capacity Total capacity of the DSA Scope memory buffer.
  */
 void ctl_init_pmsm_offline_id_sm(ctl_pmsm_offline_id_t* ctx, const ctl_pmsm_offline_id_init_t* init_cfg,
                                  ctrl_gt* dsa_buffer, uint32_t dsa_capacity);
@@ -767,23 +787,23 @@ typedef enum _tag_pmsm_id_foc_state
 /**
  * @brief Routes the FOC core's angle input to a specific internal/external source.
  * @param[in,out] ctx Pointer to the master offline ID context.
- * @param[in]     src The target angle source enum.
+ * @param[in] src The target angle source enum.
  */
 void ctl_id_route_foc_angle(ctl_pmsm_offline_id_t* ctx, pmsm_oid_angle_src_e src);
 
 /**
  * @brief Configures the operating state of the external FOC core.
- * @details Safely switches the FOC core between open-loop voltage injection and 
- * closed-loop current regulation. Automatically disables advanced features like 
+ * @details Safely switches the FOC core between open-loop voltage injection and
+ * closed-loop current regulation. Automatically disables advanced features like
  * cross-coupling decoupling and feedforward to ensure pure fundamental responses during ID.
- * @param[in,out] ctx   Pointer to the master offline ID context.
- * @param[in]     state The target FOC operating state (Open-loop or Closed-loop).
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] state The target FOC operating state (Open-loop or Closed-loop).
  */
 void ctl_id_set_foc_state(ctl_pmsm_offline_id_t* ctx, pmsm_id_foc_state_e state);
 
 /**
  * @brief Retrieves the measured actual current (Id or Iq) from the FOC core.
- * @param[in] ctx   Pointer to the master offline ID context.
+ * @param[in] ctx Pointer to the master offline ID context.
  * @param[in] index 0 for D-axis current (Id), 1 for Q-axis current (Iq).
  * @return ctrl_gt  The measured current in PU.
  */
@@ -792,7 +812,7 @@ ctrl_gt ctl_id_get_idq(ctl_pmsm_offline_id_t* ctx, fast_gt index);
 /**
  * @brief Retrieves the applied voltage reference (Vd or Vq) from the FOC core.
  * @details In closed-loop, this is the PI output. In open-loop, this is the injected voltage.
- * @param[in] ctx   Pointer to the master offline ID context.
+ * @param[in] ctx Pointer to the master offline ID context.
  * @param[in] index 0 for D-axis voltage (Vd), 1 for Q-axis voltage (Vq).
  * @return ctrl_gt  The applied voltage reference in PU.
  */
@@ -800,16 +820,16 @@ ctrl_gt ctl_id_get_vdq(ctl_pmsm_offline_id_t* ctx, fast_gt index);
 
 /**
  * @brief Retrieves the measured DC bus voltage from the FOC core.
- * @param[in] ctx  Pointer to the master offline ID context.
+ * @param[in] ctx Pointer to the master offline ID context.
  * @return ctrl_gt The DC bus voltage in PU.
  */
 ctrl_gt ctl_id_get_udc(ctl_pmsm_offline_id_t* ctx);
 
 /**
  * @brief Retrieves the current electrical speed from the FOC core's position interface.
- * @details Depending on the active angle routing (V/F, SMO, or Encoder), 
+ * @details Depending on the active angle routing (V/F, SMO, or Encoder),
  * this returns the synchronized speed of that specific source.
- * @param[in] ctx  Pointer to the master offline ID context.
+ * @param[in] ctx Pointer to the master offline ID context.
  * @return ctrl_gt The electrical speed in PU.
  */
 ctrl_gt ctl_id_get_speed(ctl_pmsm_offline_id_t* ctx);
@@ -822,10 +842,19 @@ ctrl_gt ctl_id_get_speed(ctl_pmsm_offline_id_t* ctx);
  */
 void ctl_id_disable_output(ctl_pmsm_offline_id_t* ctx);
 
-/** @brief Enables or physically disables the PWM bridge for coast testing. */
+/**
+ * @brief Enables or physically disables the PWM bridge for coast testing.
+ * @param[in,out] ctx PMSM offline id instance.
+ * @param[in] enable Nonzero enables the requested function.
+ */
 void ctl_id_set_pwm_output(ctl_pmsm_offline_id_t* ctx, fast_gt enable);
 
-/** @brief Commits measured pole pairs and mechanical encoder offset to the host encoder. */
+/**
+ * @brief Commits measured pole pairs and mechanical encoder offset to the host encoder.
+ * @param[in,out] ctx PMSM offline id instance.
+ * @param[in] pole_pairs Number of motor pole pairs.
+ * @param[in] encoder_offset_pu Electrical angle in turns, 1.0 == 2*pi rad.
+ */
 void ctl_id_commit_encoder_calibration(ctl_pmsm_offline_id_t* ctx, uint16_t pole_pairs,
                                        ctrl_gt encoder_offset_pu);
 
@@ -833,9 +862,9 @@ void ctl_id_commit_encoder_calibration(ctl_pmsm_offline_id_t* ctx, uint16_t pole
  * @brief Applies a constant closed-loop DC current vector.
  * @details Re-enables the FOC PI controllers if they were disabled, and tracks the target Id/Iq.
  * Exclusively used in Rs, Encoder Alignment, and steady-state dragging (Flux/Mech).
- * @param[in,out] ctx   Pointer to the master offline ID context.
- * @param[in]     id_pu D-axis current reference in PU.
- * @param[in]     iq_pu Q-axis current reference in PU.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] id_pu D-axis current reference in PU.
+ * @param[in] iq_pu Q-axis current reference in PU.
  */
 void ctl_id_apply_dc_current(ctl_pmsm_offline_id_t* ctx, ctrl_gt id_pu, ctrl_gt iq_pu);
 
@@ -843,15 +872,15 @@ void ctl_id_apply_dc_current(ctl_pmsm_offline_id_t* ctx, ctrl_gt id_pu, ctrl_gt 
  * @brief Applies an open-loop voltage pulse.
  * @details Disables the FOC PI controllers and directly injects raw Vd/Vq voltages.
  * Exclusively used for high-frequency pulse injection during Ld/Lq measurement.
- * @param[in,out] ctx   Pointer to the master offline ID context.
- * @param[in]     vd_pu D-axis voltage reference in PU.
- * @param[in]     vq_pu Q-axis voltage reference in PU.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] vd_pu D-axis voltage reference in PU.
+ * @param[in] vq_pu Q-axis voltage reference in PU.
  */
 void ctl_id_apply_voltage_pulse(ctl_pmsm_offline_id_t* ctx, ctrl_gt vd_pu, ctrl_gt vq_pu);
 
 /**
  * @brief Safely disables the Offline Identification process.
- * @details Immediately turns off the FOC PWM outputs and forces the master state 
+ * @details Immediately turns off the FOC PWM outputs and forces the master state
  * machine into the DISABLED state. Can be used as a soft E-Stop.
  * @param[in,out] ctx Pointer to the master offline ID context.
  */
@@ -862,8 +891,8 @@ void ctl_disable_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx);
 /**
  * @brief Sets a fixed electrical angle for static tests (Rs, DT, Ld/Lq).
  * @note Automatically routes the FOC angle to the static source.
- * @param[in,out] ctx      Pointer to the master offline ID context.
- * @param[in]     angle_pu The fixed electrical angle in per-unit [0.0, 1.0).
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] angle_pu The fixed electrical angle in per-unit [0.0, 1.0).
  */
 GMP_STATIC_INLINE void ctl_id_set_static_angle(ctl_pmsm_offline_id_t* ctx, ctrl_gt angle_pu)
 {
@@ -873,15 +902,15 @@ GMP_STATIC_INLINE void ctl_id_set_static_angle(ctl_pmsm_offline_id_t* ctx, ctrl_
 
 /**
  * @brief Sets the target speed for the V/F slope generator.
- * @param[in,out] ctx             Pointer to the master offline ID context.
- * @param[in]     target_speed_pu The target electrical speed in PU.
+ * @param[in,out] ctx Pointer to the master offline ID context.
+ * @param[in] target_speed_pu The target electrical speed in PU.
  */
 GMP_STATIC_INLINE void ctl_id_set_vf_target_speed(ctl_pmsm_offline_id_t* ctx, ctrl_gt target_speed_pu)
 {
     ctx->vf_gen.target_freq_pu = target_speed_pu;
 }
 
-/**
+/*
  * @brief Steps the V/F generator and routes its output to the FOC.
  * @details Must be called in the ISR during Flux I/F dragging.
  * @param[in,out] ctx Pointer to the master offline ID context.
@@ -969,7 +998,7 @@ static void ctl_oid_init_target_state(ctl_pmsm_offline_id_t* ctx)
 
 /**
  * @brief Enables the Offline Identification process.
- * @details Commands the state machine to transition from READY to the first 
+ * @details Commands the state machine to transition from READY to the first
  * active test stage (PREPARE or otherwise). If the system is not in READY, this is ignored.
  * @param[in,out] ctx Pointer to the master offline ID context.
  */
@@ -1011,7 +1040,12 @@ GMP_STATIC_INLINE void ctl_clear_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
     ctx->sm = PMSM_OFFLINE_ID_READY;
 }
 
-// Convert ISR to second.
+/**
+ * @brief Convert a time interval into whole interrupt ticks.
+ * @param[in] sec Nonnegative duration in seconds.
+ * @param[in] freq Interrupt frequency in Hz.
+ * @return Tick count truncated toward zero.
+ */
 #define SEC_TO_TICKS(sec, freq) ((uint32_t)((sec) * (freq)))
 
 #ifdef __cplusplus

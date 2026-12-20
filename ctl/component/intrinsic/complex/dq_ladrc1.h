@@ -25,6 +25,9 @@ extern "C"
  * @{
  */
 
+/**
+ * @brief DQ LADRC1 data and operating state.
+ */
 typedef struct _tag_ctl_dq_ladrc1_t
 {
     ctl_ladrc1_t axis[2]; //!< Independent d-axis and q-axis LADRC controllers.
@@ -46,12 +49,21 @@ typedef struct _tag_ctl_dq_ladrc1_t
  * @brief Initializes a d-q first-order LADRC controller.
  * @details Feedforward and circular limiting default to disabled. Rectangular
  * limiting defaults to enabled with +/-1 limits on both axes.
+ * @param[out] dq DQ LADRC1 instance.
+ * @param[in] b0_d Nominal axis plant gain.
+ * @param[in] fc_d Axis controller bandwidth in Hz.
+ * @param[in] fo_d Axis observer bandwidth in Hz.
+ * @param[in] b0_q Nominal axis plant gain.
+ * @param[in] fc_q Axis controller bandwidth in Hz.
+ * @param[in] fo_q Axis observer bandwidth in Hz.
+ * @param[in] fs Control update rate in Hz.
  */
 void ctl_init_dq_ladrc1(ctl_dq_ladrc1_t* dq, parameter_gt b0_d, parameter_gt fc_d, parameter_gt fo_d,
                         parameter_gt b0_q, parameter_gt fc_q, parameter_gt fo_q, parameter_gt fs);
 
 /**
  * @brief Clears observer states and intermediate outputs without changing parameters.
+ * @param[in,out] dq DQ LADRC1 instance.
  */
 GMP_STATIC_INLINE void ctl_clear_dq_ladrc1(ctl_dq_ladrc1_t* dq)
 {
@@ -68,6 +80,11 @@ GMP_STATIC_INLINE void ctl_clear_dq_ladrc1(ctl_dq_ladrc1_t* dq)
  * circular limiting, optional rectangular limiting, and observer input
  * back-calculation. The observer receives the complete command actually applied
  * to the plant, including feedforward.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] target Vector2 interface for target.
+ * @param[in] feedback Vector2 interface for feedback.
+ * @param[in] feedforward Additive d-q command in the same units as the controller output.
+ * @param[out] output Destination for the calculated output.
  */
 GMP_STATIC_INLINE void ctl_step_dq_ladrc1(ctl_dq_ladrc1_t* dq, const ctl_vector2_t* target,
                                           const ctl_vector2_t* feedback,
@@ -112,18 +129,34 @@ GMP_STATIC_INLINE void ctl_step_dq_ladrc1(ctl_dq_ladrc1_t* dq, const ctl_vector2
         ctl_vector2_copy(output, &dq->out);
 }
 
+/**
+ * @brief Set the DQ LADRC1 circle limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] radius Allowed d-q vector magnitude in p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq, ctrl_gt radius)
 {
     gmp_ctl_assert(radius >= CTL_CTRL_CONST_ZERO);
     dq->circle_limit_sq = ctl_mul(radius, radius);
 }
 
+/**
+ * @brief Set the squared radius of the d-q voltage limit without a square root.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] radius_sq Squared d-q magnitude limit in squared p.u.
+ */
 GMP_STATIC_INLINE void ctl_set_dq_ladrc1_circle_limit_sq(ctl_dq_ladrc1_t* dq, ctrl_gt radius_sq)
 {
     gmp_ctl_assert(radius_sq >= CTL_CTRL_CONST_ZERO);
     dq->circle_limit_sq = radius_sq;
 }
 
+/**
+ * @brief Set the DQ LADRC1 rect limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ * @param[in] limit_max Upper clamp in output units.
+ * @param[in] limit_min Lower clamp in output units.
+ */
 GMP_STATIC_INLINE void ctl_set_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq, const ctl_vector2_t* limit_max,
                                                     const ctl_vector2_t* limit_min)
 {
@@ -135,26 +168,50 @@ GMP_STATIC_INLINE void ctl_set_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq, const c
     ctl_vector2_copy(&dq->rect_limit_min, limit_min);
 }
 
+/**
+ * @brief Enable the DQ LADRC1 feedforward.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_dq_ladrc1_feedforward(ctl_dq_ladrc1_t* dq)
 {
     dq->flag_enable_feedforward = 1;
 }
+/**
+ * @brief Disable the DQ LADRC1 feedforward.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_dq_ladrc1_feedforward(ctl_dq_ladrc1_t* dq)
 {
     dq->flag_enable_feedforward = 0;
 }
+/**
+ * @brief Enable the DQ LADRC1 circle limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq)
 {
     dq->flag_enable_circle_limit = 1;
 }
+/**
+ * @brief Disable the DQ LADRC1 circle limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq)
 {
     dq->flag_enable_circle_limit = 0;
 }
+/**
+ * @brief Enable the DQ LADRC1 rect limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
 GMP_STATIC_INLINE void ctl_enable_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq)
 {
     dq->flag_enable_rect_limit = 1;
 }
+/**
+ * @brief Disable the DQ LADRC1 rect limit.
+ * @param[in,out] dq DQ LADRC1 instance.
+ */
 GMP_STATIC_INLINE void ctl_disable_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq)
 {
     dq->flag_enable_rect_limit = 0;

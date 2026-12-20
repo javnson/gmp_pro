@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_lut_fw.c
+ * @brief Mc LUT fw implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -5,8 +10,8 @@
 
 /**
  * @brief Auto-tunes the LUT FW parameters.
- * * @details 
- * Unlike the fixed-alpha module, the base angle is provided by the LUT. 
+ * @details
+ * Unlike the fixed-alpha module, the base angle is provided by the LUT.
  * The tuning here focuses on the Series PI controller:
  * @f[ K_p = \frac{\omega_c}{G_{plant}}, \quad K_i = \frac{1}{T_i} \approx \omega_{zero} @f]
  * The maximum compensation angle is set heuristically, typically 0.2 PU (72 deg),
@@ -29,6 +34,9 @@ void ctl_autotuning_lut_fw_distributor(ctl_lut_fw_distributor_init_t* init)
     init->ki_fw = 20.0f;
 }
 
+/**
+ * @brief Initialize the LUT fw distributor.
+ */
 void ctl_init_lut_fw_distributor(ctl_lut_fw_distributor_t* dist, const ctl_lut_fw_distributor_init_t* init)
 {
     // Calculate PU Voltage Limit

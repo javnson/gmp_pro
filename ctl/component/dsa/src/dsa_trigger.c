@@ -1,3 +1,8 @@
+/**
+ * @file dsa_trigger.c
+ * @brief Initialize triggered acquisition and sine measurements using the sample clock.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
@@ -22,6 +27,10 @@ void ctl_init_dsa_logger(ctl_dsa_logger_t* logger, ctrl_gt* mem_pool, uint32_t c
     logger->current_position = 0;
 }
 
+/**
+ * @brief Clear the write position, trigger history and divider before waiting for a new event.
+ * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
+ */
 void ctl_arm_dsa_logger(ctl_dsa_logger_t* logger)
 {
     logger->current_position = 0;
@@ -67,7 +76,7 @@ void ctl_arm_dsa_logger(ctl_dsa_logger_t* logger)
 
 //////////////////////////////////////////////////////////////////////////
 // Sine analyzer module
-// 
+//
 
 #include <ctl/component/dsa/sine_analyzer.h>
 
@@ -95,7 +104,3 @@ void ctl_init_sine_analyzer(
     sine->inv_index = 1;
     sine->inv_index_sqrt = 1;
 }
-
-
-
-

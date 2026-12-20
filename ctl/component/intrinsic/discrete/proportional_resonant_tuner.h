@@ -1,11 +1,11 @@
 /**
  * @file proportional_resonant_tuner.h
  * @brief Non-Intrusive Runtime Parametric Tuning Companions Framework SDK.
- * @details Establishes shadow-register bridge nodes for both ideal and quasi-resonant 
+ * @details Establishes shadow-register bridge nodes for both ideal and quasi-resonant
  * blocks to support asynchronous background tuning compiles without disrupting active loops.
  * @version 0.2
  * @date 2026-06-09
- * * @copyright Copyright GMP(c) 2026
+ * @copyright Copyright GMP(c) 2026
  */
 
 #ifndef PROPORTIONAL_RESONANT_TUNER_H
@@ -51,14 +51,14 @@ typedef struct _tag_ctl_resonant_tuner
 /**
  * @brief Compiles physical parameters inside the ideal R tuner into staging digital shadow coefficients.
  * @details Performs background algebraic discretization without affecting the running loop.
- * * @param[in,out] tuner Pointer to the background pure resonant tuner companion instance.
+ * @param[in,out] tuner Pointer to the background pure resonant tuner companion instance.
  * @param[in] fs Control loop execution sampling frequency (Hz).
  */
 void ctl_tune_resonant_compile(ctl_resonant_tuner_t* tuner, parameter_gt fs);
 
 /**
  * @brief Inputs new physical objectives into the ideal R tuner workspace and triggers automatic compilation.
- * * @param[out] tuner Pointer to the background pure resonant tuner companion instance.
+ * @param[out] tuner Pointer to the background pure resonant tuner companion instance.
  * @param[in] kr Target resonant gain.
  * @param[in] freq_resonant Target resonant center frequency (Hz).
  * @param[in] fs Control loop execution sampling frequency (Hz).
@@ -68,7 +68,7 @@ void ctl_tune_resonant(ctl_resonant_tuner_t* tuner, parameter_gt kr, parameter_g
 /**
  * @brief Decodes an active running ideal R controller back into user-friendly fields to initialize the tuner.
  * @note Designed for hot-plugging diagnostic toolsets to sync parameters smoothly.
- * * @param[out] tuner Pointer to the background pure resonant tuner companion instance to be backward initialized.
+ * @param[out] tuner Pointer to the background pure resonant tuner companion instance to be backward initialized.
  * @param[in] active_ctrl Pointer to the currently running unmodified execution pure resonant controller.
  * @param[in] fs Control loop execution sampling frequency (Hz).
  */
@@ -77,7 +77,7 @@ void ctl_init_resonant_tuner_from_ctrl(ctl_resonant_tuner_t* tuner, const resona
 
 /**
  * @brief Joint initialization routine configuring both the ideal R controller core and tuner companion simultaneously.
- * * @param[out] r Pointer to the running pure resonant controller core instance.
+ * @param[out] r Pointer to the running pure resonant controller core instance.
  * @param[out] tuner Pointer to the companion pure resonant tuner manager instance.
  * @param[in] kr Initial resonant gain.
  * @param[in] freq_resonant Initial resonant center frequency (Hz).

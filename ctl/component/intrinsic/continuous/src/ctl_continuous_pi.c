@@ -1,3 +1,8 @@
+/**
+ * @file ctl_continuous_pi.c
+ * @brief Continuous PI implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 

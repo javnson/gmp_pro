@@ -1,5 +1,5 @@
 /**
- * @file consultant_inverter.h
+ * @file inverter_consultant.h
  * @brief Implements the Inverter (Power Converter) physical model.
  *
  * @version 1.0
@@ -24,7 +24,7 @@ extern "C"
  * @defgroup CONSULTANT_INVERTER Inverter Model Consultant
  * @brief Manages the physical capabilities and limits of the power converter.
  * @details Provides the actual voltage limits based on real-time DC bus measurements,
- * switching frequency characteristics, and hardware current limits. Crucial for 
+ * switching frequency characteristics, and hardware current limits. Crucial for
  * anti-windup clamping and dead-time compensation.
  * @{
  */
@@ -63,22 +63,22 @@ typedef struct _tag_consultant_inverter
 /**
  * @brief Initializes the Inverter model and validates hardware limits.
  * @param[out] inv Pointer to the Inverter consultant instance.
- * @param[in]  v_bus_nom Nominal DC bus voltage (V).
- * @param[in]  i_max_peak Maximum allowed peak current (A).
- * @param[in]  f_pwm PWM switching frequency (Hz).
- * @param[in]  f_ctrl Control loop execution frequency (Hz).
- * @param[in]  dt_sec Hardware dead-time (seconds).
- * @param[in]  m_max Max modulation index (e.g., 0.57735f for linear SVPWM).
+ * @param[in] v_bus_nom Nominal DC bus voltage (V).
+ * @param[in] i_max_peak Maximum allowed peak current (A).
+ * @param[in] f_pwm PWM switching frequency (Hz).
+ * @param[in] f_ctrl Control loop execution frequency (Hz).
+ * @param[in] dt_sec Hardware dead-time (seconds).
+ * @param[in] m_max Max modulation index (e.g., 0.57735f for linear SVPWM).
  */
 void ctl_consultant_inverter_init(ctl_consultant_inverter_t* inv, parameter_gt v_bus_nom, parameter_gt i_max_peak,
                                   parameter_gt f_pwm, parameter_gt f_ctrl, parameter_gt dt_sec, parameter_gt m_max);
 
 /**
  * @brief Dynamically updates the actual DC bus voltage and recalculates output limits.
- * @details Must be called periodically (e.g., in a background task or at the start 
+ * @details Must be called periodically (e.g., in a background task or at the start
  * of the ISR) if the DC bus is fluctuating.
  * @param[in,out] inv Pointer to the Inverter consultant instance.
- * @param[in]     measured_v_bus The real-time ADC measurement of the DC bus (V).
+ * @param[in] measured_v_bus The real-time ADC measurement of the DC bus (V).
  */
 GMP_STATIC_INLINE void ctl_consultant_inverter_update_vbus(ctl_consultant_inverter_t* inv, parameter_gt measured_v_bus)
 {

@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from framework_registry import RegistrySelectionError, resolve_selected_modules
+from framework_registry import FLOAT_CONFIG, RegistrySelectionError, portable_float, resolve_selected_modules
 
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".s", ".S"}
@@ -132,7 +132,17 @@ def _collect_registered_include_dirs(
 
     sync_mode = config.get("sync_mode", "all")
     if sync_mode in {"all", "inc_only"}:
-        for raw_path in config.get("local_include_dirs", ["gmp_inc"]):
+        has_variants = any(
+            (root == "ctl" and name.startswith("component_f|"))
+            or (root == "cctl" and name.startswith("ctl_component|"))
+            for root, name in selected_modules
+        )
+        if has_variants and not config.get("emit_external_include_paths", True):
+            include_dirs.clear()
+        local_dirs = list(config.get("local_include_dirs", ["gmp_inc"]))
+        if portable_float(selected_modules):
+            local_dirs.append("gmp_inc/ctl/component_f")
+        for raw_path in local_dirs:
             candidate = manager_dir / str(raw_path)
             if candidate.is_dir():
                 include_dirs.add(candidate.resolve().as_posix())
@@ -171,13 +181,10 @@ def _render_include_path(
         return absolute.as_posix()
 
 
-def _collect_cmake_libraries(manager_dir: Path) -> list[str]:
-    """Collect CMake link libraries declared by the selected GMP modules."""
+def _target_requirements(manager_dir: Path):
+    """Collect link libraries, selected implementations and source requirements."""
     config_path = manager_dir / "gmp_framework_config.json"
     dictionary_path = Path(__file__).resolve().with_name("gmp_framework_dic.json")
-    if not config_path.is_file() or not dictionary_path.is_file():
-        return []
-
     config = json.loads(config_path.read_text(encoding="utf-8-sig"))
     dictionary = json.loads(dictionary_path.read_text(encoding="utf-8-sig"))
     libraries: set[str] = set()
@@ -185,10 +192,12 @@ def _collect_cmake_libraries(manager_dir: Path) -> list[str]:
         selected_modules = resolve_selected_modules(dictionary, config)
     except RegistrySelectionError as error:
         raise ValueError(f"Cannot resolve Facility dependencies: {error}") from error
+    requires_sources = False
     for root_name, module_name in selected_modules:
         module = dictionary["modules"][root_name][module_name]
         libraries.update(module.get("cmake_libraries", []))
-    return sorted(libraries)
+        requires_sources |= bool(module.get("src_patterns"))
+    return sorted(libraries), selected_modules, requires_sources
 
 
 def generate_cmake(workspace: Path, output: Path | None = None) -> Path:
@@ -200,7 +209,14 @@ def generate_cmake(workspace: Path, output: Path | None = None) -> Path:
 
     gmp_root = Path(gmp_location).resolve()
     sources = _collect_sources(manager_dir, project_root)
-    if not sources:
+    libraries, selected, requires_sources = _target_requirements(manager_dir)
+    cpp = any(root == "cctl" and name.startswith("ctl_component|") for root, name in selected)
+    typed_headers_only = (cpp or FLOAT_CONFIG in selected) and not requires_sources
+    if typed_headers_only:
+        # Header synchronization can leave old generated C files on disk.
+        # Keep project-local sources when switching to a header-only profile.
+        sources = [source for source in sources if not source.is_relative_to(manager_dir / "gmp_src")]
+    if not sources and not typed_headers_only:
         raise FileNotFoundError(
             f"No generated source files were found under {manager_dir / 'gmp_src'}. "
             "Run gmp_generate_src.bat first."
@@ -229,7 +245,15 @@ def generate_cmake(workspace: Path, output: Path | None = None) -> Path:
         source_lines.append(f"    {_cmake_quote('${CMAKE_CURRENT_LIST_DIR}/' + relative)}")
 
     include_lines = [f"    {_cmake_quote(path)}" for path in sorted(include_paths)]
-    library_lines = [f"    {_cmake_quote(name)}" for name in _collect_cmake_libraries(manager_dir)]
+    requirements = []
+    if FLOAT_CONFIG in selected:
+        flags = ("GMP_CTL_PORTABLE" if portable_float(selected) else
+                 "GMP_COMPONENT_F_USE_PLATFORM SPECIFY_CTRL_GT_TYPE=USING_FLOAT_FPU "
+                 "SPECIFY_PARAMETER_GT_TYPE=USING_FLOAT_FPU")
+        requirements.append(f"target_compile_definitions(${{GMP_CMAKE_TARGET}} PRIVATE {flags})")
+    if cpp:
+        requirements.append("target_compile_features(${GMP_CMAKE_TARGET} PRIVATE cxx_std_17)")
+    library_lines = [f"    {_cmake_quote(name)}" for name in libraries]
     link_section = []
     if library_lines:
         link_section = [
@@ -257,7 +281,8 @@ def generate_cmake(workspace: Path, output: Path | None = None) -> Path:
             "set(GMP_GENERATED_SOURCES",
             *source_lines,
             ")",
-            "target_sources(${GMP_CMAKE_TARGET} PRIVATE ${GMP_GENERATED_SOURCES})",
+            *(["target_sources(${GMP_CMAKE_TARGET} PRIVATE ${GMP_GENERATED_SOURCES})"] if sources else []),
+            *requirements,
             "",
             "target_include_directories(${GMP_CMAKE_TARGET} PRIVATE",
             *include_lines,

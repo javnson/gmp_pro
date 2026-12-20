@@ -1,7 +1,7 @@
 /**
- * @file pll.h
+ * @file pll_dsogi.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for a three-phase Synchronous Reference Frame PLL (SRF-PLL).
+ * @brief Dual SOGI positive-sequence voltage extraction and SRF-PLL tracking.
  * @version 1.1
  * @date 2025-08-05
  *
@@ -9,10 +9,8 @@
  */
 
 /**
- * @defgroup CTL_PLL_API Phase-Locked Loop (PLL) API
+ * @addtogroup CTL_PLL_API
  * @{
- * @ingroup CTL_DP_LIB
- * @brief A standard three-phase SRF-PLL for grid synchronization.
  */
 
 
@@ -41,38 +39,36 @@ typedef struct _tag_dsogi_pll
     //
     // Internal SOGI blocks
     //
-    discrete_sogi_t sogi_alpha; //!< SOGI filter for the Alpha axis.
-    discrete_sogi_t sogi_beta;  //!< SOGI filter for the Beta axis.
+    discrete_sogi_t sogi_alpha; /**< SOGI filter for the Alpha axis. */
+    discrete_sogi_t sogi_beta; /**< SOGI filter for the Beta axis. */
 
     //
     // Internal SRF-PLL block
     //
-    srf_pll_t srf_pll; //!< The standard SRF-PLL instance.
+    srf_pll_t srf_pll; /**< The standard SRF-PLL instance. */
 
     //
     // Intermediate Variables (Output of PNSC)
     //
-    vector2_gt v_pos_seq; //!< Extracted positive sequence voltage {v_alpha+, v_beta+}.
+    vector2_gt v_pos_seq; /**< Positive-sequence stationary voltage in p.u. */
 
 } dsogi_pll_t;
 
 /**
- * @brief Initializes the DSOGI-PLL controller.
- * @ingroup CTL_PLL_API
- *
- * @param[out] dsogi    Pointer to the @ref dsogi_pll_t structure.
- * @param[in]  f_base   Nominal grid frequency (e.g., 50.0).
- * @param[in]  f_ctrl   Control loop frequency (e.g., 10000.0).
- * @param[in]  v_mag    Nominal voltage magnitude (usually 1.0 for per-unit).
- * @param[in]  bw_pll   Desired PLL bandwidth in Hz (e.g., 20.0).
- * @param[in]  k_sogi   SOGI damping factor (typically 1.414 or 1.0).
+ * @brief Initialize the two stationary-frame SOGIs and the downstream SRF-PLL.
+ * @param[in,out] dsogi SOGI and downstream PLL state for one terminal.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] v_mag Expected positive-sequence voltage magnitude in p.u.
+ * @param[in] bw_pll Target PLL bandwidth in Hz.
+ * @param[in] k_sogi Dimensionless SOGI damping gain.
  */
 void ctl_init_dsogi_pll(dsogi_pll_t* dsogi, parameter_gt f_base, parameter_gt f_ctrl, parameter_gt v_mag,
                         parameter_gt bw_pll, parameter_gt k_sogi);
 
 /**
- * @brief Clears the internal states of the DSOGI-PLL controller.
- * @param[out] dsogi Pointer to the @ref dsogi_pll_t structure.
+ * @brief Reset the SOGI filters and the positive-sequence PLL.
+ * @param[in,out] dsogi SOGI and downstream PLL state for one terminal.
  */
 GMP_STATIC_INLINE void ctl_clear_dsogi_pll(dsogi_pll_t* dsogi)
 {
@@ -83,16 +79,13 @@ GMP_STATIC_INLINE void ctl_clear_dsogi_pll(dsogi_pll_t* dsogi)
 }
 
 /**
- * @brief Executes one step of the DSOGI-PLL algorithm.
- * @details
- * 1. Filters input voltages using SOGI (Band-Pass & Quadrature generation).
- * 2. Calculates Positive Sequence Components (PNSC).
- * 3. Feeds the clean positive sequence into the SRF-PLL.
- *
- * @param[in,out] dsogi Pointer to the @ref dsogi_pll_t structure.
- * @param[in]     alpha Raw measured alpha-axis voltage.
- * @param[in]     beta  Raw measured beta-axis voltage.
- * @return        The estimated grid angle (theta) in per-unit format.
+ * @brief Extract positive-sequence voltage and step the SRF-PLL once at f_ctrl.
+ * @details Feed simultaneous stationary voltage samples. The downstream SRF-PLL returns its angle after the
+ * frequency increment.
+ * @param[in,out] dsogi SOGI and downstream PLL state for one terminal.
+ * @param[in] alpha Stationary alpha-axis voltage in p.u.
+ * @param[in] beta Stationary beta-axis voltage in p.u.
+ * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_dsogi_pll(dsogi_pll_t* dsogi, ctrl_gt alpha, ctrl_gt beta)
 {

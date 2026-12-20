@@ -1,26 +1,23 @@
 /**
- * @file three_phase_GFM.h
+ * @file gfm_droop.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for a preset three-phase DC/AC grid forming inverter controller.
+ * @brief Combined grid-forming droop, voltage controller and angle generator.
  * @version 1.0
  * @date 2026-01-11
  *
  * @copyright Copyright GMP(c) 2025
  */
 
-/** 
- * @defgroup CTL_TOPOLOGY_INV_H_API Three-Phase GFM Inverter Topology API (Header)
+/**
+ * @addtogroup CTL_TOPOLOGY_INV_H_API
  * @{
- * @ingroup CTL_DP_LIB
- * @brief Defines the data structures, control flags, and function interfaces for a
- * comprehensive three-phase inverter, including harmonic compensation, droop control,
- * and multiple operating modes.
  */
 
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/component/digital_power/inv/gfl_core.h>
 
 #ifndef _FILE_THREE_PHASE_GFM_
+/** @brief Prevent duplicate definitions of the combined GFM droop controller. */
 #define _FILE_THREE_PHASE_GFM_
 
 #ifdef __cplusplus
@@ -40,70 +37,74 @@ typedef struct _tag_gfm_droop_ctrl
     //
     // --- Input Ports (Pointers) ---
     //
-    ctl_vector2_t* vdq_meas; //!< RO: Measured Capacitor Voltage (dq).
-    ctl_vector2_t* idq_meas; //!< RO: Measured Output/Grid Current (dq).
-    ctrl_gt* pll_angle;      //!< RO: Pointer to GFL PLL angle for pre-sync tracking.
+    ctl_vector2_t* vdq_meas; /**< Live d-q voltage measurement in p.u. */
+    ctl_vector2_t* idq_meas; /**< Live d-q current measurement in p.u. */
+    ctrl_gt* pll_angle; /**< Borrowed PLL electrical angle in turns, 1.0 == 2*pi rad. */
 
     //
     // --- Output Ports ---
     //
-    ctl_vector2_t idq_ref_out; //!< RW: Output Current Reference (Send to Inner Loop).
-    ctrl_gt theta_out;         //!< RW: Generated Phase Angle (Send to Park Transforms).
-    ctl_vector2_t phasor_out;  //!< RW: Generated Phasor {cos, sin}.
+    ctl_vector2_t idq_ref_out; /**< Generated d-q current command in p.u. */
+    ctrl_gt theta_out; /**< Electrical angle in turns, 1.0 == 2*pi rad. */
+    ctl_vector2_t phasor_out; /**< Sine and cosine of the selected electrical angle. */
 
     //
     // --- Internal States & Calculations ---
     //
 
     // 1. Power Calculation & Droop
-    ctl_vector2_t pq_inst;       //!< Instantaneous P (dat[0]) & Q (dat[1]).
-    ctl_filter_IIR1_t lpf_pq[2]; //!< Low Pass Filter for P and Q.
-    ctl_vector2_t pq_avg;        //!< Filtered P (dat[0]) & Q (dat[1]).
+    ctl_vector2_t pq_inst; /**< Instantaneous active and reactive power in p.u. */
+    ctl_filter_IIR1_t lpf_pq[2]; /**< Low Pass Filter for P and Q. */
+    ctl_vector2_t pq_avg; /**< Filtered active and reactive power in p.u. */
 
-    ctrl_gt droop_freq_ref;  //!< Frequency Reference (output of P-f droop).
-    ctrl_gt droop_v_mag_ref; //!< Voltage Magnitude Reference (output of Q-V droop).
+    ctrl_gt droop_freq_ref; /**< Electrical frequency command in Hz. */
+    ctrl_gt droop_v_mag_ref; /**< Voltage magnitude command in p.u. */
 
     // 2. Virtual Impedance
-    ctl_vector2_t vdq_vir_imp;  //!< Voltage drop across virtual impedance.
-    ctl_vector2_t vdq_virt_ref; //!< Final Voltage Ref (V_nom - V_droop - V_vir).
+    ctl_vector2_t vdq_vir_imp; /**< Calculated virtual impedance drop in p.u. voltage. */
+    ctl_vector2_t vdq_virt_ref; /**< Voltage command after virtual series drop in p.u. */
 
     // 3. Voltage Control Loop
-    ctl_pid_t pid_vdq[2];          //!< Voltage D-axis and Q-axis PI.
-    ctl_vector2_t vdq_ff_decouple; //!< Decoupling terms (omega * C * v).
+    ctl_pid_t pid_vdq[2]; /**< Voltage D-axis and Q-axis PI. */
+    ctl_vector2_t vdq_ff_decouple; /**< Decoupling terms (omega * C * v). */
 
     // Safety
-    ctl_saturation_t sat_id; //!< Saturation for Id ref.
-    ctl_saturation_t sat_iq; //!< Saturation for Iq ref.
+    ctl_saturation_t sat_id; /**< Saturation for Id ref. */
+    ctl_saturation_t sat_iq; /**< Saturation for Iq ref. */
 
     //
     // --- Setpoints ---
     //
-    ctl_vector2_t pq_set; //!< P setpoint (dat[0]), Q setpoint (dat[1]).
-    ctrl_gt v_nom;        //!< Nominal Voltage Amplitude (V0).
-    ctrl_gt f_nom;        //!< Nominal Frequency (f0).
+    ctl_vector2_t pq_set; /**< Active and reactive power dispatch in p.u. */
+    ctrl_gt v_nom; /**< Nominal voltage magnitude in p.u. */
+    ctrl_gt f_nom; /**< Nominal electrical frequency in Hz. */
 
     //
     // --- Coefficients (Calculated during Init) ---
     //
-    ctrl_gt coef_vdq_ff;   //!< Decoupling coeff (omega_nom * C).
-    ctrl_gt coef_vir_res;  //!< Virtual Resistance.
-    ctrl_gt coef_vir_ind;  //!< Virtual Inductance (omega_nom * L_vir).
-    ctrl_gt coef_droop[2]; //!< [0]: Kp (P-f), [1]: Kq (Q-V).
-    ctrl_gt Ts;            //!< Sampling period.
-    ctrl_gt omega_nom;     //!< Nominal angular frequency.
+    ctrl_gt coef_vdq_ff; /**< Decoupling coeff (omega_nom * C). */
+    ctrl_gt coef_vir_res; /**< Virtual Resistance. */
+    ctrl_gt coef_vir_ind; /**< Virtual Inductance (omega_nom * L_vir). */
+    ctrl_gt coef_droop[2]; /**< P-f and Q-V gains in Hz/p.u. and p.u./p.u. */
+    ctrl_gt Ts; /**< Execution period in seconds. */
+    ctrl_gt omega_nom; /**< Nominal electrical angular frequency in rad/s. */
 
     //
     // --- Flags ---
     //
-    fast_gt flag_enable_system;       //!< 1: Run Droop & Integrate Angle. 0: Track PLL & Reset Integrators.
-    fast_gt flag_enable_voltage_loop; //!< Enable Voltage PI controller.
-    fast_gt flag_enable_voltage_ff;   //!< Enable Voltage decoupling feedforward.
-    fast_gt flag_enable_virtual_imp;  //!< Enable Virtual impedance.
-    fast_gt flag_enable_droop;        //!< Enable Voltage/Power Droop control.
+    fast_gt flag_enable_system; /**< 1: Run Droop & Integrate Angle. 0: Track PLL & Reset Integrators. */
+    fast_gt flag_enable_voltage_loop; /**< Enable Voltage PI controller. */
+    fast_gt flag_enable_voltage_ff; /**< Enable Voltage decoupling feedforward. */
+    fast_gt flag_enable_virtual_imp; /**< Enable Virtual impedance. */
+    fast_gt flag_enable_droop; /**< Enable Voltage/Power Droop control. */
 
 } gfm_droop_ctrl_t;
 
 // Clear GFM droop controller
+/**
+ * @brief Reset the power filters, voltage control state and generated electrical angle.
+ * @param[in,out] gfm Combined droop and voltage-loop state.
+ */
 GMP_STATIC_INLINE void ctl_clear_gfm_droop_ctrl(gfm_droop_ctrl_t* gfm)
 {
     ctl_vector2_clear(&gfm->pq_inst);
@@ -123,32 +124,37 @@ GMP_STATIC_INLINE void ctl_clear_gfm_droop_ctrl(gfm_droop_ctrl_t* gfm)
  */
 typedef struct _tag_gfm_droop_init
 {
-    parameter_gt fs;        //!< Sampling frequency.
-    parameter_gt freq_base; //!< Nominal Grid Frequency (e.g., 50Hz).
-    parameter_gt v_base;    //!< Nominal Voltage Amplitude (Peak Phase Voltage).
-    parameter_gt s_base;    //!< System rated power (VA).
-    parameter_gt i_base;    //!< System rated current (A), derived usually.
+    parameter_gt fs; /**< Positive control execution rate in Hz. */
+    parameter_gt freq_base; /**< Nominal electrical grid frequency in Hz. */
+    parameter_gt v_base; /**< Voltage base in V for per-unit conversion. */
+    parameter_gt s_base; /**< Apparent power base in VA. */
+    parameter_gt i_base; /**< Current base in A for per-unit conversion. */
 
     // --- Droop Parameters (P.U. or SI) ---
     // Recommendation: Input e.g. 0.05 (5%) for 100% load.
-    parameter_gt droop_p_percent; //!< Frequency droop percentage at rated P (e.g., 0.01 for 1%).
-    parameter_gt droop_q_percent; //!< Voltage droop percentage at rated Q (e.g., 0.05 for 5%).
-    parameter_gt power_lpf_fc;    //!< Cutoff frequency for Power calculation LPF (Hz).
+    parameter_gt droop_p_percent; /**< Legacy P-f coefficient applied directly in Hz per p.u. of active power. */
+    parameter_gt droop_q_percent; /**< Legacy Q-V coefficient applied directly in p.u. voltage per p.u. reactive power. */
+    parameter_gt power_lpf_fc; /**< P/Q low-pass cutoff in Hz. */
 
     // --- Virtual Impedance ---
-    parameter_gt rv_virtual; //!< Virtual Resistance (Ohms).
-    parameter_gt lv_virtual; //!< Virtual Inductance (Henrys).
+    parameter_gt rv_virtual; /**< Virtual series resistance in ohms. */
+    parameter_gt lv_virtual; /**< Virtual series inductance in H. */
 
     // --- Voltage Loop Parameters ---
-    parameter_gt voltage_loop_bw; //!< Voltage loop bandwidth (Hz).
-    parameter_gt kp_voltage;      //!< Voltage-loop proportional gain.
-    parameter_gt ki_voltage;      //!< Voltage-loop integral gain.
-    parameter_gt cf_capacitance;  //!< Filter Capacitor value (F).
-    parameter_gt current_limit;   //!< Output current reference limit (p.u.).
+    parameter_gt voltage_loop_bw; /**< Voltage-loop design bandwidth in Hz. */
+    parameter_gt kp_voltage; /**< Voltage-loop proportional gain. */
+    parameter_gt ki_voltage; /**< Voltage-loop integral gain. */
+    parameter_gt cf_capacitance; /**< Shunt capacitor value in F. */
+    parameter_gt current_limit; /**< Output current reference limit (p.u.). */
 
 } gfm_droop_init_t;
 
 // init gfm init parameters by GFL init struct.
+/**
+ * @brief Derive legacy GFM base values and voltage-loop settings from the GFL design.
+ * @param[out] gfm_init GFM design populated from the GFL plant and loop bandwidths.
+ * @param[in] gfl GFL plant design and current bandwidth in Hz.
+ */
 GMP_STATIC_INLINE void ctl_auto_tuning_gfm_droop_ctrl(gfm_droop_init_t* gfm_init, const gfl_inv_ctrl_init_t* gfl)
 {
     gmp_ctl_assert(gfm_init);
@@ -184,7 +190,7 @@ GMP_STATIC_INLINE void ctl_auto_tuning_gfm_droop_ctrl(gfm_droop_init_t* gfm_init
     gfm_init->ki_voltage = gfm_init->kp_voltage * CTL_PARAM_CONST_2PI * (gfm_init->voltage_loop_bw / 5.0f);
 
     // 4. Default Droop Settings
-    gfm_init->droop_p_percent = 0.01f; // 1% freq drop at rated load
+    gfm_init->droop_p_percent = 0.01f; // Direct P-f gain in Hz per p.u. of active power.
     gfm_init->droop_q_percent = 0.05f; // 5% volt drop at rated load
     gfm_init->power_lpf_fc = 2.0f;     // 2Hz Power Filter (Simulated Inertia)
 
@@ -195,6 +201,11 @@ GMP_STATIC_INLINE void ctl_auto_tuning_gfm_droop_ctrl(gfm_droop_init_t* gfm_init
     gfm_init->current_limit = 1.2f; // 1.2 p.u. current limit
 }
 
+/**
+ * @brief Initialize the combined droop, virtual impedance and voltage loops for PLL tracking.
+ * @param[in,out] gfm Combined droop and voltage-loop state.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_gfm_droop(gfm_droop_ctrl_t* gfm, const gfm_droop_init_t* init)
 {
     gmp_ctl_assert(gfm);
@@ -254,7 +265,12 @@ void ctl_init_gfm_droop(gfm_droop_ctrl_t* gfm, const gfm_droop_init_t* init)
 }
 
 /**
- * @brief Executes one step of the GFM Droop Controller.
+ * @brief Update power and voltage control once per tick. Track the PLL in standby and integrate frequency in
+ * forming mode.
+ * @details Refresh feedback and the electrical PLL angle before each tick at fs. This combined controller
+ * multiplies the d-q power products by 1.5. Its power base must reflect that factor. The angle increment in
+ * turns is frequency in Hz times Ts in seconds.
+ * @param[in,out] gfm Combined droop and voltage-loop state.
  */
 GMP_STATIC_INLINE void ctl_step_gfm_droop(gfm_droop_ctrl_t* gfm)
 {
@@ -263,20 +279,12 @@ GMP_STATIC_INLINE void ctl_step_gfm_droop(gfm_droop_ctrl_t* gfm)
     gmp_ctl_assert(gfm->idq_meas);
     gmp_ctl_assert(gfm->pll_angle);
 
-    // --- 1. Power Calculation ---
-    // P = 1.5 * (Vd*Id + Vq*Iq)
-    // Q = 1.5 * (Vq*Id - Vd*Iq)
-    // Assuming Amplitude Invariant transformation coefficient inside the calc or pre-scaled inputs.
-    // Here we use standard P.U. or SI calculation.
-    // If inputs are P.U., 1.5 factor is usually absorbed in base definition or not needed if P_base = V_base*I_base.
-    // Let's assume standard math:
+    // The combined controller uses the amplitude-invariant transform and a 3/2 power factor.
     ctrl_gt vd = gfm->vdq_meas->dat[phase_d];
     ctrl_gt vq = gfm->vdq_meas->dat[phase_q];
     ctrl_gt id = gfm->idq_meas->dat[phase_d];
     ctrl_gt iq = gfm->idq_meas->dat[phase_q];
 
-    // Simple Power Calc (Adjust 1.5 factor based on your Park Transform convention)
-    // Using 1.0 here assuming P.U. system consistency.
     gfm->pq_inst.dat[0] = ctl_mul(1.5f, ctl_mul(vd, id) + ctl_mul(vq, iq));
     gfm->pq_inst.dat[1] = ctl_mul(1.5f, ctl_mul(vq, id) - ctl_mul(vd, iq));
 
@@ -302,15 +310,12 @@ GMP_STATIC_INLINE void ctl_step_gfm_droop(gfm_droop_ctrl_t* gfm)
     // --- 3. Angle Generation & Pre-sync Logic ---
     if (gfm->flag_enable_system)
     {
-        // GFM Mode: Integrate frequency
-        ctrl_gt omega = CTL_PARAM_CONST_2PI * gfm->droop_freq_ref;
-        gfm->theta_out += omega * gfm->Ts;
-
-        // Wrap Angle
-        if (gfm->theta_out > CTL_PARAM_CONST_2PI)
-            gfm->theta_out -= CTL_PARAM_CONST_2PI;
-        else if (gfm->theta_out < 0.0f)
-            gfm->theta_out += CTL_PARAM_CONST_2PI;
+        // The PLL and Park phasor both use electrical turns. Integrate Hz times seconds.
+        gfm->theta_out += ctl_mul(gfm->droop_freq_ref, gfm->Ts);
+        if (gfm->theta_out >= CTL_CTRL_CONST_1)
+            gfm->theta_out -= CTL_CTRL_CONST_1;
+        else if (gfm->theta_out < CTL_CTRL_CONST_ZERO)
+            gfm->theta_out += CTL_CTRL_CONST_1;
     }
     else
     {
@@ -382,8 +387,9 @@ GMP_STATIC_INLINE void ctl_step_gfm_droop(gfm_droop_ctrl_t* gfm)
 }
 
 /**
- * @brief Checks if the GFM Voltage is ready to engage (Pre-sync check).
- * @return 1 if voltage magnitude is within tolerance of V_nom, 0 otherwise.
+ * @brief Compare the voltage error with five percent of nominal voltage.
+ * @param[in] gfm Combined droop and voltage-loop state.
+ * @return 1 below the threshold, 0 otherwise.
  */
 GMP_STATIC_INLINE fast_gt ctl_if_gfm_voltage_ready(gfm_droop_ctrl_t* gfm)
 {
@@ -405,6 +411,13 @@ GMP_STATIC_INLINE fast_gt ctl_if_gfm_voltage_ready(gfm_droop_ctrl_t* gfm)
     return (err < threshold) ? 1 : 0;
 }
 
+/**
+ * @brief Bind a standard SRF-PLL GFL core and expose the generated phasor as its external frame source.
+ * @details The caller still selects the external angle source and transfers idq_ref_out to the current loop.
+ * Keep both controllers alive.
+ * @param[in,out] gfm Combined droop and voltage-loop state.
+ * @param[in,out] gfl GFL core with current measurements and electrical phase state.
+ */
 void ctl_attach_gfm_droop_with_gfl_core(gfm_droop_ctrl_t* gfm, gfl_inv_ctrl_t* gfl)
 {
     gfm->vdq_meas = &gfl->vdq;

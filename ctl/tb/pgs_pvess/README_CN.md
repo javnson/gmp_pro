@@ -12,6 +12,7 @@ ctest --test-dir $b -C Release --output-on-failure -j 4
 | 检查 | 位置 |
 |---|---|
 | GFL 约定、控制器频响、附加阻尼、单双精度交接 | [control](control) |
+| dq PI 分步时序、虚拟阻抗及双环限幅回算，float 和 double | [test_dq_pi.cpp](control/test_dq_pi.cpp) |
 | LC 电路、ADC、PWM、边沿插步 | [hw](hw) |
 | 批次清单、重放输入和输出名冲突 | [trace_paths.py](trace_paths.py) |
 | 20 kHz、LC 默认值、旧开关拒绝 | [lc_defaults.py](lc_defaults.py) |

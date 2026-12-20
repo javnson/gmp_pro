@@ -1,4 +1,4 @@
-﻿// #############################################################################
+// #############################################################################
 //  $Copyright:
 //  Copyright (C) 2017-2024 Texas Instruments Incorporated - http://www.ti.com/
 //  Redistribution and use in source and binary forms, with or without
@@ -46,6 +46,8 @@
 #ifndef DLOG_4CH_F_H
 #define DLOG_4CH_F_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -70,16 +72,16 @@ extern "C"
  */
 typedef struct
 {
-    float32_t* input_ptr1;  /**< Pointer to the first data source (also the trigger source). */
-    float32_t* input_ptr2;  /**< Pointer to the second data source. */
-    float32_t* input_ptr3;  /**< Pointer to the third data source. */
-    float32_t* input_ptr4;  /**< Pointer to the fourth data source. */
-    float32_t* output_ptr1; /**< Pointer to the output buffer for channel 1. */
-    float32_t* output_ptr2; /**< Pointer to the output buffer for channel 2. */
-    float32_t* output_ptr3; /**< Pointer to the output buffer for channel 3. */
-    float32_t* output_ptr4; /**< Pointer to the output buffer for channel 4. */
-    float32_t prev_value;   /**< The previous value of the trigger source (input_ptr1). */
-    float32_t trig_value;   /**< The threshold value for the rising-edge trigger. */
+    float*     input_ptr1;  /**< Pointer to the first data source (also the trigger source). */
+    float*     input_ptr2;  /**< Pointer to the second data source. */
+    float*     input_ptr3;  /**< Pointer to the third data source. */
+    float*     input_ptr4;  /**< Pointer to the fourth data source. */
+    float*     output_ptr1; /**< Pointer to the output buffer for channel 1. */
+    float*     output_ptr2; /**< Pointer to the output buffer for channel 2. */
+    float*     output_ptr3; /**< Pointer to the output buffer for channel 3. */
+    float*     output_ptr4; /**< Pointer to the output buffer for channel 4. */
+    float     prev_value;   /**< The previous value of the trigger source (input_ptr1). */
+    float     trig_value;   /**< The threshold value for the rising-edge trigger. */
     int16_t status;         /**< The current state of the logger (0: Idle, 1: Armed/Waiting for trigger, 2: Logging). */
     int16_t pre_scalar;     /**< The prescaler for data logging (logs one sample every `pre_scalar` calls). */
     int16_t skip_count;     /**< Internal counter for the prescaler. */
@@ -89,7 +91,7 @@ typedef struct
 
 /**
  * @brief Initializes the 4-channel data logger object.
- * @param v Pointer to the `DLOG_4CH_F` object.
+ * @param[in,out] v Pointer to the `DLOG_4CH_F` object.
  */
 static inline void DLOG_4CH_F_init(DLOG_4CH_F* v)
 {
@@ -114,7 +116,7 @@ static inline void DLOG_4CH_F_init(DLOG_4CH_F* v)
  * @brief Executes one step of the data logging logic (inline function version).
  * @details This function checks for the trigger condition and logs data if the trigger is active.
  * It should be called periodically at the desired sampling rate.
- * @param v Pointer to the `DLOG_4CH_F` object.
+ * @param[in,out] v Pointer to the `DLOG_4CH_F` object.
  */
 static inline void DLOG_4CH_F_FUNC(DLOG_4CH_F* v)
 {
@@ -156,7 +158,7 @@ static inline void DLOG_4CH_F_FUNC(DLOG_4CH_F* v)
  * @brief Macro version of the data logging logic for higher performance.
  * @details This macro implements the same functionality as `DLOG_4CH_F_FUNC` but avoids
  * the function call overhead, potentially leading to faster execution.
- * @param v A `DLOG_4CH_F` object (not a pointer).
+ * @param[in,out] v A `DLOG_4CH_F` object (not a pointer).
  */
 #define DLOG_4CH_F_MACRO(v)                                                                                            \
     switch (v.status)                                                                                                  \

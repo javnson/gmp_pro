@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_track_pid.c
+ * @brief Discrete track PID implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////
@@ -23,7 +28,7 @@ void ctl_init_tracking_pid(
     gmp_ctl_assert(slope_min < slope_max);
     gmp_ctl_assert(sat_min < sat_max);
     gmp_ctl_assert(fs > 0.0f);
-    gmp_ctl_assert(division >= 1); // 确保分频系数合法
+    gmp_ctl_assert(division >= 1); // 纭繚鍒嗛绯绘暟鍚堟硶
 
     parameter_gt effective_fs = fs / (parameter_gt)division;
 

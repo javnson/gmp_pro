@@ -47,9 +47,9 @@ extern "C"
  * @f[
  * \text{gain} = \frac{V_{\text{ref}}}{G_{\text{sensor}} \cdot \text{Base}_{\text{physical}}}
  * @f]
- * @param Vref The ADC reference voltage (e.g., 3.3V).
- * @param G_sensor The hardware gain of the analog front-end (e.g., the ratio of a voltage divider or the V/A sensitivity of a current sensor).
- * @param Base_physical The maximum physical value that corresponds to 1.0 p.u. in the control system (e.g., 400V or 50A).
+ * @param[in] Vref The ADC reference voltage (e.g., 3.3V).
+ * @param[in] G_sensor The hardware gain of the analog front-end (e.g., the ratio of a voltage divider or the V/A sensitivity of a current sensor).
+ * @param[in] Base_physical The maximum physical value that corresponds to 1.0 p.u. in the control system (e.g., 400V or 50A).
  * @return The calculated gain for the ADC channel module.
  */
 GMP_STATIC_INLINE parameter_gt ctl_gain_calc_generic(parameter_gt Vref, parameter_gt G_sensor,
@@ -64,10 +64,10 @@ GMP_STATIC_INLINE parameter_gt ctl_gain_calc_generic(parameter_gt Vref, paramete
  * @brief Calculates gain for a voltage sensor using a resistive divider.
  * @details The sensor hardware consists of two resistors, R1 and R2, forming a voltage divider.
  * The hardware gain of this stage is @f$ G_{\text{sensor}} = \frac{R_2}{R_1 + R_2} @f$.
- * @param Vref The ADC reference voltage.
- * @param Vbase The maximum voltage to be measured (the physical base).
- * @param R1 The resistance of the resistor connected between the source voltage and the ADC input.
- * @param R2 The resistance of the resistor connected between the ADC input and ground.
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Vbase Voltage in V corresponding to 1 p.u.
+ * @param[in] R1 The resistance of the resistor connected between the source voltage and the ADC input.
+ * @param[in] R2 The resistance of the resistor connected between the ADC input and ground.
  * @return The calculated gain for the ADC channel module.
  */
 GMP_STATIC_INLINE parameter_gt ctl_gain_calc_volt_divider(parameter_gt Vref, parameter_gt Vbase, parameter_gt R1,
@@ -83,10 +83,10 @@ GMP_STATIC_INLINE parameter_gt ctl_gain_calc_volt_divider(parameter_gt Vref, par
  * @brief Calculates gain for a current sensor using a shunt resistor and an operational amplifier.
  * @details The sensor measures current via the voltage drop across a shunt resistor, which is then
  * amplified by an op-amp. The hardware gain is @f$ G_{\text{sensor}} = R_{\text{shunt}} \cdot G_{\text{opamp}} @f$ (in V/A).
- * @param Vref The ADC reference voltage.
- * @param Ibase The maximum current to be measured (the physical base).
- * @param R_shunt The resistance of the shunt resistor in Ohms.
- * @param G_opamp The voltage gain of the operational amplifier.
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Ibase Current in A corresponding to 1 p.u.
+ * @param[in] R_shunt The resistance of the shunt resistor in Ohms.
+ * @param[in] G_opamp The voltage gain of the operational amplifier.
  * @return The calculated gain for the ADC channel module.
  */
 GMP_STATIC_INLINE parameter_gt ctl_gain_calc_shunt_amp(parameter_gt Vref, parameter_gt Ibase, parameter_gt R_shunt,
@@ -100,9 +100,9 @@ GMP_STATIC_INLINE parameter_gt ctl_gain_calc_shunt_amp(parameter_gt Vref, parame
  * @brief Calculates gain for a Hall-effect current sensor.
  * @details This model is for integrated current sensors (e.g., ACS712) that have a specified
  * sensitivity. The hardware gain is the sensor's sensitivity.
- * @param Vref The ADC reference voltage.
- * @param Ibase The maximum current to be measured (the physical base).
- * @param sensitivity The sensor's sensitivity in Volts per Ampere (V/A).
+ * @param[in] Vref ADC full-scale reference in V.
+ * @param[in] Ibase Current in A corresponding to 1 p.u.
+ * @param[in] sensitivity The sensor's sensitivity in Volts per Ampere (V/A).
  * @return The calculated gain for the ADC channel module.
  */
 GMP_STATIC_INLINE parameter_gt ctl_gain_calc_hall_sensor(parameter_gt Vref, parameter_gt Ibase,

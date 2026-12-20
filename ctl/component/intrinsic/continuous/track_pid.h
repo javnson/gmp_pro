@@ -1,5 +1,5 @@
 /**
- * @file tracking_continuous_pid.h
+ * @file track_pid.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief A composite continuous-form PID with trajectory generation and rate division.
  * @version 0.3
@@ -15,7 +15,7 @@
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/component/intrinsic/basic/divider.h>
 #include <ctl/component/intrinsic/basic/slope_limiter.h>
-#include <ctl/component/intrinsic/continuous/continuous_pid_aw.h> // …˝º∂Œ™ PID_AW
+#include <ctl/component/intrinsic/continuous/continuous_pid_aw.h> // ÂçáÁ∫ß‰∏∫ PID_AW
 
 #ifdef __cplusplus
 extern "C"
@@ -44,7 +44,7 @@ typedef struct _tag_tracking_continuous_pid_t
 
 /**
  * @brief Initializes the tracking continuous PID controller.
- * @note The inner PID and Trajectory are automatically configured using the EFFECTIVE 
+ * @note The inner PID and Trajectory are automatically configured using the EFFECTIVE
  * sampling frequency (fs / division).
  * @param[out] tp Pointer to the tracking PID instance.
  * @param[in] kp Proportional gain.
@@ -73,6 +73,7 @@ void ctl_set_tracking_continuous_pid_filter(ctl_tracking_continuous_pid_t* tp, p
 
 /**
  * @brief Clears the internal states of the tracking continuous PID controller.
+ * @param[in,out] tp Tracking continuous PID instance.
  */
 GMP_STATIC_INLINE void ctl_clear_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp)
 {
@@ -83,6 +84,9 @@ GMP_STATIC_INLINE void ctl_clear_tracking_continuous_pid(ctl_tracking_continuous
 
 /**
  * @brief Executes one step of the tracking continuous PID controller.
+ * @param[in,out] tp Tracking continuous PID instance.
+ * @param[in] target Reference for this control sample.
+ * @param[in] fbk Measured output on the same scale as the reference.
  * @return ctrl_gt The latest control output.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp, ctrl_gt target,
@@ -99,6 +103,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_tracking_continuous_pid(ctl_tracking_continuo
 
 /**
  * @brief Gets the current output of the tracking PID controller.
+ * @param[in] tp Tracking continuous PID instance.
+ * @return Tracking continuous PID output result.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_get_tracking_continuous_pid_output(ctl_tracking_continuous_pid_t* tp)
 {

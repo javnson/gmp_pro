@@ -6,6 +6,10 @@
 #include <ctl/math_block/gmp_math.h>
 #include <ctl/component/motor_control/current_loop/foc_core.h>
 
+/**
+ * @brief Derive ADC filter cutoffs and current-loop bandwidth in Hz and estimate phase lag in radians.
+ * @param[in,out] init Motor and sampling data on entry, calculated loop parameters on return.
+ */
 static void ctl_auto_tuning_foc_core_common(mc_foc_init_t* init)
 {
     parameter_gt tau;
@@ -72,6 +76,11 @@ void ctl_auto_tuning_foc_core(mc_foc_init_t* init)
 #endif
 }
 
+/**
+ * @brief Initialize the FOC core common.
+ * @param[out] mc FOC core instance.
+ * @param[in] init Initialization parameters read during configuration.
+ */
 static void ctl_init_foc_core_common(mc_foc_core_t* mc, const mc_foc_init_t* init)
 {
     int i;

@@ -1,5 +1,5 @@
 /**
- * @file pmsm_fo.c
+ * @file ctl_mc_pmsm_fo.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Implementation of the State-Feedback Flux Observer (FO).
  *
@@ -17,8 +17,8 @@
 #include <ctl/component/motor_control/observer/pmsm_fo.h>
 
 
-/**
- * @brief Core initialization function using the bare physical parameters.
+/*
+ * Core initialization function using the bare physical parameters.
  */
 void ctl_init_pmsm_fo(ctl_pmsm_fo_t* fo, const ctl_pmsm_fo_init_t* init)
 {
@@ -65,8 +65,8 @@ void ctl_init_pmsm_fo(ctl_pmsm_fo_t* fo, const ctl_pmsm_fo_init_t* init)
     ctl_disable_pmsm_fo(fo);
 }
 
-/**
- * @brief Advanced initialization function utilizing the Consultant models.
+/*
+ * Advanced initialization function utilizing the Consultant models.
  */
 void ctl_init_pmsm_fo_consultant(ctl_pmsm_fo_t* fo, const ctl_consultant_pmsm_t* motor,
                                  const ctl_consultant_pu_pmsm_t* pu, parameter_gt fs, parameter_gt obs_bw_hz,

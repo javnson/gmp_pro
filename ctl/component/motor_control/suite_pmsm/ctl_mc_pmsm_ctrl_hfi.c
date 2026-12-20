@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_pmsm_ctrl_hfi.c
+ * @brief Mc PMSM controller HFI implementation.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>

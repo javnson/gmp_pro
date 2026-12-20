@@ -31,9 +31,12 @@ extern "C"
 //================================================================================
 // Motor & System Identification
 //================================================================================
-#define MOTOR_TYPE                PMSM_MOTOR  ///< Specifies the motor type as a Permanent Magnet Synchronous Motor.
-#define MOTOR_ENCODER_TYPE        QEP_ENCODER ///< Specifies the type of encoder used with this motor.
-#define MOTOR_ENCODER_LINE_NUMBER ((2500))    ///< The number of lines (PPR) for the quadrature encoder.
+/** @brief Specifies the motor type as a Permanent Magnet Synchronous Motor. */
+#define MOTOR_TYPE                PMSM_MOTOR
+/** @brief Specifies the type of encoder used with this motor. */
+#define MOTOR_ENCODER_TYPE        QEP_ENCODER
+/** @brief The number of lines (PPR) for the quadrature encoder. */
+#define MOTOR_ENCODER_LINE_NUMBER ((2500))
 
 //================================================================================
 // Electrical Parameters
@@ -61,31 +64,44 @@ extern "C"
 //================================================================================
 // Mechanical Parameters
 //================================================================================
-#define MOTOR_PARAM_POLE_PAIRS ((8))    ///< Number of pole pairs in the motor.
-#define MOTOR_PARAM_INERTIA    ((0.45)) ///< Total rotor inertia (kg*cm^2).
-#define MOTOR_PARAM_FRICTION   ((0.55)) ///< Viscous friction coefficient (mN*m*s/rad).
+/** @brief Number of pole pairs in the motor. */
+#define MOTOR_PARAM_POLE_PAIRS ((8))
+/** @brief Total rotor inertia (kg*cm^2). */
+#define MOTOR_PARAM_INERTIA    ((0.45))
+/** @brief Viscous friction coefficient (mN*m*s/rad). */
+#define MOTOR_PARAM_FRICTION   ((0.55))
 
 //================================================================================
 // Characteristic Constants
 //================================================================================
-#define MOTOR_PARAM_EMF ((10.5)) ///< Back-EMF constant (V_LN_RMS / kRPM).
+/** @brief Back-EMF constant (V_LN_RMS / kRPM). */
+#define MOTOR_PARAM_EMF ((10.5))
 
 //================================================================================
 // Rated Operating Parameters
 //================================================================================
-#define MOTOR_PARAM_RATED_VOLTAGE   ((48.0)) ///< Rated operating voltage (V).
-#define MOTOR_PARAM_RATED_SPEED     ((3000)) ///< Rated operating speed (RPM).
-#define MOTOR_PARAM_RATED_CURRENT   ((11.0)) ///< Rated phase current (A, Peak).
-#define MOTOR_PARAM_RATED_TORQUE    ((1.27)) ///< Rated continuous torque (N*m).
-#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.25)) ///< No-load phase current (A, Peak).
+/** @brief Rated operating voltage (V). */
+#define MOTOR_PARAM_RATED_VOLTAGE   ((48.0))
+/** @brief Rated operating speed (mechanical RPM). */
+#define MOTOR_PARAM_RATED_SPEED     ((3000))
+/** @brief Rated phase current (A, Peak). */
+#define MOTOR_PARAM_RATED_CURRENT   ((11.0))
+/** @brief Rated continuous torque (N*m). */
+#define MOTOR_PARAM_RATED_TORQUE    ((1.27))
+/** @brief No-load phase current (A, Peak). */
+#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.25))
 
 //================================================================================
 // Absolute Maximum Ratings & Limits
 //================================================================================
-#define MOTOR_PARAM_MAX_SPEED      ((3500)) ///< Maximum allowable speed (RPM).
-#define MOTOR_PARAM_MAX_TORQUE     ((3.81)) ///< Maximum intermittent torque (N*m).
-#define MOTOR_PARAM_MAX_DC_VOLTAGE ((54.0)) ///< Maximum allowable DC bus voltage (V).
-#define MOTOR_PARAM_MAX_PH_CURRENT ((33.0)) ///< Maximum allowable phase current (A, Peak).
+/** @brief Preset maximum speed (mechanical RPM). */
+#define MOTOR_PARAM_MAX_SPEED      ((3500))
+/** @brief Maximum intermittent torque (N*m). */
+#define MOTOR_PARAM_MAX_TORQUE     ((3.81))
+/** @brief Preset upper DC bus voltage in V. */
+#define MOTOR_PARAM_MAX_DC_VOLTAGE ((54.0))
+/** @brief Preset maximum phase current (A, Peak). */
+#define MOTOR_PARAM_MAX_PH_CURRENT ((33.0))
 
 /** @} */ // end of PMSM_HBL48ZL400330K_PARAMETERS group
 

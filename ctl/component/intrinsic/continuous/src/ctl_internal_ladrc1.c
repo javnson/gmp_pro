@@ -1,13 +1,18 @@
+/**
+ * @file ctl_internal_ladrc1.c
+ * @brief Internal LADRC1 implementation.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/intrinsic/continuous/ladrc1.h>
 
-/**
- * @brief Dynamically upgrades the LADRC parameters with safe state retention.
- * * @details
- * Uses physical floating-point calculations to absorb the sample time (h) and 
+/*
+ * Dynamically upgrades the LADRC parameters with safe state retention.
+ * @details
+ * Uses physical floating-point calculations to absorb the sample time (h) and
  * system gain (b0) into the real-time control coefficients.
  */
 void ctl_upgrade_ladrc1(ctl_ladrc1_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs)
@@ -36,8 +41,8 @@ void ctl_upgrade_ladrc1(ctl_ladrc1_t* ladrc, parameter_gt b0, parameter_gt fc, p
     ladrc->kp_b0 = real2ctrl(kp_b0_phy);
 }
 
-/**
- * @brief Initializes the 1st-order LADRC controller to safe defaults.
+/*
+ * Initializes the 1st-order LADRC controller to safe defaults.
  */
 void ctl_init_ladrc1(ctl_ladrc1_t* ladrc, parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs)
 {

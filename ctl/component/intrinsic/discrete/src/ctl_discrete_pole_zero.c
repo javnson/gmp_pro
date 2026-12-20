@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_pole_zero.c
+ * @brief Discrete pole zero implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////
@@ -22,6 +27,12 @@
 //}
 
 // Helper function to multiply a second-order numerator and a first-order numerator polynomial
+/**
+ * @brief Multiply num poly2 poly1.
+ * @param[in] b B.
+ * @param[in] c C.
+ * @param[in] out Output.
+ */
 static void _multiply_num_poly2_poly1(const parameter_gt b[3], const parameter_gt c[2], parameter_gt out[4])
 {
     out[0] = b[0] * c[0];
@@ -32,6 +43,12 @@ static void _multiply_num_poly2_poly1(const parameter_gt b[3], const parameter_g
 
 // Helper function to multiply a 1st-order denominator (1 + a1*z^-1) and a 2nd-order denominator (1 + b1*z^-1 + b2*z^-2)
 // The output corresponds to the coefficients of the resulting 3rd-order denominator: 1 + c1*z^-1 + c2*z^-2 + c3*z^-3
+/**
+ * @brief Multiply den poly2 poly1.
+ * @param[in] p2 P2.
+ * @param[in] p1 P1.
+ * @param[in] out_a Output a.
+ */
 static void _multiply_den_poly2_poly1(const parameter_gt p2[2], const parameter_gt p1[1], parameter_gt out_a[3])
 {
     // (1 + p2[0]z^-1 + p2[1]z^-2) * (1 + p1[0]z^-1)
@@ -46,6 +63,14 @@ static void _multiply_den_poly2_poly1(const parameter_gt p2[2], const parameter_
 // Can handle two real roots (r1_hz, r2_hz) or a complex conjugate pair (real_hz, imag_hz).
 // The s-plane polynomial is assumed to be s^2 + c1*s + c0.
 // The output is the unnormalized z-domain polynomial: coeffs[0] + coeffs[1]*z^-1 + coeffs[2]*z^-2
+/**
+ * @brief Calculation poly2 coeffs.
+ * @param[in] r1_hz R1 in Hz.
+ * @param[in] r2_hz R2 in Hz.
+ * @param[in] is_complex Is complex.
+ * @param[in] fs Control update rate in Hz.
+ * @param[in] coeffs Coeffs.
+ */
 static void _calc_poly2_coeffs(parameter_gt r1_hz, parameter_gt r2_hz, int is_complex, parameter_gt fs,
                                parameter_gt coeffs[3])
 {
@@ -70,7 +95,7 @@ static void _calc_poly2_coeffs(parameter_gt r1_hz, parameter_gt r2_hz, int is_co
     parameter_gt k = 2.0f * fs;
     parameter_gt k2 = k * k;
 
-    // 直接返回未归一化的 Z 域系数
+    // Return the unnormalized z-domain coefficients.
     coeffs[0] = k2 + c1 * k + c0;
     coeffs[1] = 2.0f * c0 - 2.0f * k2;
     coeffs[2] = k2 - c1 * k + c0;
@@ -96,7 +121,7 @@ void ctl_init_1p1z(ctrl_1p1z_t* c, parameter_gt gain, parameter_gt f_z, paramete
 
     parameter_gt dc_gain_comp = (f_p > 1e-9f && f_z > 1e-9f) ? (f_p / f_z) : 1.0f;
 
-    // 修复 2：为了补偿零极点带来的固有衰减/放大，必须用乘法！
+    // Multiply by the DC correction to compensate the zero-to-pole ratio.
     parameter_gt final_gain = gain * dc_gain_comp;
 
     c->coef_b[0] = real2ctrl(b0 * final_gain);
@@ -406,4 +431,27 @@ parameter_gt ctl_get_3p3z_phase_lag(ctrl_3p3z_t* c, parameter_gt fs, parameter_g
     parameter_gt phase_den = param_atan2(den_imag, den_real);
 
     return -(phase_num - phase_den);
+}
+
+parameter_gt ctl_get_1p1z_gain(ctrl_1p1z_t* c, parameter_gt fs, parameter_gt f)
+{
+    gmp_ctl_assert(fs > 0);
+    parameter_gt w = CTL_PARAM_CONST_2PI * f / fs;
+    parameter_gt cw = param_cos(w), sw = param_sin(w);
+    parameter_gt a1 = ctrl2param(c->coef_a[0]), b1 = ctrl2param(c->coef_b[1]);
+    parameter_gt nr = ctrl2param(c->coef_b[0]) + b1 * cw, ni = -b1 * sw;
+    parameter_gt dr = 1 + a1 * cw, di = -a1 * sw;
+    parameter_gt den = param_sqrt(dr * dr + di * di);
+    return den < 1e-9f ? 0 : param_sqrt(nr * nr + ni * ni) / den;
+}
+
+parameter_gt ctl_get_1p1z_phase_lag(ctrl_1p1z_t* c, parameter_gt fs, parameter_gt f)
+{
+    gmp_ctl_assert(fs > 0);
+    parameter_gt w = CTL_PARAM_CONST_2PI * f / fs;
+    parameter_gt cw = param_cos(w), sw = param_sin(w);
+    parameter_gt a1 = ctrl2param(c->coef_a[0]), b1 = ctrl2param(c->coef_b[1]);
+    parameter_gt nr = ctrl2param(c->coef_b[0]) + b1 * cw, ni = -b1 * sw;
+    parameter_gt dr = 1 + a1 * cw, di = -a1 * sw;
+    return param_atan2(di, dr) - param_atan2(ni, nr);
 }

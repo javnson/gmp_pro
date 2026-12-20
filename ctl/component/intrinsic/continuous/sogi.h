@@ -1,5 +1,5 @@
 /**
- * @file continuous_sogi.h
+ * @file sogi.h
  * @author Javnson (javnson@zju.edu.cn)
  * @brief Provides a continuous-form Second-Order Generalized Integrator (SOGI).
  * @version 0.2

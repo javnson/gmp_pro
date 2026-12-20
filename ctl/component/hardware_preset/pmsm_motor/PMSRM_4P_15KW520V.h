@@ -1,6 +1,7 @@
 /**
  * @file PMSRM_4P_15KW520V.h
  * @brief Defines parameters for a 15kW Permanent Magnet Synchronous Reluctance Motor (PMSRM).
+ * @warning The stored phase current limit is below the rated phase current. Verify both settings.
  * @details This file contains the electrical, mechanical, and operational parameters
  * for a specific high-power, salient-pole PMSM. These macros are intended
  * to be used throughout the motor control application to configure various
@@ -33,22 +34,30 @@ extern "C"
 //================================================================================
 // Motor & System Identification
 //================================================================================
-#define MOTOR_TYPE         PMSM_MOTOR ///< Specifies the motor type as a Permanent Magnet Synchronous Motor.
-#define MOTOR_ENCODER_TYPE RS485_ABS  ///< Specifies the encoder type as an RS485 absolute encoder.
+/** @brief Specifies the motor type as a Permanent Magnet Synchronous Motor. */
+#define MOTOR_TYPE         PMSM_MOTOR
+/** @brief Specifies the encoder type as an RS485 absolute encoder. */
+#define MOTOR_ENCODER_TYPE RS485_ABS
 
 //================================================================================
 // Electrical Parameters
 //================================================================================
-#define MOTOR_PARAM_RS   ((0.1215))   ///< Stator resistance per phase (Ohm).
-#define MOTOR_PARAM_LD   ((3.03e-3))  ///< D-axis inductance (H).
-#define MOTOR_PARAM_LQ   ((20.19e-3)) ///< Q-axis inductance (H). Note: Lq > Ld indicates a salient-pole machine.
-#define MOTOR_PARAM_FLUX ((0.44))     ///< Permanent magnet flux linkage (Wb).
+/** @brief Stator resistance per phase (Ohm). */
+#define MOTOR_PARAM_RS   ((0.1215))
+/** @brief D-axis inductance (H). */
+#define MOTOR_PARAM_LD   ((3.03e-3))
+/** @brief Q-axis inductance (H). Note: Lq > Ld indicates a salient-pole machine. */
+#define MOTOR_PARAM_LQ   ((20.19e-3))
+/** @brief Permanent magnet flux linkage (Wb). */
+#define MOTOR_PARAM_FLUX ((0.44))
 
 //================================================================================
 // Mechanical Parameters
 //================================================================================
-#define MOTOR_PARAM_POLE_PAIRS ((2))     ///< Number of pole pairs in the motor.
-#define MOTOR_PARAM_INERTIA    ((0.018)) ///< Total rotor inertia (kg*m^2).
+/** @brief Number of pole pairs in the motor. */
+#define MOTOR_PARAM_POLE_PAIRS ((2))
+/** @brief Total rotor inertia (kg*m^2). */
+#define MOTOR_PARAM_INERTIA    ((0.018))
 
 //================================================================================
 // Characteristic Constants (Calculated)
@@ -66,18 +75,26 @@ extern "C"
 //================================================================================
 // Rated Operating Parameters
 //================================================================================
-#define MOTOR_PARAM_RATED_VOLTAGE   ((500.0)) ///< Rated operating voltage (V).
-#define MOTOR_PARAM_RATED_CURRENT   ((32.09)) ///< Rated phase current (A, Peak).
-#define MOTOR_PARAM_RATED_FREQUENCY ((100.0)) ///< Rated operating frequency at rated speed (Hz).
-#define MOTOR_PARAM_RATED_SPEED     ((3000))  ///< Rated operating speed (RPM).
-#define MOTOR_PARAM_RATED_TORQUE    ((47.8))  ///< Rated continuous torque (N*m).
+/** @brief Rated operating voltage (V). */
+#define MOTOR_PARAM_RATED_VOLTAGE   ((500.0))
+/** @brief Rated phase current (A, Peak). */
+#define MOTOR_PARAM_RATED_CURRENT   ((32.09))
+/** @brief Rated electrical frequency in Hz. */
+#define MOTOR_PARAM_RATED_FREQUENCY ((100.0))
+/** @brief Rated operating speed (mechanical RPM). */
+#define MOTOR_PARAM_RATED_SPEED     ((3000))
+/** @brief Rated continuous torque (N*m). */
+#define MOTOR_PARAM_RATED_TORQUE    ((47.8))
 
 //================================================================================
 // Absolute Maximum Ratings & Limits
 //================================================================================
-#define MOTOR_PARAM_MAX_SPEED      ((3000)) ///< Maximum allowable speed (RPM).
-#define MOTOR_PARAM_MAX_PH_CURRENT ((20.0)) ///< Maximum allowable phase current (A, Peak).
+/** @brief Preset maximum speed (mechanical RPM). */
+#define MOTOR_PARAM_MAX_SPEED      ((3000))
+/** @brief Preset maximum phase current (A, Peak). */
+#define MOTOR_PARAM_MAX_PH_CURRENT ((20.0))
 /**
+ * @brief Preset upper DC bus voltage in V.
  * @warning The maximum DC bus voltage is defined as 150V, which seems unusually
  * low for a motor rated at 500V. Please verify this value.
  */

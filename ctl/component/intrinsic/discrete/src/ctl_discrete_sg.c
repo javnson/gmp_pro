@@ -1,3 +1,8 @@
+/**
+ * @file ctl_discrete_sg.c
+ * @brief Discrete signal generator implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 #include <math.h>
 

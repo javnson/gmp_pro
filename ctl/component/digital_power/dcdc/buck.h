@@ -66,11 +66,18 @@ void ctl_dcdc_blueprint_buck_cascade(ctl_dcdc_core_init_t* init_config, const ct
  */
 typedef struct _tag_buck_modulator_t
 {
-    pwm_channel_t pwm;
+    pwm_channel_t pwm; //!< PWM.
     ctrl_gt duty_max; //!< Max duty to ensure bottom switch turns on for bootstrap.
     ctrl_gt duty_min; //!< Min duty to ensure top switch minimum ON time.
 } buck_modulator_t;
 
+/**
+ * @brief Initialize the buck modulator.
+ * @param[out] mod Buck modulator instance.
+ * @param[in] full_scale Timer count representing full modulation.
+ * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
+ * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
+ */
 GMP_STATIC_INLINE void ctl_init_buck_modulator(buck_modulator_t* mod, pwm_gt full_scale, ctrl_gt duty_max,
                                                ctrl_gt duty_min)
 {
@@ -79,6 +86,13 @@ GMP_STATIC_INLINE void ctl_init_buck_modulator(buck_modulator_t* mod, pwm_gt ful
     mod->duty_min = duty_min;
 }
 
+/**
+ * @brief Advance the buck modulator once per update.
+ * @param[in,out] mod Buck modulator instance.
+ * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+ * @param[in] v_in Measured input voltage in p.u.
+ * @return PWM compare value in timer counts.
+ */
 GMP_STATIC_INLINE pwm_gt ctl_step_buck_modulator(buck_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_in)
 {
     ctrl_gt v_in_safe = (v_in > real2ctrl(0.1f)) ? v_in : real2ctrl(0.1f);

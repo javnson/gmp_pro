@@ -1,3 +1,8 @@
+/**
+ * @file ctl_adv_sinc_interpolator.c
+ * @brief Adv sinc interpolator implementation.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 

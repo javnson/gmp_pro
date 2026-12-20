@@ -7,9 +7,9 @@
  *
  * @copyright Copyright GMP(c) 2026
  *
- * This module contains high-performance PID controllers featuring back-calculation 
+ * This module contains high-performance PID controllers featuring back-calculation
  * anti-windup and derivative low-pass filtering. Both parallel and series forms are provided.
- * * @warning Initialization functions (e.g., ctl_init_pid_aw_par) MUST be strictly 
+ * @warning Initialization functions (e.g., ctl_init_pid_aw_par) MUST be strictly
  * paired with their corresponding step functions (e.g., ctl_step_pid_aw_par).
  */
 

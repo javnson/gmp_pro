@@ -1,3 +1,8 @@
+/**
+ * @file ctl_mc_trapezoudal_traj.c
+ * @brief Mc trapezoudal trajectory implementation.
+ */
+
 
 
 #include <ctl/math_block/gmp_math.h>
@@ -7,8 +12,8 @@
 
 #include <ctl/component/motor_control/motion/trapezoidal_traj.h>
 
-/**
- * @brief Initializes the trapezoidal planner and aligns all variables to Speed PU base.
+/*
+ * Initializes the trapezoidal planner and aligns all variables to Speed PU base.
  */
 void ctl_init_trap_planner(ctl_trap_planner_t* planner, const ctl_trap_planner_init_t* init)
 {

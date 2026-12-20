@@ -1,7 +1,17 @@
+/**
+ * @file ctl_dp_voltage_ctrl.c
+ * @brief Capacitor-voltage outer loop for an LC-filtered inverter.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/digital_power/inv/inv_voltage_ctrl.h>
 
+/**
+ * @brief Derive voltage-loop bandwidth, PI zero and current limits from the GFL plant parameters.
+ * @param[out] voltage_init Prepared voltage-loop design including capacitor value in F.
+ * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
+ */
 void ctl_auto_tuning_voltage_inv(inv_voltage_ctrl_init_t* voltage_init, const gfl_inv_ctrl_init_t* gfl_init)
 {
     gmp_ctl_assert(voltage_init);
@@ -24,6 +34,11 @@ void ctl_auto_tuning_voltage_inv(inv_voltage_ctrl_init_t* voltage_init, const gf
     voltage_init->flag_enable_square_limit = 0;
 }
 
+/**
+ * @brief Configure capacitor-voltage gains, feedforward and current bounds before enabling the loop.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_update_voltage_inv_coeff(inv_voltage_ctrl_t* voltage, const inv_voltage_ctrl_init_t* init)
 {
     parameter_gt kp;
@@ -64,6 +79,11 @@ void ctl_update_voltage_inv_coeff(inv_voltage_ctrl_t* voltage, const inv_voltage
     voltage->flag_enable_square_limit = init->flag_enable_square_limit;
 }
 
+/**
+ * @brief Initialize an inactive voltage loop with feedforward enabled and disconnected ports.
+ * @param[in,out] voltage Capacitor-voltage controller state.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_voltage_inv(inv_voltage_ctrl_t* voltage, const inv_voltage_ctrl_init_t* init)
 {
     gmp_ctl_assert(voltage);

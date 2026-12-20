@@ -58,10 +58,9 @@ void ctl_attach_mtr_protect_port(ctl_mtr_protect_t* prot, ctrl_gt* u_dc, ctl_vec
     prot->ptr_inv_temp = inv_temp;
 }
 
-/**
- * @brief Main Loop Protection Dispatch. 
+/*
+ * Main Loop Protection Dispatch.
  * This calling frequency of this function should be less than 1kHz.
- * @return 1 if fault active, 0 if safe
  */
 fast_gt ctl_dispatch_mtr_protect_slow(ctl_mtr_protect_t* prot)
 {

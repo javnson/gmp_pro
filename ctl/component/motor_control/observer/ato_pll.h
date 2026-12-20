@@ -27,6 +27,9 @@ extern "C"
 /* Angle Tracking Observer (Software PLL)                                    */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief Ato PLL data and operating state.
+ */
 typedef struct _tag_ato_pll_t
 {
     // --- Core Sub-modules ---
@@ -56,6 +59,7 @@ void ctl_init_ato_pll(ctl_ato_pll_t* pll, parameter_gt bandwidth_hz, parameter_g
 
 /**
  * @brief Clears the internal states of the PLL.
+ * @param[in,out] pll Ato PLL instance.
  */
 GMP_STATIC_INLINE void ctl_clear_ato_pll(ctl_ato_pll_t* pll)
 {
@@ -67,6 +71,9 @@ GMP_STATIC_INLINE void ctl_clear_ato_pll(ctl_ato_pll_t* pll)
 /**
  * @brief Dynamically updates the PLL tracking gains (Gain Scheduling API).
  * @details Allows outer loops to adjust PLL bandwidth based on speed for robustness.
+ * @param[in,out] pll Ato PLL instance.
+ * @param[in] kp_pu_new Updated proportional gain on the tracking loop base.
+ * @param[in] ki_pu_new Updated integral gain on the tracking loop base.
  */
 GMP_STATIC_INLINE void ctl_set_ato_pll_gains(ctl_ato_pll_t* pll, ctrl_gt kp_pu_new, ctrl_gt ki_pu_new)
 {
@@ -76,6 +83,9 @@ GMP_STATIC_INLINE void ctl_set_ato_pll_gains(ctl_ato_pll_t* pll, ctrl_gt kp_pu_n
 
 /**
  * @brief Forces the PLL angle and speed to specific values (Bumpless start).
+ * @param[in,out] pll Ato PLL instance.
+ * @param[in] angle_pu Electrical angle in turns, 1.0 == 2*pi rad.
+ * @param[in] speed_pu Speed in p.u.
  */
 GMP_STATIC_INLINE void ctl_sync_ato_pll(ctl_ato_pll_t* pll, ctrl_gt angle_pu, ctrl_gt speed_pu)
 {
@@ -86,6 +96,8 @@ GMP_STATIC_INLINE void ctl_sync_ato_pll(ctl_ato_pll_t* pll, ctrl_gt angle_pu, ct
 
 /**
  * @brief Executes one step of the Angle Tracking Observer.
+ * @param[in,out] pll Ato PLL instance.
+ * @param[in] phase_err Phase tracking error.
  */
 GMP_STATIC_INLINE void ctl_step_ato_pll(ctl_ato_pll_t* pll, ctrl_gt phase_err)
 {

@@ -1,7 +1,7 @@
 /**
- * @file three_phase_additional.h
+ * @file inv_hcm.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for a preset three-phase DC/AC inverter additional controller.
+ * @brief Synchronous-frame harmonic compensation for inverter control.
  * @version 1.0
  * @date 2026-01-26
  *
@@ -9,12 +9,8 @@
  */
 
 /** 
- * @defgroup CTL_TOPOLOGY_GFL_INV_H_API Three-Phase GFL Inverter Topology API (Header)
+ * @addtogroup CTL_TOPOLOGY_GFL_INV_H_API
  * @{
- * @ingroup CTL_DP_LIB
- * @brief Defines the data structures, control flags, and function interfaces for a
- * comprehensive three-phase inverter, including harmonic compensation, droop control,
- * and multiple operating modes.
  */
 
 #ifndef _FILE_THREE_PHASE_ADDITIONAL_
@@ -56,40 +52,41 @@ typedef struct _tag_inv_dq_hcm
     //
     // --- Input Ports (Pointers) ---
     //
-    ctl_vector2_t* dq_meas; //!< RO: Pointer to measured DQ quantity (Current or Voltage).
-    ctl_vector2_t* dq_set;  //!< RO: Pointer to target DQ setpoint (Usually points to a Zero vector).
+    ctl_vector2_t* dq_meas; /**< Borrowed d-q harmonic feedback vector in p.u. */
+    ctl_vector2_t* dq_set; /**< Borrowed d-q harmonic reference vector in p.u. */
 
     //
     // --- Output Ports ---
     //
-    ctl_vector2_t dq_out; //!< RO: Compensated output vector.
+    ctl_vector2_t dq_out; /**< Saturated d-q harmonic correction in p.u. */
 
     //
     // --- Internal Controllers ---
     //
 
     // D-Axis Resonators
-    qr_ctrl_t qr_d_6th;  //!< D-axis 6th harmonic controller.
-    qr_ctrl_t qr_d_12th; //!< D-axis 12th harmonic controller.
+    qr_ctrl_t qr_d_6th; /**< D-axis 6th harmonic controller. */
+    qr_ctrl_t qr_d_12th; /**< D-axis 12th harmonic controller. */
 
     // Q-Axis Resonators
-    qr_ctrl_t qr_q_6th;  //!< Q-axis 6th harmonic controller.
-    qr_ctrl_t qr_q_12th; //!< Q-axis 12th harmonic controller.
+    qr_ctrl_t qr_q_6th; /**< Q-axis 6th harmonic controller. */
+    qr_ctrl_t qr_q_12th; /**< Q-axis 12th harmonic controller. */
 
     // Saturation Blocks (Safety)
-    ctl_saturation_t sat_d; //!< Saturation for D-axis output.
-    ctl_saturation_t sat_q; //!< Saturation for Q-axis output.
+    ctl_saturation_t sat_d; /**< Saturation for D-axis output. */
+    ctl_saturation_t sat_q; /**< Saturation for Q-axis output. */
 
     //
     // --- Control Flags ---
     //
-    fast_gt flag_enable_6th;  //!< 1: Enable 6th harmonic compensation.
-    fast_gt flag_enable_12th; //!< 1: Enable 12th harmonic compensation.
+    fast_gt flag_enable_6th; /**< 1: Enable 6th harmonic compensation. */
+    fast_gt flag_enable_12th; /**< 1: Enable 12th harmonic compensation. */
 
 } inv_dq_hcm_t;
 
 /**
- * @brief Clears internal states of all resonators.
+ * @brief Reset the sixth and twelfth harmonic resonators and their combined output.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
  */
 GMP_STATIC_INLINE void ctl_clear_dq_hcm(inv_dq_hcm_t* hcm)
 {
@@ -106,39 +103,39 @@ GMP_STATIC_INLINE void ctl_clear_dq_hcm(inv_dq_hcm_t* hcm)
  */
 typedef struct _tag_inv_dq_hcm_init
 {
-    parameter_gt fs;        //!< Sampling frequency (Hz).
-    parameter_gt freq_base; //!< Fundamental grid frequency (Hz) - used to derive 6th/12th.
+    parameter_gt fs; /**< Positive control execution rate in Hz. */
+    parameter_gt freq_base; /**< Nominal electrical grid frequency in Hz. */
 
     // --- 6th Harmonic (Physical 5th & 7th) ---
-    parameter_gt kr_6th; //!< Resonant gain for 6th harmonic (300Hz/360Hz).
-    parameter_gt bw_6th; //!< Bandwidth for 6th harmonic (Hz), usually 2-5Hz.
+    parameter_gt kr_6th; /**< Resonant gain for 6th harmonic (300Hz/360Hz). */
+    parameter_gt bw_6th; /**< Sixth harmonic resonator bandwidth in Hz. */
 
     // --- 12th Harmonic (Physical 11th & 13th) ---
-    parameter_gt kr_12th; //!< Resonant gain for 12th harmonic (600Hz/720Hz).
-    parameter_gt bw_12th; //!< Bandwidth for 12th harmonic (Hz), usually 2-5Hz.
+    parameter_gt kr_12th; /**< Resonant gain for 12th harmonic (600Hz/720Hz). */
+    parameter_gt bw_12th; /**< Twelfth harmonic resonator bandwidth in Hz. */
 
     // --- Safety ---
-    parameter_gt out_limit; //!< Output saturation limit (p.u.). Crucial for feedforward safety.
+    parameter_gt out_limit; /**< Output saturation limit (p.u.). Crucial for feedforward safety. */
 
 } inv_dq_hcm_init_t;
 
 /**
- * @brief Initializes the HCM module.
- * @details Calculates QR coefficients using Frequency Pre-warping.
+ * @brief Initialize paired d-q harmonic resonators and output bounds.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
+ * @param[in] init Design settings with positive control rate fs in Hz.
  */
 void ctl_init_dq_hcm(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init);
 
 /**
- * @brief Updates the resonant parameters.
- * @param hcm Pointer to HCM object.
- * @param new_freq_base New fundamental frequency (Hz).
- * @param init Original init structure (to retrieve Kr and BW settings).
+ * @brief Apply a new fundamental frequency to both harmonic orders before resuming the loop.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
+ * @param[in] init New fundamental frequency and harmonic tuning in Hz.
  */
 void ctl_update_dq_hcm_freq(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init);
 
 /**
- * @brief Executes one step of the Harmonic Compensation.
- * @param hcm Pointer to HCM object.
+ * @brief Evaluate the enabled d-q harmonic branches and saturate their sum once per sample.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
  */
 GMP_STATIC_INLINE void ctl_step_dq_hcm(inv_dq_hcm_t* hcm)
 {
@@ -173,10 +170,10 @@ GMP_STATIC_INLINE void ctl_step_dq_hcm(inv_dq_hcm_t* hcm)
 }
 
 /**
- * @brief Attaches the HCM to data sources.
- * @param hcm Pointer to HCM object.
- * @param dq_meas Pointer to the measured value (e.g., &gfl->idq).
- * @param dq_set Pointer to the setpoint (e.g., &zero_vector).
+ * @brief Bind the measured and commanded vectors used to form harmonic error.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
+ * @param[in] dq_meas Live d-q measurement in the controlled quantity's p.u. base.
+ * @param[in] dq_set Live d-q reference in the same frame and p.u. base.
  */
 GMP_STATIC_INLINE void ctl_attach_dq_hcm(inv_dq_hcm_t* hcm, ctl_vector2_t* dq_meas, ctl_vector2_t* dq_set)
 {

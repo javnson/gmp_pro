@@ -31,12 +31,12 @@ extern "C"
  * the model's output (the disturbance) is used to generate a corrective
  * control action. This structure provides excellent setpoint tracking and
  * disturbance rejection.
- * 
- * Plant Model (FOPDT): 
+ *
+ * Plant Model (FOPDT):
  * @f[ G_p(s) = \frac{K_p e^{-\theta_p s}}{\tau_p s + 1} @f]
- * IMC Controller: 
+ * IMC Controller:
  * @f[ Q(s) = \frac{1}{K_p} \frac{\tau_p s + 1}{\lambda s + 1} @f]
- * The overall control law is: 
+ * The overall control law is:
  * @f[ u(s) = Q(s) (r(s) - d(s)) @f]
  * where d(s) is the estimated disturbance: @f[ d(s) = y_p(s) - y_m(s) @f]
  *
@@ -47,6 +47,9 @@ extern "C"
 // Type Defines
 //================================================================================
 
+/**
+ * @brief Maximum delay-line capacity in controller samples.
+ */
 #define IMC_MAX_DEAD_TIME_SAMPLES (50) // Maximum allowable dead time in samples
 
 /**
@@ -102,8 +105,8 @@ typedef struct
  * @brief Initializes the IMC module.
  * @details Calculates the discrete-time equivalents of the plant model and the
  * IMC controller Q based on the continuous-time FOPDT parameters.
- * @param[out] imc  Pointer to the IMC structure.
- * @param[in]  init Pointer to the initialization parameters.
+ * @param[out] imc Pointer to the IMC structure.
+ * @param[in] init Pointer to the initialization parameters.
  * @return 0 on success, -1 on error (e.g., dead time too long).
  */
 int ctl_init_imc(ctl_imc_controller_t* imc, const ctl_imc_init_t* init);
@@ -128,9 +131,9 @@ GMP_STATIC_INLINE void ctl_clear_imc(ctl_imc_controller_t* imc)
 
 /**
  * @brief Executes one step of the Internal Model Control algorithm.
- * @param[out] imc    Pointer to the IMC structure.
- * @param[in]  r      The reference command for the system.
- * @param[in]  y_p    The measured output from the plant.
+ * @param[out] imc Pointer to the IMC structure.
+ * @param[in] r The reference command for the system.
+ * @param[in] y_p The measured output from the plant.
  * @return The calculated control signal `u` to be sent to the plant.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_imc(ctl_imc_controller_t* imc, ctrl_gt r, ctrl_gt y_p)

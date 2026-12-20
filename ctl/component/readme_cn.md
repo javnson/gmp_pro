@@ -22,6 +22,6 @@
 - 选择模块和源码时以 `tools/facilities_generator/src_mgr/gmp_framework_dic.json` 为准，并核对其直接依赖。
 - `sys_compile`、`sys_sim`、`sys_hw` 分别表示编译、仿真/单元测试、实物验证，不能互相替代。
 
-当前 `digital_power.h`、`motor_control.h` 和 `intrinsic.h` 聚合头仍包含已经不存在的历史 include，不能作为可靠的总入口。应包含具体模块头，或让工程的 `gmp_src_mgr` 选择并生成依赖。`dsa.h` 在本次校核时没有缺失 include。
+四个 C 聚合头已按当前目录整理。单模块可以直接包含具体头文件，或在[资源管理器](../../tools/facilities_generator/src_mgr/README_CN.md)选择依赖。跨实现使用请看[单精度 C](../component_f/README_CN.md)、[C++17 模板](../../cctl/ctl_component/README_CN.md)和[数值测试](../../cctl/tb/ctl_component_test/README_CN.md)。
 
 模块清单与注册状态见 [组件模块表](COMPONENT_MODULE_CATALOG.md)，开发约束见 [组件开发规范](COMPONENT_DEVELOPMENT_SPEC.md)。具体函数签名必须以对应头文件为准。

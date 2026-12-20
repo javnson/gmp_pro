@@ -22,16 +22,27 @@ extern "C"
 {
 #endif
 
+/**
+ * @brief Startup excitation data and operating state.
+ */
 typedef struct _tag_startup_excitation
 {
-    ctrl_gt startup_id_ref;
-    ctrl_gt closed_loop_id_ref;
-    ctrl_gt fade_start_speed_pu;
-    ctrl_gt fade_end_speed_pu;
-    ctrl_gt id_ref_out;
-    ctrl_gt closed_loop_weight;
+    ctrl_gt startup_id_ref; //!< Initial d-axis excitation current in p.u.
+    ctrl_gt closed_loop_id_ref; //!< Closed-loop d-axis current command in p.u.
+    ctrl_gt fade_start_speed_pu; //!< Speed magnitude in p.u. below which startup excitation is held.
+    ctrl_gt fade_end_speed_pu; //!< Speed magnitude in p.u. at which the closed-loop current command takes over.
+    ctrl_gt id_ref_out; //!< Blended d-axis current command in p.u.
+    ctrl_gt closed_loop_weight; //!< Interpolation weight from startup (0) to closed-loop excitation (1).
 } ctl_startup_excitation_t;
 
+/**
+ * @brief Initialize the startup excitation.
+ * @param[out] scheduler Startup excitation instance.
+ * @param[in] startup_id_ref Initial d-axis excitation current in p.u.
+ * @param[in] closed_loop_id_ref Closed-loop d-axis current command in p.u.
+ * @param[in] fade_start_speed_pu Speed magnitude in p.u. below which startup excitation is held.
+ * @param[in] fade_end_speed_pu Speed magnitude in p.u. at which the closed-loop current command takes over.
+ */
 GMP_STATIC_INLINE void ctl_init_startup_excitation(ctl_startup_excitation_t* scheduler,
                                                    ctrl_gt startup_id_ref,
                                                    ctrl_gt closed_loop_id_ref,
@@ -46,6 +57,12 @@ GMP_STATIC_INLINE void ctl_init_startup_excitation(ctl_startup_excitation_t* sch
     scheduler->closed_loop_weight = CTL_CTRL_CONST_ZERO;
 }
 
+/**
+ * @brief Schedule the d-axis excitation using the current per-unit speed.
+ * @param[in,out] scheduler Startup excitation instance.
+ * @param[in] speed_pu Signed speed in p.u. Only its magnitude enters the excitation schedule.
+ * @return Scheduled d-axis current reference in p.u.
+ */
 GMP_STATIC_INLINE ctrl_gt ctl_step_startup_excitation(ctl_startup_excitation_t* scheduler,
                                                        ctrl_gt speed_pu)
 {

@@ -1,7 +1,7 @@
 /**
  * @file pll_ddsrf.h
  * @author Javnson (javnson@zju.edu.cn)
- * @brief Header-only library for a three-phase Synchronous Reference Frame PLL (SRF-PLL).
+ * @brief Decoupled dual synchronous-frame PLL for unbalanced grid voltages.
  * @version 1.1
  * @date 2025-08-05
  *
@@ -13,10 +13,8 @@
 #include <ctl/component/intrinsic/discrete/discrete_filter.h>
 
 /**
- * @defgroup CTL_PLL_API Phase-Locked Loop (PLL) API
+ * @addtogroup CTL_PLL_API
  * @{
- * @ingroup CTL_DP_LIB
- * @brief A standard three-phase SRF-PLL for grid synchronization.
  */
 
 #ifndef _FILE_THREE_PHASE_PLL_DDSRF_H_
@@ -28,6 +26,7 @@ extern "C"
 #endif // __cplusplus
 
 #ifndef CTL_DDSRF_USE_DOUBLE_ANGLE_FORMULA
+/** @brief Set to 1 to derive the double-angle phasor algebraically from the PLL phasor. */
 #define CTL_DDSRF_USE_DOUBLE_ANGLE_FORMULA (0)
 #endif // CTL_DDSRF_USE_DOUBLE_ANGLE_FORMULA
 
@@ -41,69 +40,80 @@ typedef struct _tag_ddsrf_pll
     //
     // Input Variables
     //
-    ctrl_gt e_alpha; //!< Input voltage in the alpha-axis of the stationary reference frame.
-    ctrl_gt e_beta;  //!< Input voltage in the beta-axis of the stationary reference frame.
+    ctrl_gt e_alpha; /**< Alpha-axis voltage input in p.u. */
+    ctrl_gt e_beta; /**< Beta-axis voltage input in p.u. */
 
     //
     // --- Decoupling Network States ---
     //
-    ctl_vector2_t v_pos_raw; //!< Raw voltage in positive sequence frame (contains 2*omega ripple).
-    ctl_vector2_t v_neg_raw; //!< Raw voltage in negative sequence frame (contains 2*omega ripple).
+    ctl_vector2_t v_pos_raw; /**< Positive-frame voltage before decoupling in p.u. */
+    ctl_vector2_t v_neg_raw; /**< Negative-frame voltage before decoupling in p.u. */
 
-    ctl_vector2_t v_pos_dc; //!< Decoupled (Filtered) Positive Sequence Voltage (DC).
-    ctl_vector2_t v_neg_dc; //!< Decoupled (Filtered) Negative Sequence Voltage (DC).
+    ctl_vector2_t v_pos_dc; /**< Decoupled (Filtered) Positive Sequence Voltage (DC). */
+    ctl_vector2_t v_neg_dc; /**< Decoupled (Filtered) Negative Sequence Voltage (DC). */
 
     //
     // --- Output Variables ---
     //
-    ctrl_gt v_pos_mag; //!< Magnitude of positive sequence voltage.
-    ctrl_gt v_neg_mag; //!< Magnitude of negative sequence voltage.
+    ctrl_gt v_pos_mag; /**< Positive-frame d-axis voltage estimate in p.u. */
+    ctrl_gt v_neg_mag; /**< Signed d-axis voltage in the negative frame in p.u. Use both axes for magnitude. */
 
-    ctrl_gt theta;        //!< Estimated grid angle, in per-unit format (0 to 1.0 represents 0 to 2*pi).
-    ctl_vector2_t phasor; //!< Phasor corresponding to the estimated angle {cos(theta), sin(theta)}.
-    ctrl_gt freq_pu;      //!< Estimated grid frequency, in per-unit format.
+    ctrl_gt theta; /**< Integrated electrical angle in turns, 1.0 == 2*pi rad. */
+    ctl_vector2_t phasor; /**< Electrical sine and cosine indexed by phasor_sin and phasor_cos. */
+    ctrl_gt freq_pu; /**< Estimated electrical frequency divided by nominal frequency in Hz. */
 
     //
     // Intermediate Variables
     //
-    ctrl_gt e_error; //!< The error signal (q-axis voltage) used by the PI controller.
+    ctrl_gt e_error; /**< PLL q-axis voltage error in p.u. */
 
-    ctl_vector2_t phasor_2w; //!< Phasor for 2*theta {cos(2theta), sin(2theta)}.
+    ctl_vector2_t phasor_2w; /**< Double-angle sine and cosine used for sequence decoupling. */
 
     //
     // Parameters
     //
-    ctrl_gt freq_sf; //!< Scaling factor to convert per-unit frequency to per-unit angle increment per tick.
+    ctrl_gt freq_sf; /**< Electrical turns per tick at nominal frequency. */
 
     //
     // Internal Controller Objects
     //
-    ctl_pid_t pid_pll; //!< PI controller for the phase-locking loop. Output is the frequency deviation.
+    ctl_pid_t pid_pll; /**< PI controller for the phase-locking loop. Output is the frequency deviation. */
 
     // Four Low-Pass Filters are required for the decoupling network.
     // Cutoff frequency is typically set to freq_grid / sqrt(2).
-    ctl_filter_IIR1_t lpf_pos_d;
-    ctl_filter_IIR1_t lpf_pos_q;
-    ctl_filter_IIR1_t lpf_neg_d;
-    ctl_filter_IIR1_t lpf_neg_q;
+    ctl_filter_IIR1_t lpf_pos_d; /**< Positive-sequence d-axis voltage filter. */
+    ctl_filter_IIR1_t lpf_pos_q; /**< Positive-sequence q-axis voltage filter. */
+    ctl_filter_IIR1_t lpf_neg_d; /**< Negative-sequence d-axis voltage filter. */
+    ctl_filter_IIR1_t lpf_neg_q; /**< Negative-sequence q-axis voltage filter. */
 
 } ddsrf_pll_t;
 
 /**
- * @brief Initialize the DDSRF-PLL.
+ * @brief Initialize both rotating frames, decoupling filters and the PLL regulator.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+ * @param[in] pid_ki PLL integral gain per second.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] decoupling_fc Cutoff frequency of the sequence decoupling filters in Hz.
  */
 void ctl_init_ddsrf_pll(ddsrf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, parameter_gt pid_ki,
                         parameter_gt f_ctrl, parameter_gt decoupling_fc);
 
 /**
- * @brief Auto-tune and initialize the DDSRF-PLL.
- * @details Bandwidth usually 20-30Hz. Decoupling FC usually f_base/sqrt(2).
+ * @brief Derive the DDSRF regulator and decoupling filters from the design bandwidth.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] f_base Nominal electrical frequency in Hz.
+ * @param[in] f_ctrl Positive PLL execution rate in Hz.
+ * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+ * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
  */
 void ctl_init_ddsrf_pll_auto_tune(ddsrf_pll_t* pll, parameter_gt f_base, parameter_gt f_ctrl, parameter_gt voltage_mag,
                                   parameter_gt bandwidth_hz);
 
 /**
- * @brief Clears internal states.
+ * @brief Reset sequence filters and phase state to zero angle and nominal frequency.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
  */
 GMP_STATIC_INLINE void ctl_clear_ddsrf_pll(ddsrf_pll_t* pll)
 {
@@ -136,11 +146,13 @@ GMP_STATIC_INLINE void ctl_clear_ddsrf_pll(ddsrf_pll_t* pll)
 }
 
 /**
- * @brief Executes one step of the DDSRF-PLL algorithm.
- * @param[in,out] pll Pointer to the DDSRF-PLL structure.
- * @param[in] alpha Measured alpha-axis voltage.
- * @param[in] beta Measured beta-axis voltage.
- * @return Estimated grid angle (theta) in p.u.
+ * @brief Extract the positive sequence in two rotating frames and advance the electrical angle at f_ctrl.
+ * @details The phasor is evaluated at the start of the sample. The returned electrical angle includes the
+ * current frequency increment.
+ * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
+ * @param[in] alpha Stationary alpha-axis voltage in p.u.
+ * @param[in] beta Stationary beta-axis voltage in p.u.
+ * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ddsrf_pll(ddsrf_pll_t* pll, ctrl_gt alpha, ctrl_gt beta)
 {
@@ -235,19 +247,9 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ddsrf_pll(ddsrf_pll_t* pll, ctrl_gt alpha, ct
     pll->theta += ctl_mul(pll->freq_pu, pll->freq_sf);
     pll->theta = ctrl_mod_1(pll->theta); // Wrap [0, 1.0]
 
-    // 8. Update Output Magnitudes
-    // Magnitudes are simply the D-component in SRF if Q is regulated to 0 (for Pos seq)
-    // For Neg seq, magnitude is sqrt(d^2 + q^2).
-    // Here we simply output the DC components, user can calculate sqrt if needed.
-    // Or approximate mag = d for pos seq.
+    // These legacy fields expose signed d-axis projections. For either magnitude, use both DC axes.
     pll->v_pos_mag = pll->v_pos_dc.dat[phase_d];
-
-    // For negative sequence, we might want the vector magnitude
-    // If not computationally expensive:
-    // pll->v_neg_mag = sqrt(d*d + q*q);
-    // For now, assign d component or implement explicit mag calc based on demand.
-    // Simple Approximation:
-    pll->v_neg_mag = pll->v_neg_dc.dat[phase_d]; // Placeholder if neg q is small, else needs sqrt
+    pll->v_neg_mag = pll->v_neg_dc.dat[phase_d];
 
     return pll->theta;
 }

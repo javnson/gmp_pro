@@ -1,3 +1,8 @@
+/**
+ * @file ctl_track_pid.c
+ * @brief Track PID implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/intrinsic/continuous/track_pid.h>

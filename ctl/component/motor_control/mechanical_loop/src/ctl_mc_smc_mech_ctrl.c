@@ -1,12 +1,12 @@
 /**
- * @file motion_init.c
+ * @file ctl_mc_smc_mech_ctrl.c
  * @author Javnson (javnson@zju.edu.cn)
- * @brief 
+ * @brief
  * @version 0.1
  * @date 2024-09-30
- * 
+ *
  * @copyright Copyright GMP(c) 2024
- * 
+ *
  */
 
 #include <ctl/math_block/gmp_math.h>
@@ -14,9 +14,9 @@
 #include <ctl/component/motor_control/mechanical_loop/smc_mech_ctrl.h>
 
 
-/**
- * @brief Auto-tunes the SMC parameters and scales them to the PU system.
- * * @details
+/*
+ * Auto-tunes the SMC parameters and scales them to the PU system.
+ * @details
  * **1. Physical Sliding Surface & Equivalent Control:**
  * Sliding surface: @f$ s_{phy} = \lambda_{phy} \theta_{err\_rad} + \omega_{err\_rad} @f$
  * Equivalent gain: @f$ \eta_{2\_phy} = \frac{J \lambda_{phy}}{K_t} @f$

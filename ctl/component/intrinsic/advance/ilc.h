@@ -84,8 +84,8 @@ typedef struct _tag_ilc_t
 /**
  * @brief Initializes the ILC module.
  * @details Assigns the user-provided buffers and sets the controller parameters.
- * @param[out] ilc  Pointer to the ILC structure.
- * @param[in]  init Pointer to the initialization parameters.
+ * @param[out] ilc Pointer to the ILC structure.
+ * @param[in] init Pointer to the initialization parameters.
  */
 void ctl_init_ilc(ctl_ilc_controller_t* ilc, const ctl_ilc_init_t* init);
 
@@ -101,7 +101,7 @@ GMP_STATIC_INLINE void ctl_clear_ilc(ctl_ilc_controller_t* ilc)
     ilc->time_step = 0;
 }
 
-/**
+/*
  * @brief Prepares the controller for the next iteration.
  * @details This function should be called exactly once at the end of each completed
  * trajectory. It updates the stored control and error signals for the next run.
@@ -125,17 +125,17 @@ GMP_STATIC_INLINE void ctl_clear_ilc(ctl_ilc_controller_t* ilc)
 
 /**
  * @brief Executes one step of the Iterative Learning Control algorithm.
- * @param[out] ilc    Pointer to the ILC structure.
- * @param[in]  r      The reference command for the current time step.
- * @param[in]  y_p    The measured output from the plant for the current time step.
+ * @param[out] ilc Pointer to the ILC structure.
+ * @param[in] r The reference command for the current time step.
+ * @param[in] y_p The measured output from the plant for the current time step.
  * @return The calculated control signal `u` for the current time step.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_ilc(ctl_ilc_controller_t* ilc, ctrl_gt r, ctrl_gt y_p)
 {
-    // ĞŞ¸´ 2£º¼«¶È¹Ø¼üµÄÄÚ´æÔ½½ç±£»¤ (Buffer Overflow Protection)
+    // ä¿®å¤ 2ï¼šæåº¦å…³é”®çš„å†…å­˜è¶Šç•Œä¿æŠ¤ (Buffer Overflow Protection)
     if (ilc->time_step >= ilc->trajectory_length)
     {
-        // ¹ì¼£ÒÑ½áÊø£¬¾Ü¾øÔ½½ç·ÃÎÊÊı×é£¬Ö±½Ó·µ»Ø×îºóµÄÊä³ö
+        // è½¨è¿¹å·²ç»“æŸï¼Œæ‹’ç»è¶Šç•Œè®¿é—®æ•°ç»„ï¼Œç›´æ¥è¿”å›æœ€åçš„è¾“å‡º
         return ilc->u_out;
     }
 
@@ -164,7 +164,8 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ilc(ctl_ilc_controller_t* ilc, ctrl_gt r, ctr
 
 /**
  * @brief Completes the current iteration and prepares for the next one (Epoch Swap).
- * @details ĞŞ¸´ 3£ºÍ¨¹ıÖ¸Õë½»»»ÊµÏÖ O(1) µÄ¼«ËÙ¡°ÊÀ´ú½»Ìæ¡±£¬±ØĞëÔÚÃ¿´Î¹ì¼£ÖÜÆÚ½áÊøÊ±µ÷ÓÃ¡£
+ * @details ä¿®å¤ 3ï¼šé€šè¿‡æŒ‡é’ˆäº¤æ¢å®ç° O(1) çš„æé€Ÿâ€œä¸–ä»£äº¤æ›¿â€ï¼Œå¿…é¡»åœ¨æ¯æ¬¡è½¨è¿¹å‘¨æœŸç»“æŸæ—¶è°ƒç”¨ã€‚
+ * @param[in,out] ilc ILC controller instance.
  */
 GMP_STATIC_INLINE void ctl_finish_ilc_iteration(ctl_ilc_controller_t* ilc)
 {

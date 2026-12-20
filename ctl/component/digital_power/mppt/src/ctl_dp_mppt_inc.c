@@ -1,5 +1,5 @@
 /**
- * @file ctl_dp_mppt.c
+ * @file ctl_dp_mppt_inc.c
  * @author javnson (javnson@zju.edu.cn)
  * @brief Implementation file for the MPPT algorithm modules.
  * @version 1.05

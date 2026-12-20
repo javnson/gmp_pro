@@ -29,19 +29,24 @@ extern "C"
 //================================================================================
 // Motor & System Identification
 //================================================================================
-#define MOTOR_TYPE PMSM_MOTOR ///< Specifies the motor type as a Permanent Magnet Synchronous Motor.
+/** @brief Specifies the motor type as a Permanent Magnet Synchronous Motor. */
+#define MOTOR_TYPE PMSM_MOTOR
 
 //================================================================================
 // Electrical Parameters
 //================================================================================
-#define MOTOR_PARAM_RS   ((130.0e-3f)) ///< Stator resistance per phase (Ohm).
-#define MOTOR_PARAM_LS   ((50.0e-6f)) ///< Stator inductance per phase (H). Assumes Ld = Lq.
-#define MOTOR_PARAM_FLUX ((0.0023f))  ///< Permanent magnet flux linkage (Wb).
+/** @brief Stator resistance per phase (Ohm). */
+#define MOTOR_PARAM_RS   ((130.0e-3f))
+/** @brief Stator inductance per phase (H). Assumes Ld = Lq. */
+#define MOTOR_PARAM_LS   ((50.0e-6f))
+/** @brief Permanent magnet flux linkage (Wb). */
+#define MOTOR_PARAM_FLUX ((0.0023f))
 
 //================================================================================
 // Mechanical Parameters
 //================================================================================
-#define MOTOR_PARAM_POLE_PAIRS ((7)) ///< Number of pole pairs in the motor.
+/** @brief Number of pole pairs in the motor. */
+#define MOTOR_PARAM_POLE_PAIRS ((7))
 
 //================================================================================
 // Characteristic Constants
@@ -62,17 +67,24 @@ extern "C"
 //================================================================================
 // Rated Operating Parameters
 //================================================================================
-#define MOTOR_PARAM_RATED_VOLTAGE   ((24.0f/1.732f)) ///< Rated operating voltage (V).
-#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.5f))  ///< No-load phase current (A, Peak).
+/** @brief Rated operating voltage (V). */
+#define MOTOR_PARAM_RATED_VOLTAGE   ((24.0f/1.732f))
+/** @brief No-load phase current (A, Peak). */
+#define MOTOR_PARAM_NO_LOAD_CURRENT ((0.5f))
+/** @brief Rated electrical frequency in Hz. */
 #define MOTOR_PARAM_RATED_FREQUENCY ((700.0f))
 
 //================================================================================
 // Absolute Maximum Ratings & Limits
 //================================================================================
-#define MOTOR_PARAM_MAX_SPEED      ((6000)) ///< Maximum allowable speed (RPM).
-#define MOTOR_PARAM_MAX_TORQUE     ((0.4))  ///< Maximum intermittent torque (N*m).
-#define MOTOR_PARAM_MAX_DC_VOLTAGE ((25.2)) ///< Maximum allowable DC bus voltage (V), likely for a 6S LiPo battery.
-#define MOTOR_PARAM_MAX_PH_CURRENT ((27.0)) ///< Maximum allowable phase current (A, Peak).
+/** @brief Preset maximum speed (mechanical RPM). */
+#define MOTOR_PARAM_MAX_SPEED      ((6000))
+/** @brief Maximum intermittent torque (N*m). */
+#define MOTOR_PARAM_MAX_TORQUE     ((0.4))
+/** @brief Preset upper DC bus voltage in V. */
+#define MOTOR_PARAM_MAX_DC_VOLTAGE ((25.2))
+/** @brief Preset maximum phase current (A, Peak). */
+#define MOTOR_PARAM_MAX_PH_CURRENT ((27.0))
 
 /** @} */ // end of PMSM_TYI5008_PARAMETERS group
 

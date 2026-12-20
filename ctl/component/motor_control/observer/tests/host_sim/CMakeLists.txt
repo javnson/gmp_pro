@@ -12,6 +12,7 @@ add_executable(gmp_acim_observer_host_sim
     ${GMP_PRO_ROOT}/ctl/component/motor_control/consultant/src/ctl_mc_pu_consultant.c
     ${GMP_PRO_ROOT}/ctl/component/motor_control/observer/src/ctl_mc_acim_pos_calc.c
     ${GMP_PRO_ROOT}/ctl/component/motor_control/observer/src/ctl_mc_acim_fo.c
+    ${GMP_PRO_ROOT}/ctl/component/motor_control/observer/src/ctl_mc_acim_smo.c
     ${GMP_PRO_ROOT}/ctl/component/motor_control/observer/src/ctl_mc_ato_pll.c
     ${GMP_PRO_ROOT}/ctl/component/motor_control/observer/src/ctl_mc_pmsm_esmo.c
     ${GMP_PRO_ROOT}/ctl/component/motor_control/observer/src/ctl_mc_pmsm_fo.c

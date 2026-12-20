@@ -108,7 +108,7 @@ ctl/component/<domain>/<category>/
 
 - 头文件放在模块目录下，非内联或较大函数放在 `src` 下的 `.c` 文件。
 - 目录、头文件、源文件、注册名应一一对应；注册名使用 `component|...|module`，路径使用根目录相对路径。
-- 上级目录虽存在 `ctl/component/intrinsic.h`、`motor_control.h`、`digital_power.h`，但当前分别含有 2、42、11 个失效 include，不能作为新模块的可靠入口；应优先包含具体模块头。`dsa.h` 当前没有缺失 include。
+- 四个 C 聚合头作为可选索引。开发组件时直接包含具体依赖，以便单模块导出。
 - suite 级完整控制器不应新增到 `ctl/component`；如果是完整工程，应放到 `ctl/suite`。
 
 ### 4.2 Include 规则
@@ -220,7 +220,10 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_example_controller(example_controller_t* obj,
 - 文件头使用 `@file`、`@brief`，必要时补 `@details`。
 - 结构体、枚举、宏、公开函数都必须有 Doxygen 注释。
 - 公开字段使用行尾 `/**< ... */` 或字段前 Doxygen 注释说明单位和含义。
-- 函数必须包含 `@brief`、完整 `@param[in]`/`@param[out]`/`@param[in,out]` 和 `@return`。
+- 每个公开函数必须有 `@brief`，每个具名形参按真实读写方向填写 `@param[in]`、`@param[out]` 或 `@param[in,out]`。
+- 有返回值的函数必须用 `@return` 或 `@retval` 说明结果、单位及异常语义。`void` 函数通过输出参数或 `@post` 说明状态变化，避免 Doxygen 对不存在的返回值报警。
+- 在头文件集中维护公开契约。源文件的 `@file` 和 `@brief` 描述实现职责，算法说明保留在实现处，同一接口仅维护一份参数表。
+- 修改 C 接口、字段或预设后，按[控制组件派生与验收](../../tools/facilities_generator/control_variants/README_CN.md)同步生成单精度 C 入口、C++ 模板、资源映射和文档。
 - 说明输入输出单位，尤其是 p.u.、rad/s、Hz、A、V、机械角/电角。
 - 说明调用频率和状态机约束。
 - 如果依赖 `ctrl_gt` 标幺角度，必须写明 `1.0 == 2*pi`。
@@ -305,34 +308,32 @@ typedef struct _example_t
 
 ## 7. 当前不完整或不规范项
 
-### 7.1 明显未正确实现或空壳模块
+### 7.1 模块注册与验收边界
 
 | 注册项/目录 | 问题 |
 | --- | --- |
-| `component|kinematics` / `ctl/component/kinematics` | 注册和目录存在但没有头/源模式；`sys_compile=true` 只验证了空选择，不能证明有可用实现。 |
-| `component|motor_control|param_est` | 注册仍无 `src_patterns`、`inc_patterns` 和依赖；目录中的 `param_est/pmsm_rs_est_mras.h` 尚未由该项交付。 |
-| `component|motor_control|acm_ctrl` | 已注册 `suite_acim/acm_sensored_ctrl.h` 及对应源，记录编译通过，仿真/硬件未通过。 |
-| `component|motor_control|pmsm_ctrl` | 已注册 `suite_pmsm/pmsm_ctrl.h` 及对应源，记录编译和仿真通过，硬件未通过。 |
-| `component|motor_control|motor_id|_internal` | 注册使用 `motor_id`，实际目录为 `pmsm_offline_id`；命名层级不一致。 |
+| `component\|kinematics` / `ctl/component/kinematics` | 注册和目录存在但没有头/源模式；`sys_compile=true` 只验证了空选择，不能证明有可用实现。 |
+| `component\|motor_control\|param_est` | 已登记在线电阻辨识头，使用独立编译和 MRAS 专项数值用例验收。 |
+| `component\|motor_control\|acm_ctrl` | 已注册 `suite_acim/acm_sensored_ctrl.h` 及对应源，记录编译通过，仿真/硬件未通过。 |
+| `component\|motor_control\|pmsm_ctrl` | 已注册 `suite_pmsm/pmsm_ctrl.h` 及对应源，记录编译和仿真通过，硬件未通过。 |
+| `component\|motor_control\|motor_id\|_internal` | 注册使用 `motor_id`，实际目录为 `pmsm_offline_id`；命名层级不一致。 |
 
 ### 7.2 命名拼写或路径不一致
 
 | 注册项 | 实际文件/目录 | 问题 |
 | --- | --- | --- |
-| `component|digital_power|sinv|sinv_proctect` | `sinv_protect.h`、`ctl_dp_sinv_protect.c` | `proctect` 拼写错误，应统一为 `protect`。 |
-| `component|intrinsic|advance|back_steppping` | `back_stepping.h` | `steppping` 拼写错误，应统一为 `back_stepping`。 |
-| `component|intrinsic|advance|paired_lud1d` | `paired_lut1d.h` | `lud` 拼写错误，应统一为 `lut`。 |
-| `component|motor_control|mech_loop|...` | `motor_control/mechanical_loop` | 注册名 `mech_loop` 与目录 `mechanical_loop` 不一致。 |
-| `component|hardware_preset|grid_filter` | `hardware_preset/grid_LC_filter` | 注册名未体现实际目录。 |
-| `component|hardware_preset|sensor` | `hardware_preset/current_sensor` | 注册名过泛，实际只覆盖 current sensor。 |
+| `component\|digital_power\|sinv\|sinv_proctect` | `sinv_protect.h`、`ctl_dp_sinv_protect.c` | `proctect` 拼写错误，应统一为 `protect`。 |
+| `component\|intrinsic\|advance\|back_steppping` | `back_stepping.h` | `steppping` 拼写错误，应统一为 `back_stepping`。 |
+| `component\|intrinsic\|advance\|paired_lud1d` | `paired_lut1d.h` | `lud` 拼写错误，应统一为 `lut`。 |
+| `component\|motor_control\|mech_loop\|...` | `motor_control/mechanical_loop` | 注册名 `mech_loop` 与目录 `mechanical_loop` 不一致。 |
+| `component\|hardware_preset\|grid_filter` | `hardware_preset/grid_LC_filter` | 注册名未体现实际目录。 |
+| `component\|hardware_preset\|sensor` | `hardware_preset/current_sensor` | 注册名过泛，实际只覆盖 current sensor。 |
 
-### 7.3 聚合头和注册覆盖需复核
+### 7.3 聚合头与资源管理器
 
-- `ctl/component` 顶层存在 `digital_power.h`、`dsa.h`、`intrinsic.h`、`motor_control.h`，但前三个控制聚合头中的 `digital_power.h`、`intrinsic.h`、`motor_control.h` 含失效 include；不能据此判断模块已覆盖。顶层没有 `interface.h` 和 `hardware_preset.h`。
-- `ctl/component/interface` 已作为注册模块族存在，应考虑增加聚合头，或明确只能按子模块头文件包含。
-- 当前 `facility_dependency_audit.py` 报告 `component|interface|_internal` 包含 `dac_channel.h`，但未声明对 `component|interface|dac` 的依赖；在注册表修复前，不能把全量 Facility 依赖审计描述为通过。
-- `hardware_preset` 以预设集合为主，很多条目是纯头文件；需要统一说明其不需要 `.c` 和 `sys_compile` 任务的判定方式。
-- `dsa/sine_analyzer.h` 在目录中存在，但注册表当前主要显示 `dsa_scope`、`dsa_trigger`，需要确认是否漏注册。
+- `digital_power.h`、`dsa.h`、`intrinsic.h` 和 `motor_control.h` 是 C 层的四个可选索引，登记在 `component|index` 下。接口模块按具体通道选择，硬件预设按板卡选择。
+- ADC、DAC 与 PWM 的公共实现由资源管理器展开。正弦分析与触发采集共享 `dsa_trigger.c`。资源管理器通过 `variant_of` 记录三种入口的对应关系。
+- [逐族验收步骤](../../tools/facilities_generator/control_variants/README_CN.md)包括单文件编译、严格文档检查、依赖审计、代表性数值测试及应用回归。
 
 ### 7.4 任务状态不完整
 
@@ -416,6 +417,6 @@ void ctl_clear_example(example_t* obj)
 
 - 对注册表执行一次自动审计，输出“注册项、源文件、头文件、聚合头、任务状态”的 CSV。
 - 将拼写错误注册项迁移到规范名称，必要时保留兼容别名。
-- 处理 `kinematics` 和 `param_est` 的空模式注册；不要再把已经绑定真实文件的 `acm_ctrl`、`pmsm_ctrl` 误报为空壳。
-- 为 `interface` 和 `hardware_preset` 补聚合头或在文档中明确不提供聚合入口。
+- 复核 `kinematics` 的空模式注册；不要再把已经绑定真实文件的 `acm_ctrl`、`pmsm_ctrl` 误报为空壳。
+- 维持接口与硬件按需选择，避免互斥硬件预设在同一工程中隐式生效。
 - 将每个 suite 与其覆盖的 component 模块反向登记，避免“有工程但注册任务仍为 false”。

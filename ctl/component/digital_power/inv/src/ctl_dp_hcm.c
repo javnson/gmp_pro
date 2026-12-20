@@ -1,3 +1,8 @@
+/**
+ * @file ctl_dp_hcm.c
+ * @brief Synchronous-frame harmonic compensation for inverter control.
+ */
+
 
 #include <ctl/math_block/gmp_math.h>
 
@@ -8,6 +13,11 @@
 // Three Phase Converter negative sequence controller
 //////////////////////////////////////////////////////////////////////////
 
+/**
+ * @brief Initialize paired d-q harmonic resonators and output bounds.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
+ * @param[in] init Design settings with positive control rate fs in Hz.
+ */
 void ctl_init_dq_hcm(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init)
 {
     gmp_ctl_assert(hcm);
@@ -22,6 +32,11 @@ void ctl_init_dq_hcm(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init)
     hcm->flag_enable_12th = 0;
 }
 
+/**
+ * @brief Apply a new fundamental frequency to both harmonic orders before resuming the loop.
+ * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
+ * @param[in] init New fundamental frequency and harmonic tuning in Hz.
+ */
 void ctl_update_dq_hcm_freq(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init)
 {
     // 1. Calculate Resonant Frequencies

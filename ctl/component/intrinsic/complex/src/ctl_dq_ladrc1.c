@@ -1,3 +1,8 @@
+/**
+ * @file ctl_dq_ladrc1.c
+ * @brief DQ LADRC1 implementation.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 #include <ctl/component/intrinsic/complex/dq_ladrc1.h>

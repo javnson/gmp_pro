@@ -1,3 +1,8 @@
+/**
+ * @file ctl_if_pwm_h.c
+ * @brief Set the H-bridge period and split the dead-time correction between its two legs.
+ */
+
 #include <ctl/math_block/gmp_math.h>
 
 //////////////////////////////////////////////////////////////////////////

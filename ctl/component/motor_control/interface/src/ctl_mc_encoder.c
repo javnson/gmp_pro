@@ -1,5 +1,5 @@
 /**
- * @file ctl_motor_init.c
+ * @file ctl_mc_encoder.c
  * @author Javnson (javnson@zju.edu.cn)
  * @brief
  * @version 0.1
@@ -129,4 +129,3 @@ void ctl_init_spd_calculator_elecpos(
 
     sc->pos_encif = pos_encif;
 }
-

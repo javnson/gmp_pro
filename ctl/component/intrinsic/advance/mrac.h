@@ -1,5 +1,5 @@
 /**
- * @file adaptive_ctrl.h
+ * @file mrac.h
  * @brief Implements a Model Reference Adaptive Controller (MRAC) for SISO systems.
  *
  * @version 1.0
@@ -96,7 +96,7 @@ typedef struct
  * @details Pre-calculates the discrete-time equivalents of the model and
  * adaptation laws from the continuous-time parameters.
  * @param[out] mrac Pointer to the MRAC structure.
- * @param[in]  init Pointer to the initialization parameters.
+ * @param[in] init Pointer to the initialization parameters.
  */
 void ctl_init_mrac(ctl_mrac_controller_t* mrac, const ctl_mrac_init_t* init);
 
@@ -118,9 +118,9 @@ GMP_STATIC_INLINE void ctl_clear_mrac(ctl_mrac_controller_t* mrac)
 
 /**
  * @brief Executes one step of the Model Reference Adaptive Control algorithm.
- * @param[out] mrac   Pointer to the MRAC structure.
- * @param[in]  r      The reference command for the system.
- * @param[in]  y_p    The measured output from the plant (e.g., actual motor speed).
+ * @param[out] mrac Pointer to the MRAC structure.
+ * @param[in] r The reference command for the system.
+ * @param[in] y_p The measured output from the plant (e.g., actual motor speed).
  * @return The calculated control signal `u` to be sent to the plant.
  */
 GMP_STATIC_INLINE ctrl_gt ctl_step_mrac(ctl_mrac_controller_t* mrac, ctrl_gt r, ctrl_gt y_p)

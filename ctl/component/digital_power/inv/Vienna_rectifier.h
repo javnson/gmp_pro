@@ -1,7 +1,6 @@
 /**
- * @file ctl_vienna_pfc.h
- * @author Your Name (your_email@example.com)
- * @brief Three-phase Vienna Rectifier PFC controller.
+ * @file Vienna_rectifier.h
+ * @brief Reserved Vienna rectifier API design notes. No controller is implemented here.
  * @version 0.1
  * @date 2025-08-05
  *
@@ -10,7 +9,6 @@
  * @defgroup CTL_VIENNA_PFC_API Vienna Rectifier PFC API
  * @{
  * @ingroup CTL_DP_LIB
- * @brief Control functions and data structures for a three-phase Vienna PFC.
  *
  * @todo
  * - **[ ] Define Data Structure:**

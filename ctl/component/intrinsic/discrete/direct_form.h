@@ -102,6 +102,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_df11(ctl_df11_t* df, ctrl_gt input)
  * @param[in] df Pointer to the DF11 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
  */
 parameter_gt ctl_get_df11_gain(ctl_df11_t* df, parameter_gt fs, parameter_gt f);
 
@@ -110,6 +111,7 @@ parameter_gt ctl_get_df11_gain(ctl_df11_t* df, parameter_gt fs, parameter_gt f);
  * @param[in] df Pointer to the DF11 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
  */
 parameter_gt ctl_get_df11_phase_lag(ctl_df11_t* df, parameter_gt fs, parameter_gt f);
 
@@ -129,8 +131,11 @@ parameter_gt ctl_get_df11_phase_lag(ctl_df11_t* df, parameter_gt fs, parameter_g
 typedef struct _tag_df22_controller_t
 {
     // Coefficients
-    ctrl_gt a1, a2;     //!< Denominator coefficients.
-    ctrl_gt b0, b1, b2; //!< Numerator coefficients.
+    ctrl_gt a1; //!< Denominator coefficients. (a1)
+    ctrl_gt a2; //!< Denominator coefficients. (a2)
+    ctrl_gt b0; //!< Numerator coefficients. (b0)
+    ctrl_gt b1; //!< Numerator coefficients. (b1)
+    ctrl_gt b2; //!< Numerator coefficients. (b2)
 
     // State variables (delay line for the intermediate variable 'x')
     ctrl_gt x1d; //!< Stores the intermediate state, x(k-1).
@@ -154,8 +159,11 @@ GMP_STATIC_INLINE void ctl_clear_df22(ctl_df22_t* df)
 /**
  * @brief Initializes the DF22 controller.
  * @param[out] df Pointer to the DF22 controller instance.
- * @param[in] b0, b1, b2 Numerator coefficients.
- * @param[in] a1, a2 Denominator coefficients.
+ * @param[in] b0 Numerator coefficient for the present sample.
+ * @param[in] a1 Denominator coefficient of order 1.
+ * @param[in] b1 Numerator coefficient of order 1.
+ * @param[in] b2 Numerator coefficient of order 2.
+ * @param[in] a2 Denominator coefficient of order 2.
  */
 void ctl_init_df22(ctl_df22_t* df, parameter_gt b0, parameter_gt b1, parameter_gt b2, parameter_gt a1, parameter_gt a2);
 
@@ -187,6 +195,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_df22(ctl_df22_t* df, ctrl_gt input)
  * @param[in] df Pointer to the DF22 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
  */
 parameter_gt ctl_get_df22_gain(ctl_df22_t* df, parameter_gt fs, parameter_gt f);
 
@@ -195,6 +204,7 @@ parameter_gt ctl_get_df22_gain(ctl_df22_t* df, parameter_gt fs, parameter_gt f);
  * @param[in] df Pointer to the DF22 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
  */
 parameter_gt ctl_get_df22_phase_lag(ctl_df22_t* df, parameter_gt fs, parameter_gt f);
 
@@ -213,12 +223,21 @@ parameter_gt ctl_get_df22_phase_lag(ctl_df22_t* df, parameter_gt fs, parameter_g
 typedef struct _tag_df13_controller_t
 {
     // Coefficients
-    ctrl_gt a1, a2, a3;     //!< Denominator coefficients.
-    ctrl_gt b0, b1, b2, b3; //!< Numerator coefficients.
+    ctrl_gt a1; //!< Denominator coefficients. (a1)
+    ctrl_gt a2; //!< Denominator coefficients. (a2)
+    ctrl_gt a3; //!< Denominator coefficients. (a3)
+    ctrl_gt b0; //!< Numerator coefficients. (b0)
+    ctrl_gt b1; //!< Numerator coefficients. (b1)
+    ctrl_gt b2; //!< Numerator coefficients. (b2)
+    ctrl_gt b3; //!< Numerator coefficients. (b3)
 
     // State variables (delay lines)
-    ctrl_gt d1, d2, d3; //!< Stores past inputs: e(k-1), e(k-2), e(k-3).
-    ctrl_gt d5, d6, d7; //!< Stores past outputs: u(k-1), u(k-2), u(k-3).
+    ctrl_gt d1; //!< Stores past inputs: e(k-1), e(k-2), e(k-3). (d1)
+    ctrl_gt d2; //!< Stores past inputs: e(k-1), e(k-2), e(k-3). (d2)
+    ctrl_gt d3; //!< Stores past inputs: e(k-1), e(k-2), e(k-3). (d3)
+    ctrl_gt d5; //!< Stores past outputs: u(k-1), u(k-2), u(k-3). (d5)
+    ctrl_gt d6; //!< Stores past outputs: u(k-1), u(k-2), u(k-3). (d6)
+    ctrl_gt d7; //!< Stores past outputs: u(k-1), u(k-2), u(k-3). (d7)
 
     // Output
     ctrl_gt output; //!< The current controller output, u(k).
@@ -242,8 +261,13 @@ GMP_STATIC_INLINE void ctl_clear_df13(ctl_df13_t* df)
 /**
  * @brief Initializes the DF13 controller.
  * @param[out] df Pointer to the DF13 controller instance.
- * @param[in] b0, b1, b2, b3 Numerator coefficients.
- * @param[in] a1, a2, a3 Denominator coefficients.
+ * @param[in] b0 Numerator coefficient for the present sample.
+ * @param[in] a1 Denominator coefficient of order 1.
+ * @param[in] b1 Numerator coefficient of order 1.
+ * @param[in] b2 Numerator coefficient of order 2.
+ * @param[in] b3 Numerator coefficient of order 3.
+ * @param[in] a2 Denominator coefficient of order 2.
+ * @param[in] a3 Denominator coefficient of order 3.
  */
 void ctl_init_df13(ctl_df13_t* df, parameter_gt b0, parameter_gt b1, parameter_gt b2, parameter_gt b3, parameter_gt a1,
                    parameter_gt a2, parameter_gt a3);
@@ -282,6 +306,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_df13(ctl_df13_t* df, ctrl_gt input)
  * @param[in] df Pointer to the DF13 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
  */
 parameter_gt ctl_get_df13_gain(ctl_df13_t* df, parameter_gt fs, parameter_gt f);
 
@@ -290,6 +315,7 @@ parameter_gt ctl_get_df13_gain(ctl_df13_t* df, parameter_gt fs, parameter_gt f);
  * @param[in] df Pointer to the DF13 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
  */
 parameter_gt ctl_get_df13_phase_lag(ctl_df13_t* df, parameter_gt fs, parameter_gt f);
 
@@ -309,11 +335,18 @@ parameter_gt ctl_get_df13_phase_lag(ctl_df13_t* df, parameter_gt fs, parameter_g
 typedef struct _tag_df23_controller_t
 {
     // Coefficients
-    ctrl_gt a1, a2, a3;     //!< Denominator coefficients.
-    ctrl_gt b0, b1, b2, b3; //!< Numerator coefficients.
+    ctrl_gt a1; //!< Denominator coefficients. (a1)
+    ctrl_gt a2; //!< Denominator coefficients. (a2)
+    ctrl_gt a3; //!< Denominator coefficients. (a3)
+    ctrl_gt b0; //!< Numerator coefficients. (b0)
+    ctrl_gt b1; //!< Numerator coefficients. (b1)
+    ctrl_gt b2; //!< Numerator coefficients. (b2)
+    ctrl_gt b3; //!< Numerator coefficients. (b3)
 
     // State variables (delay line)
-    ctrl_gt d1, d2, d3; //!< Stores the state variables of the transposed structure.
+    ctrl_gt d1; //!< Stores the state variables of the transposed structure. (d1)
+    ctrl_gt d2; //!< Stores the state variables of the transposed structure. (d2)
+    ctrl_gt d3; //!< Stores the state variables of the transposed structure. (d3)
 
     // Output
     ctrl_gt output; //!< The current controller output, u(k).
@@ -334,8 +367,13 @@ GMP_STATIC_INLINE void ctl_clear_df23(ctl_df23_t* df)
 /**
  * @brief Initializes the DF23 controller.
  * @param[out] df Pointer to the DF23 controller instance.
- * @param[in] b0, b1, b2, b3 Numerator coefficients.
- * @param[in] a1, a2, a3 Denominator coefficients.
+ * @param[in] b0 Numerator coefficient for the present sample.
+ * @param[in] a1 Denominator coefficient of order 1.
+ * @param[in] b1 Numerator coefficient of order 1.
+ * @param[in] b2 Numerator coefficient of order 2.
+ * @param[in] b3 Numerator coefficient of order 3.
+ * @param[in] a2 Denominator coefficient of order 2.
+ * @param[in] a3 Denominator coefficient of order 3.
  */
 void ctl_init_df23(ctl_df23_t* df, parameter_gt b0, parameter_gt b1, parameter_gt b2, parameter_gt b3, parameter_gt a1,
                    parameter_gt a2, parameter_gt a3);
@@ -369,6 +407,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_df23(ctl_df23_t* df, ctrl_gt input)
  * @param[in] df Pointer to the DF23 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Magnitude of the discrete frequency response as a linear ratio.
  */
 parameter_gt ctl_get_df23_gain(ctl_df23_t* df, parameter_gt fs, parameter_gt f);
 
@@ -377,6 +416,7 @@ parameter_gt ctl_get_df23_gain(ctl_df23_t* df, parameter_gt fs, parameter_gt f);
  * @param[in] df Pointer to the DF23 controller instance.
  * @param[in] fs controller sample frequency, unit Hz.
  * @param[in] f target frequency, unit Hz.
+ * @return Phase lag in radians, positive for a lagging response.
  */
 parameter_gt ctl_get_df23_phase_lag(ctl_df23_t* df, parameter_gt fs, parameter_gt f);
 
