@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 from framework_module_search import attach_search
-from framework_registry import load_registry, resolve_selected_modules
+from framework_registry import RegistrySelectionError, load_registry, resolve_selected_modules, selection_members
 
 CHECKED = "☑ "
 UNCHECKED = "☐ "
@@ -113,17 +113,31 @@ class FrameworkUserGUI:
             messagebox.showerror("Read Error", f"Failed to parse global dictionary: {e}")
 
     def load_local_config(self):
-        if self.local_config_path.exists():
-            try:
-                with open(self.local_config_path, 'r', encoding='utf-8') as f:
-                    self.local_config = json.load(f)
-                    for item in self.local_config.get("selected_modules", []):
-                        root_name = item.get("root")
-                        mod_key = item.get("module")
-                        if root_name in self.registry.get("modules", {}) and mod_key in self.registry["modules"][root_name]:
-                            self.selected_modules.add(f"{root_name}|{mod_key}")
-            except Exception as e:
-                print(f"Warning: Failed to read local configuration ({e})")
+        self.config_error = None
+        if not self.local_config_path.exists():
+            return
+        try:
+            config = json.loads(self.local_config_path.read_text(encoding="utf-8-sig"))
+            checked = set()
+            missing = []
+            for item in config.get("selected_modules", []):
+                root, key = item["root"], item["module"]
+                members = selection_members(self.registry, root, key)
+                if not members:
+                    missing.append(f"{root}|{key}")
+                checked.update(f"{root}|{member}" for member in members)
+            self.local_config = config
+            self.selected_modules = checked
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            self.config_error = str(error)
+            messagebox.showerror("Configuration not loaded", self.config_error)
+            return
+        if missing:
+            messagebox.showwarning(
+                "Unavailable modules",
+                "These selections will be preserved. Restore missing headers or registry entries "
+                "before synchronizing.\n" + "\n".join(missing),
+            )
 
     # ================= UI Building =================
     def build_ui(self):
@@ -323,7 +337,13 @@ class FrameworkUserGUI:
 
     def set_module_checked(self, root_name, mod_key, state, silent=False):
         target = f"{root_name}|{mod_key}"
-        if state: 
+        if state:
+            try:
+                dependencies = self.get_all_dependencies(root_name, mod_key)
+            except RegistrySelectionError as error:
+                if not silent:
+                    messagebox.showerror("Missing dependency", str(error))
+                return False
             if root_name == "csp":
                 chip_family = mod_key.split('|')[0]
                 to_uncheck = []
@@ -335,8 +355,7 @@ class FrameworkUserGUI:
                     self.set_module_checked(r, m, False, silent=True)
 
             self.selected_modules.add(target)
-            for dep in self.get_all_dependencies(root_name, mod_key):
-                self.selected_modules.add(dep)
+            self.selected_modules.update(dependencies)
                 
             # Generated variants declare their exact helper dependencies. A
             # parent can also own unrelated APIs in the original C grouping.
@@ -348,7 +367,12 @@ class FrameworkUserGUI:
                 if parent_internal in self.registry["modules"][root_name]:
                     self.selected_modules.add(f"{root_name}|{parent_internal}")
         else: 
-            conflicts = self.check_can_uncheck(root_name, mod_key)
+            try:
+                conflicts = self.check_can_uncheck(root_name, mod_key)
+            except RegistrySelectionError as error:
+                if not silent:
+                    messagebox.showerror("Missing dependency", str(error))
+                return False
             if conflicts:
                 if not silent:
                     conflict_str = "\n".join([f" - {c.replace('|', ' / ')}" for c in set(conflicts)])
@@ -551,8 +575,7 @@ class FrameworkUserGUI:
         self.txt_verification.insert(tk.END, "="*65 + "\n\n")
 
         if mod_key.endswith("_internal"):
-            self.txt_verification.insert(tk.END, "ℹ️ Internal packages are implicitly verified and highly stable.\n")
-            self.txt_verification.insert(tk.END, "   (No manual verification checklists are required for this node.)\n")
+            self.txt_verification.insert(tk.END, "Internal packages have no separate manual verification checklist.\n")
         else:
             tasks = mod_data.get("tasks", [])
             if not tasks:
@@ -663,12 +686,24 @@ class FrameworkUserGUI:
 
     # ================= Save & Deploy =================
     def save_local_config(self, sync_mode=None, show_msg=False):
+        if self.config_error is not None:
+            messagebox.showerror("Save blocked", "Repair the project configuration and reopen it before saving.")
+            return False
         config_data = {
             **self.local_config,
             "sync_mode": sync_mode or self.local_config.get("sync_mode", "all"),
             "selected_modules": []
         }
-        for sel in sorted(list(self.selected_modules)):
+        # Keep group selections intact when unchanged. A temporarily missing
+        # SDPE preset must survive saving even when it has no visible checkbox.
+        remaining = self.selected_modules.copy()
+        for item in self.local_config.get("selected_modules", []):
+            root, key = item["root"], item["module"]
+            members = {f"{root}|{member}" for member in selection_members(self.registry, root, key)}
+            if members <= self.selected_modules:
+                config_data["selected_modules"].append(item)
+                remaining.difference_update(members)
+        for sel in sorted(remaining):
             root_name, mod_key = sel.split('|', 1)
             config_data["selected_modules"].append({"root": root_name, "module": mod_key})
             

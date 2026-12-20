@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 from pathlib import Path
 
 from framework_data_model_v4 import FrameworkDataModel
-from framework_registry import SDPE_PREFIXES
+from framework_registry import SDPE_PREFIXES, is_control_variant
 from framework_module_search import attach_search
 import framework_validator
 import framework_orphan_checker_v4 as framework_orphan_checker
@@ -403,6 +403,9 @@ class FrameworkDevGUI:
         self.txt_help_docs.insert(tk.END, "\n".join(mod_data.get("help_docs", [])))
 
         self.refresh_dep_tree(mod_data.get("depends_on", []), root_name, mod_key)
+        if is_control_variant(root_name, mod_key):
+            # The generator owns paths and dependencies. Verification stays editable.
+            self.set_right_panel_state(tk.DISABLED)
         
         if mod_data.get("sdpe_generated"):
             self.set_right_panel_state(tk.DISABLED)
@@ -414,7 +417,7 @@ class FrameworkDevGUI:
             self.current_tasks_buffer = []
         elif mod_key.endswith("_internal"):
             self.list_tasks.delete(0, tk.END)
-            self.list_tasks.insert(tk.END, "ℹ️ Internal configurations are implicitly verified.")
+            self.list_tasks.insert(tk.END, status_text)
             self.set_task_editor_state(tk.DISABLED)
             self.btn_add_task.config(state=tk.DISABLED)
             self.btn_del_task.config(state=tk.DISABLED)
@@ -712,6 +715,8 @@ class FrameworkDevGUI:
         return all_checked
 
     def on_dep_tree_click(self, event):
+        if self.btn_apply.instate(["disabled"]):
+            return "break"
         region = self.tree_deps.identify("region", event.x, event.y)
         if region in ("cell", "tree"):
             item_id = self.tree_deps.focus()
@@ -775,15 +780,16 @@ class FrameworkDevGUI:
         if target_mod.get("sdpe_generated"):
             return
         original = copy.deepcopy(target_mod)
-        target_mod["description"] = self.entry_desc.get().strip()
-        target_mod["src_patterns"] = [f.strip() for f in self.txt_src.get(1.0, tk.END).split('\n') if f.strip()]
-        target_mod["inc_patterns"] = [f.strip() for f in self.txt_inc.get(1.0, tk.END).split('\n') if f.strip()]
-        target_mod["inc_dirs"] = [f.strip() for f in self.txt_inc_dirs.get(1.0, tk.END).split('\n') if f.strip()]
-        target_mod["help_docs"] = [f.strip() for f in self.txt_help_docs.get(1.0, tk.END).split('\n') if f.strip()]
-        deps = self.get_all_checked_deps()
-        if set(deps) != set(target_mod["depends_on"]):
-            target_mod["depends_on"] = deps
-        
+        if not is_control_variant(root_name, mod_key):
+            target_mod["description"] = self.entry_desc.get().strip()
+            target_mod["src_patterns"] = [f.strip() for f in self.txt_src.get(1.0, tk.END).split('\n') if f.strip()]
+            target_mod["inc_patterns"] = [f.strip() for f in self.txt_inc.get(1.0, tk.END).split('\n') if f.strip()]
+            target_mod["inc_dirs"] = [f.strip() for f in self.txt_inc_dirs.get(1.0, tk.END).split('\n') if f.strip()]
+            target_mod["help_docs"] = [f.strip() for f in self.txt_help_docs.get(1.0, tk.END).split('\n') if f.strip()]
+            deps = self.get_all_checked_deps()
+            if set(deps) != set(target_mod["depends_on"]):
+                target_mod["depends_on"] = deps
+
         # Only inject task tracking into NON-INTERNAL modules
         if not mod_key.endswith("_internal"):
             target_mod["tasks"] = copy.deepcopy(self.current_tasks_buffer)
@@ -972,6 +978,9 @@ class FrameworkDevGUI:
         mod_key = simpledialog.askstring("Add Sub-module", f"Add under '{root_name}':", initialvalue=default_prefix)
         if mod_key and mod_key.strip():
             mod_key = mod_key.strip()
+            if is_control_variant(root_name, mod_key):
+                messagebox.showinfo("Controls", "Register the CTL source and refresh the control variants.")
+                return
             if root_name == "ctl" and (mod_key + "|").startswith(SDPE_PREFIXES):
                 messagebox.showinfo("SDPE", "Create this hardware entity in SDPE and regenerate its headers.")
                 return
@@ -1004,6 +1013,9 @@ class FrameworkDevGUI:
         selected = self.tree.selection()
         if not selected: return
         node_id = selected[0]
+        if node_id.startswith(("MOD|", "FOLDER|")) and is_control_variant(*node_id.split("|", 2)[1:]):
+            messagebox.showinfo("Controls", "Change the control headers and refresh the control variants.")
+            return
         if (node_id + "|").startswith(tuple(f"{kind}|ctl|{prefix}" for kind in ("MOD", "FOLDER")
                                             for prefix in SDPE_PREFIXES)):
             messagebox.showinfo("SDPE", "Manage generated hardware presets in SDPE.")
