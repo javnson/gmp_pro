@@ -74,7 +74,7 @@ typedef struct _tag_pmsm_rs_mras_t
     // --- Configurations & Limits ---
     ctrl_gt ki_gain;        //!< Multiplier to convert Rs_pu directly to target Ki.
     ctrl_gt min_id_exc;     //!< Minimum absolute Id required to activate the adaptive law.
-    ctrl_gt min_id_exc_sum; //!< [新增] Pre-calculated threshold for fast condition check (min_id_exc * N).
+    ctrl_gt min_id_exc_sum; //!< Pre-calculated threshold for fast condition check (min_id_exc * N).
     ctrl_gt rs_nominal_pu;  //!< The baseline nominal resistance from offline ID.
 
     // --- State Variables ---

@@ -38,11 +38,11 @@ extern "C"
 /**
  * @brief Compare array index for the outer switch pair of phase A.
  */
-#define NPC_IDX_PHASE_A_OUTER 0 // A相 S1 (Top) / S4 (Bot) - 取决于极性，此处指"外侧斩波管"
+#define NPC_IDX_PHASE_A_OUTER 0 // Phase A outer switch, S1 or S4 according to polarity
 /**
  * @brief Compare array index for the inner switch pair of phase A.
  */
-#define NPC_IDX_PHASE_A_INNER 1 // A相 S2 (Inner Top) / S3 (Inner Bot)
+#define NPC_IDX_PHASE_A_INNER 1 // Phase A inner switch pair S2 and S3
 /**
  * @brief Compare array index for the outer switch pair of phase B.
  */

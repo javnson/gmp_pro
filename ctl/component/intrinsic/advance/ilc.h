@@ -164,7 +164,7 @@ GMP_STATIC_INLINE ctrl_gt ctl_step_ilc(ctl_ilc_controller_t* ilc, ctrl_gt r, ctr
 
 /**
  * @brief Completes the current iteration and prepares for the next one (Epoch Swap).
- * @details 修复 3：通过指针交换实现 O(1) 的极速“世代交替”，必须在每次轨迹周期结束时调用。
+ * @details Swap the two history buffers in constant time once at the end of every trajectory period.
  * @param[in,out] ilc ILC controller instance.
  */
 GMP_STATIC_INLINE void ctl_finish_ilc_iteration(ctl_ilc_controller_t* ilc)

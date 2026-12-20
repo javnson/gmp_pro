@@ -76,7 +76,7 @@ typedef struct _tag_smc_t_
     // Reaching law parameters
     ctrl_gt rho;    //!< Switching gain for the sgn(s) term.
     ctrl_gt lambda; //!< Coefficient defining the slope of the sliding surface.
-    ctrl_gt inv_phi; //!< 边界层厚度的倒数 (1 / Phi)
+    ctrl_gt inv_phi; //!< Reciprocal boundary layer thickness (1 / Phi).
 
     // State variables
     ctrl_gt output; //!< The current controller output, u.

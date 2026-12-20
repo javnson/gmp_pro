@@ -6,11 +6,14 @@ BENCH_CASE(dsa_trigger)
 {
     BIND(dsa_trigger);
     DATA(ctl_dsa_trigger_t) trigger = EMPTY;
+    trigger.flag_is_force_trigger = 1; // init must discard a request from the previous capture.
     OP(ctl_init_dsa_trigger)(&trigger, OP(DSA_TRIGGER_OPTION_RISING_EDGE_AUTO), .25, 1. / 256., 1024.);
     const Real x[] = {0., .125, .25, .375, .375, .375, .375, 0., .375};
     for (int k = 0; k < 9; ++k)
         POINT("rising or timeout", OP(ctl_step_dsa_trigger)(&trigger, x[k]), k == 2 || k == 6 || k == 8);
+    trigger.flag_is_force_trigger = 1;
     OP(ctl_clear_dsa_trigger)(&trigger);
+    POINT("reset cancels request", OP(ctl_step_dsa_trigger)(&trigger, 0.), 0);
     trigger.flag_is_force_trigger = 1;
     POINT("forced", OP(ctl_step_dsa_trigger)(&trigger, 0.), 1);
     POINT("one shot", OP(ctl_step_dsa_trigger)(&trigger, 0.), 0);

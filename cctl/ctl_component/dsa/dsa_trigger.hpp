@@ -94,7 +94,7 @@ template <typename CtlScalar = float> struct dsa_trigger
     } ctl_dsa_trigger_t;
 
     /**
-     * @brief Reset the DSA trigger.
+     * @brief Reset edge history, timeout and any pending software trigger.
      * @param[in,out] obj Edge detector with its previous sample and AUTO timeout counter.
      */
     static inline void ctl_clear_dsa_trigger(ctl_dsa_trigger_t* obj)
@@ -102,6 +102,7 @@ template <typename CtlScalar = float> struct dsa_trigger
         obj->prev_input = 0;
         obj->auto_timer = 0;
         obj->flag_is_first_step = 0;
+        obj->flag_is_force_trigger = 0;
     }
 
     /**

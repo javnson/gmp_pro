@@ -92,7 +92,7 @@ typedef struct _tag_dsa_trigger
 } ctl_dsa_trigger_t;
 
 /**
- * @brief Reset the DSA trigger.
+ * @brief Reset edge history, timeout and any pending software trigger.
  * @param[in,out] obj Edge detector with its previous sample and AUTO timeout counter.
  */
 GMP_STATIC_INLINE void ctl_clear_dsa_trigger(ctl_dsa_trigger_t* obj)
@@ -100,6 +100,7 @@ GMP_STATIC_INLINE void ctl_clear_dsa_trigger(ctl_dsa_trigger_t* obj)
     obj->prev_input = 0;
     obj->auto_timer = 0;
     obj->flag_is_first_step = 0;
+    obj->flag_is_force_trigger = 0;
 }
 
 /**

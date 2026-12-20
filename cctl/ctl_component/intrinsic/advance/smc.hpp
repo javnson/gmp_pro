@@ -70,7 +70,7 @@ template <typename CtlScalar = float> struct smc
          */
         ctrl_gt lambda;
         /**
-         * @brief 边界层厚度的倒数 (1 / Phi)
+         * @brief Reciprocal boundary layer thickness (1 / Phi).
          */
         ctrl_gt inv_phi;
         /**

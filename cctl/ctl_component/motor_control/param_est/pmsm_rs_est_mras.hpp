@@ -71,7 +71,7 @@ template <typename CtlScalar = float> struct pmsm_rs_est_mras
          */
         ctrl_gt min_id_exc;
         /**
-         * @brief [新增] Pre-calculated threshold for fast condition check (min_id_exc * N).
+         * @brief Pre-calculated threshold for fast condition check (min_id_exc * N).
          */
         ctrl_gt min_id_exc_sum;
         /**

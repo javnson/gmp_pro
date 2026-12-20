@@ -97,7 +97,7 @@ template <typename CtlScalar = float> struct fuzzy_pid
 
     /**
      * @brief Executes one step of the fuzzy PID controller.
-     * @details 经过极致的定点优化，ISR 中没有任何浮点转换和除法。
+     * @details Input scaling is precomputed during initialization. The selected scalar type determines the arithmetic.
      * @param[in,out] fp Fuzzy PID instance.
      * @param[in] target Reference for this control sample.
      * @param[in] feedback Measured output on the same scale as the reference.
