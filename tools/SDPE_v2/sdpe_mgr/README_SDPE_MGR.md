@@ -1,43 +1,27 @@
 # SDPE Built-in Manager Demo
 
-This folder is a complete project-local SDPE manager example.
+This directory contains the demo project's `sdpe_requirement.json` and
+the launcher templates distributed to GMP projects. The launchers read
+the library locations in [sdpe_settings.json](../sdpe_settings.json).
 
-It demonstrates the intended deployment model:
-
-- the SDPE program stays in `%GMP_PRO_LOCATION%\tools\SDPE_v2`;
-- the project-local manager stores its own requirement file and batch tools;
-- generation and editing are launched through `GMP_PRO_LOCATION`;
-- library paths and generation modes are read from `%GMP_PRO_LOCATION%\tools\SDPE_v2\sdpe_settings.json`.
-
-Files:
-
-- `sdpe_requirement.json`: demo project requirement file.
-- `sdpe_settings.bat`: local settings for this manager.
-- `sdpe_edit.bat`: open the Project Requirement GUI.
-- `sdpe_generate.bat`: generate headers into `build`.
-- `sdpe_validate.bat`: validate the library and inspect the requirement file.
-
-Usage:
+Open a GMP command prompt with `GMP_PRO_LOCATION` set to the repository
+root. Use `sdpe_edit.bat` to edit the project requirements. Validate and
+regenerate the demo from this directory after saving changes.
 
 ```bat
-set GMP_PRO_LOCATION=E:\lib\gmp_pro
 sdpe_validate.bat
 sdpe_generate.bat
-sdpe_edit.bat
 ```
 
-Generated output:
+The demo generates `ctrl_settings.h` and `ctrl_settings_matlab_init.m`
+beside the requirements file. Keep these outputs local to the checkout.
+The header includes `<ctl/hardware_preset/current_sensor/tmcs1133_b2a.h>`
+from the global hardware library. To regenerate the library, run
+`%GMP_PRO_LOCATION%\ctl\hardware_preset\gmp_sdpe_generate_all.bat`.
 
-```text
-sdpe_mgr\
-  sdpe_demo_bindings.h
-  hardware_preset\
-```
-
-Project-local generated headers use relative include paths.
-
-For real suite projects, deploy a local manager with:
+To deploy a manager for a suite, set `PROJECT_DIR` to the target
+project directory and run the deployment tool.
 
 ```bat
-%GMP_PRO_LOCATION%\tools\SDPE_v2\gmp_sdpe_deploy_project_mgr.bat <project_dir>
+"%GMP_PRO_LOCATION%\tools\SDPE_v2\gmp_sdpe_deploy_project_mgr.bat" "%PROJECT_DIR%"
 ```

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?ccsproject version="1.0"?>
+<projectOptions>
+    <ccsVariant value="50:Theia-based" />
+    <ccsVersion value="70.0.0" />
+    <deviceFamily value="TMS470" />
+    <connection value="common/targetdb/connections/TIXDS110_Connection.xml" />
+    <executableActions value="" />
+    <createSlaveProjects value="" />
+    <ignoreDefaultDeviceSettings value="true" />
+    <ignoreDefaultCCSSettings value="true" />
+    <activeTargetConfiguration value="targetConfigs/LP_AM243.ccxml" />
+    <isTargetConfigurationManual value="true" />
+    <filesToOpen value="" />
+</projectOptions>

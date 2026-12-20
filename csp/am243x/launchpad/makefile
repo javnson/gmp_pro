@@ -2,6 +2,12 @@
 LP_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CSP_DIR := $(abspath $(LP_DIR)/..)
 GMP_ROOT := $(abspath $(CSP_DIR)/../..)
+ifneq ($(CCS_CONFIG),)
+# The CCS project and the command line use identical TI SDK build rules.
+.PHONY: all clean
+all clean:
+	@python -B "$(CSP_DIR)/ccs_build.py" $(CCS_CONFIG) $@
+else
 MCU_PLUS_SDK_PATH ?= C:/ti/mcu_plus_sdk_am243x_10_01_00_32
 CCS_PATH ?= C:/ti/ccs2002/ccs
 PROFILE ?= release
@@ -39,4 +45,5 @@ all:
 	    "INCLUDE_$(PROFILE)=$(addprefix -I,$(EXTRA_INCLUDES))" OUTNAME=$(OUTNAME) $(OUTNAME)
 else
 $(error TEST must be uart or udp)
+endif
 endif

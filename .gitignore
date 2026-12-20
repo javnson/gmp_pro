@@ -418,6 +418,9 @@ csp/c28x_syscfg/**/*.prefs
 ###################################################################################
 # CTL Section
 
+# Out-of-source build used by the numeric contract tests.
+/ctl/math_block/tests/.build/
+
 # Disable all the STM32 CubeMX generated files, and compiled results
 ctl/suite/**/Drivers
 ctl/suite/**/*.crf
@@ -486,12 +489,33 @@ cctl/**/gmp_generate_inc.sh
 cctl/**/gmp_generate_src.sh
 cctl/**/gmp_config.sh
 
+# LP-AM243 CCS outputs. Import the two source projects in place.
+/csp/am243x/launchpad/RAM_Debug/
+/csp/am243x/launchpad/FLASH_Release/
+/csp/am243x/launchpad/UART_RAM_Debug/
+/csp/am243x/launchpad/UART_FLASH_Release/
+/csp/am243x/launchpad/.settings/
+/csp/am243x/launchpad/.clangd
+/csp/am243x/launchpad/.cache/
+/csp/am243x/launchpad/.launches/
+/ctl/suite/pgs_pvess/project/am243x/RAM_Debug/
+/ctl/suite/pgs_pvess/project/am243x/FLASH_Release/
+/ctl/suite/pgs_pvess/project/am243x/MULTI_RAM_Debug/
+/ctl/suite/pgs_pvess/project/am243x/MULTI_FLASH_Release/
+/ctl/suite/pgs_pvess/project/am243x/.settings/
+/ctl/suite/pgs_pvess/project/am243x/.clangd
+/ctl/suite/pgs_pvess/project/am243x/.cache/
+/ctl/suite/pgs_pvess/project/am243x/.launches/
+
 # disable all the CCS temporary files
 # ctl/suite/**/*.launch
 ctl/suite/**/*.prefs
 
 ###################################################################################
 # CCTL Section
+
+# RLC_solver.cpp writes this trace into the process working directory.
+/cctl/tb/rk4_solver_test/RLC_solver/output.csv
 
 cctl/**/gmp_src/**
 cctl/**/include_paths.txt
@@ -523,6 +547,12 @@ tools/facilities_generator/gmp_make_tool.cmake
 !tools/SDPE_v2/sdpe_mgr/sdpe_generate.bat
 !tools/SDPE_v2/sdpe_mgr/sdpe_settings.bat
 !tools/SDPE_v2/sdpe_mgr/sdpe_validate.bat
+
+# SDPE demo and GUI outputs. Keep the CLI, example JSON and launcher templates.
+/tools/SDPE_v2/temp/
+/tools/SDPE_v2/build_gui_pyqt/
+/tools/SDPE_v2/sdpe_mgr/ctrl_settings.h
+/tools/SDPE_v2/sdpe_mgr/hardware_preset/
 
 # PVESS regenerates SDPE headers in each build tree. Ignore local GUI exports too.
 /ctl/suite/pgs_pvess/src/sdpe_pgs_pvess_common_settings.h

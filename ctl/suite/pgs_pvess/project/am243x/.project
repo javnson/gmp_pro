@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<projectDescription>
+    <name>GMP_PVESS_AM243X</name>
+    <comment>LP-AM243 / R5FSS0-0 / TI MCU+ SDK / XDS110</comment>
+    <projects>
+	</projects>
+    <buildSpec>
+        <buildCommand>
+            <name>org.eclipse.cdt.managedbuilder.core.genmakebuilder</name>
+            <arguments>
+			</arguments>
+        </buildCommand>
+    </buildSpec>
+    <natures>
+        <nature>com.ti.ccstudio.core.ccsNature</nature>
+        <nature>org.eclipse.cdt.core.cnature</nature>
+        <nature>org.eclipse.cdt.managedbuilder.core.managedBuildNature</nature>
+        <nature>org.eclipse.cdt.core.ccnature</nature>
+    </natures>
+    <linkedResources>
+        <link>
+            <name>src</name>
+            <type>2</type>
+            <locationURI>PARENT-5-PROJECT_LOC/ctl/suite/pgs_pvess/src</locationURI>
+        </link>
+        <link>
+            <name>sdpe_general</name>
+            <type>2</type>
+            <locationURI>PARENT-5-PROJECT_LOC/ctl/suite/pgs_pvess/sdpe_general</locationURI>
+        </link>
+        <link>
+            <name>network</name>
+            <type>2</type>
+            <locationURI>PARENT-5-PROJECT_LOC/csp/am243x/network</locationURI>
+        </link>
+        <link>
+            <name>targetConfigs</name>
+            <type>2</type>
+            <locationURI>PARENT-5-PROJECT_LOC/csp/am243x/launchpad/targetConfigs</locationURI>
+        </link>
+    </linkedResources>
+    <variableList>
+        <variable>
+            <name>MCU_PLUS_SDK_PATH</name>
+            <value>$%7BCOM_TI_MCU_PLUS_SDK_AM243X_INSTALL_DIR%7D</value>
+        </variable>
+    </variableList>
+</projectDescription>

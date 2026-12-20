@@ -4,8 +4,27 @@
 
 The LP-AM243 example targets AM2434 R5FSS0-0 with MCU+ SDK 10.01.00.32,
 CCS 20.0.2, TI Arm Clang 4.0.1.LTS and SysConfig 1.21.2. It provides two
-separate RAM images. One runs a no-RTOS GPIO latch and UART challenge test.
+separate applications. One runs a no-RTOS GPIO latch and UART challenge test.
 The other runs the GMP loop and FreeRTOS CPSW/lwIP UDP echo service.
+
+## CCS projects
+
+Import `csp/am243x/launchpad` (GMP_AM243X_LAUNCHPAD) or
+`ctl/suite/pgs_pvess/project/am243x` (GMP_PVESS_AM243X) in place.
+Leave **Copy projects into workspace** unchecked. Select `RAM_Debug` for
+JTAG or `FLASH_Release` to also package a boot image. Prefix either name
+with `UART_` for the serial test or `MULTI_` for the three-core PVESS build.
+The projects use the same SDK make rules as the command line. Look for
+`GMP AM243x build verified` and the active configuration in the build log.
+
+For RAM debugging load the single-core ELF on R5FSS0-0. Use the PVESS
+`load_multi.cjs` script with `MULTI_RAM_Debug/double` to start all three cores.
+Flash builds need OpenSSL. Build and Debug leave OSPI unchanged.
+[flash.py](launchpad/flash.py) previews the signed image by default.
+Programming requires LP-AM243 HS-FS, SDK 10.01.00.32, UART boot mode and an
+explicit port and action. It replaces the existing bootloader with SBL_OSPI.
+See the [CCS and boot guide](launchpad/CCS_CN.md) for commands, verification
+and SBL_NULL recovery. The following PowerShell tests use RAM only.
 
 ## Bring-up
 
@@ -23,14 +42,14 @@ Get-CimInstance Win32_SerialPort | Format-Table DeviceID,Name
 Get-NetAdapter -Physical | Format-Table Name,ifIndex,Status
 .\launchpad\test.ps1 -Action Build -Test uart
 .\launchpad\test.ps1 -Action Run -Test uart -ComPort COM20 -Count 200
-.\launchpad\test.ps1 -Action Run -Test udp -InterfaceIndex 26 -Size 128 -Count 10000
+.\launchpad\test.ps1 -Action Run -Test udp -SystemReset -InterfaceIndex 26 -Size 128 -Count 10000
 .\launchpad\test.ps1 -Action Verify -Test udp -InterfaceIndex 26
 ```
 
 Build checks the ELF memory layout offline. Run rebuilds the image, resets
 the core, replaces its running program, disconnects and checks responses.
 Verify only talks to the existing image. A power cycle removes the RAM image.
-Use fresh board initialization when reloading after an Ethernet session.
+Use `-SystemReset` on an SBL_NULL board to reset the entire SoC after an Ethernet session.
 Build paths must be free of spaces. The defaults place output under
 `%TEMP%\gmp_lp_am243`. Override `-OutputRoot`, `-CcsPath` and `-SdkPath` as needed.
 

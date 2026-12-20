@@ -2,6 +2,12 @@
 PIL_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 SUITE := $(abspath $(PIL_DIR)/../..)
 GMP := $(abspath $(SUITE)/../../..)
+ifneq ($(CCS_CONFIG),)
+# The CCS project and the command line use identical TI SDK build rules.
+.PHONY: all clean
+all clean:
+	@python -B "$(GMP)/csp/am243x/ccs_build.py" $(CCS_CONFIG) $@
+else
 MCU_PLUS_SDK_PATH ?= C:/ti/mcu_plus_sdk_am243x_10_01_00_32
 CCS_PATH ?= C:/ti/ccs2002/ccs
 PROFILE ?= release
@@ -69,4 +75,5 @@ ifeq ($(PRECISION),float32)
 CTRL_FLAGS += -DPVESS_CENTERED_F32=1
 else ifneq ($(PRECISION),double)
 $(error PRECISION must be double or float32)
+endif
 endif

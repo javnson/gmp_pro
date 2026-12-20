@@ -4,6 +4,26 @@
 
 [套件](../../README_CN.md) · [PC 主机](../cctl/README_CN.md) · [逐拍时序](../../doc/ADC_PWM_CN.md)
 
+## CCS 工程
+
+原地导入本目录的 `GMP_PVESS_AM243X`，取消复制到工作区。与 [LaunchPad 基础工程](../../../../../csp/am243x/launchpad/CCS_CN.md) 共用 XDS110 目标配置和烧录工具。CCS 配置使用 `double`，如需 `float32`，使用下节的 PowerShell 脚本。
+
+| 配置 | 产物及用法 |
+|---|---|
+| `RAM_Debug` | 用 `load_ram.cjs` 加载 `RAM_Debug/pvess_double.out` |
+| `MULTI_RAM_Debug` | 用 `load_multi.cjs` 加载 `MULTI_RAM_Debug/double` 下的协调核、PV 核、ESS 核 |
+| `FLASH_Release` | 单核签名镜像 `FLASH_Release/pvess_double.appimage.hs_fs` |
+| `MULTI_FLASH_Release` | 三核签名镜像 `MULTI_FLASH_Release/pvess_multi.appimage.hs_fs` |
+
+在本目录执行以下命令可将三核程序下载到 RAM，或预览三核 OSPI 写入计划。两条命令各需先构建对应配置。写入、比对和恢复步骤见 [CCS 指南](../../../../../csp/am243x/launchpad/CCS_CN.md)。
+
+```powershell
+& 'C:\ti\ccs2002\ccs\scripting\run.bat' "$PWD\load_multi.cjs" "$PWD\MULTI_RAM_Debug\double"
+python -B ..\..\..\..\..\csp\am243x\launchpad\flash.py .\MULTI_FLASH_Release\pvess_multi.appimage.hs_fs --sdk C:\ti\mcu_plus_sdk_am243x_10_01_00_32
+```
+
+三核调试配置中，协调核使用 SDK 的 Release 网络库以满足 768 KiB 的内存分区限制。协调核应用 C 代码保留 Debug 配置，控制器 C++ 代码保留 `-O2 -g`，两个工作核各自使用 Debug 库。调试优化后的控制代码时，部分局部变量可能已被优化掉。工程没有放宽核间的地址边界。
+
 ## 离线构建
 
 已验证的工具为 TI MCU+ SDK AM243x 10.01.00.32、CCS 20.0.2、TI Arm Clang 4.0.1.LTS、SysConfig 1.21.2、Python 3.13 和 PowerShell。将本目录设为工作目录，使用不带空格的外部输出路径。

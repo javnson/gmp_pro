@@ -5,6 +5,7 @@ param(
     [ValidateSet('uart','udp')][string]$Test = 'udp',
     [string]$ComPort,
     [int]$InterfaceIndex,
+    [switch]$SystemReset,
     [ValidateRange(1,1000000)][int]$Count = 100,
     [ValidateRange(16,1472)][int]$Size = 128,
     [string]$OutputRoot = (Join-Path $env:TEMP 'gmp_lp_am243'),
@@ -35,7 +36,9 @@ if ($Action -ne 'Verify') {
     & "$CcsPath/tools/node/node.exe" "$PSScriptRoot/load_ram.cjs" --check $image
     if ($LASTEXITCODE -ne 0) { throw 'RAM image check failed.' }
     if ($Action -eq 'Build') { return }
-    & "$CcsPath/scripting/run.bat" "$PSScriptRoot/load_ram.cjs" $image
+    $resetArgs = @()
+    if ($SystemReset) { $resetArgs += '--system-reset' }
+    & "$CcsPath/scripting/run.bat" "$PSScriptRoot/load_ram.cjs" $image @resetArgs
     if ($LASTEXITCODE -ne 0) { throw 'CCS load failed.' }
     if ($Test -eq 'udp') { Start-Sleep -Seconds 5 }
 }
