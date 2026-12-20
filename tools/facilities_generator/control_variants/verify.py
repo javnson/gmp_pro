@@ -39,6 +39,42 @@ def files(root, suffix):
     )
 
 
+# Application-owned hooks have no definition in the controller library.
+# Pin their public signatures independently of the generated source. A consumer
+# must declare specializations before explicitly instantiating the entire class.
+EXTERNAL_HOOKS = {
+    "acim_smo": [
+        ("void", "ctl_init_im_smo_consultant",
+         "ctl_im_smo_t*, const ctl_consultant_im_t*, const ctl_consultant_pu_im_t*, "
+         "parameter_gt, parameter_gt, parameter_gt, parameter_gt"),
+    ],
+    "pmsm_offline_id_sm": [
+        ("void", "ctl_disable_pmsm_offline_id", "ctl_pmsm_offline_id_t*"),
+        ("void", "ctl_id_apply_dc_current", "ctl_pmsm_offline_id_t*, ctrl_gt, ctrl_gt"),
+        ("void", "ctl_id_apply_voltage_pulse", "ctl_pmsm_offline_id_t*, ctrl_gt, ctrl_gt"),
+        ("void", "ctl_id_commit_encoder_calibration", "ctl_pmsm_offline_id_t*, uint16_t, ctrl_gt"),
+        ("void", "ctl_id_disable_output", "ctl_pmsm_offline_id_t*"),
+        ("ctrl_gt", "ctl_id_get_idq", "ctl_pmsm_offline_id_t*, fast_gt"),
+        ("ctrl_gt", "ctl_id_get_speed", "ctl_pmsm_offline_id_t*"),
+        ("ctrl_gt", "ctl_id_get_udc", "ctl_pmsm_offline_id_t*"),
+        ("ctrl_gt", "ctl_id_get_vdq", "ctl_pmsm_offline_id_t*, fast_gt"),
+        ("void", "ctl_id_route_foc_angle", "ctl_pmsm_offline_id_t*, pmsm_oid_angle_src_e"),
+        ("void", "ctl_id_set_foc_state", "ctl_pmsm_offline_id_t*, pmsm_id_foc_state_e"),
+        ("void", "ctl_id_set_pwm_output", "ctl_pmsm_offline_id_t*, fast_gt"),
+    ],
+}
+
+
+def instantiate(tag, cls, args):
+    """Verify public application bindings without supplying stand-in implementations."""
+    owner = f"cctl::ctl_component::{cls}<{args}>"
+    declarations = []
+    for result, name, signature in EXTERNAL_HOOKS.get(cls, ()):
+        output = "void" if result == "void" else f"{owner}::{result}"
+        declarations.append(f"template<> {output} {owner}::{name}({signature});\n")
+    return "".join(declarations) + f"template {tag} {owner};\n"
+
+
 def cases():
     joined_c = []
     for p in files(F, ".h"):
@@ -66,7 +102,7 @@ def cases():
             "fir_filter": ["float, 5", "double, 5"],
         }.get(cls, ["float", "double"])
         code = f"#include <{p.relative_to(ROOT).as_posix()}>\n" + "".join(
-            f"template {tag} cctl::ctl_component::{cls}<{args}>;\n" for args in params
+            instantiate(tag, cls, args) for args in params
         )
         yield "template", p, code
         if p.stem != PLATFORM:
@@ -107,7 +143,7 @@ def main():
             defines += ["GMP_CTL_PORTABLE"]
         if msvc:
             flags = ["/nologo", "/utf-8", "/bigobj", "/c", "/Fo" + stem + ".obj"]
-            flags += ["/std:c++17", "/permissive-", "/EHsc", "/we4458"] if cpp else ["/std:c11", "/TC"]
+            flags += ["/std:c++17", "/permissive-", "/EHsc", "/we4458", "/we4661"] if cpp else ["/std:c11", "/TC"]
         else:
             flags = ["-Werror=varargs", "-c", "-o", stem + ".o"]
             if cpp:

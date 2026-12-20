@@ -63,6 +63,6 @@ ctest --test-dir "$work/bench" -C Release --output-on-failure
 
 - `generate.py` 从 C 可移植浮点分支匹配声明和实现，提取注释。`coverage.json` 的 `cpp_methods` 列出由 C 函数生成的成员方法，`native_cpp` 标识独立维护的对象。检查新增源、类型重名、未解析声明和多余文件。`--check` 不改写仓库文件。
 - `check_docs.py` 按 `ctl/doxyfile.config` 分别构建三套 HTML 和 XML，核对各自的文件与警告，并检查原始 C 的类型、字段、枚举、参数方向与返回值契约。角度、电流方向和采样周期等物理含义需要单独通过参考值验证。
-- `test_cpp_api.py` 检查状态成员、同名参数和 Doxygen 对应关系。`verify.py` 将独立 C 库复制并改名后逐头编译，同时检查原始 C、两种精度的 C++ 模板和组合包含。非 MSVC 的组合 C 用例使用严格 C99，C++ 检查成员遮蔽。`results.csv` 记录逐项结果。`verify_control_exports.py` 在隔离的镜像中编译资源管理器导出的单项，编译进程不使用 GMP 环境变量。
+- `test_cpp_api.py` 检查状态成员、同名参数和 Doxygen 对应关系。`verify.py` 将独立 C 库复制并改名后逐头编译，同时检查原始 C、两种精度的 C++ 模板和组合包含。非 MSVC 的组合 C 用例使用严格 C99，C++ 检查成员遮蔽。整类显式实例化前，测试程序按应用签名声明 13 个外部接口的特化，覆盖 float 与 double。这里只检查 ACIM 自动整定和 PMSM 离线辨识的接口，实际驱动仍由应用实现。`results.csv` 记录逐项结果。`verify_control_exports.py` 在隔离的镜像中编译资源管理器导出的单项，编译进程不使用 GMP 环境变量。
 - [数值测试台](../../../cctl/tb/ctl_component_test/README_CN.md)覆盖各族代表性行为、定点算术、对象状态和平台录波。编译、数值与实板验证分别记录。脚本不会自动勾选 `sys_hw`。
 - 历史标定中的缺失表达式和不可用别名按各库头文件的说明处理。离线辨识硬件操作由应用提供。ACIM SMO 需显式传入参数，使用 `ctl_init_im_smo_consultant` 时由应用提供整定逻辑。
