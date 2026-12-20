@@ -2,6 +2,13 @@
 
 本文档基于 `ctl/component` 现有实现、`ctl/suite` 应用工程、`ctl/math_block` 数学类型，以及 `tools/facilities_generator/src_mgr/gmp_framework_dic.json` 中 `ctl.modules` 下的 `component|...` 注册项整理。所有头文件引用路径均以 GMP 工程根目录为根，例如 `#include <ctl/component/intrinsic/continuous/continuous_pid.h>`。
 
+本文规定可配置 C 库的开发方式。另有两套实现，各自维护部署接口。
+
+- [独立 C99 库](../component_f/README_CN.md)只允许标准头和目录内部相对引用。复制后可改名，控制量和系数使用 float。所有存储由对象或调用方提供，平台服务通过回调或应用提供的函数接入。
+- [C++17 库](../../cctl/ctl_component/README_CN.md)将状态与更新方法放在同一个对象上，算术使用标量、复数和向量运算符。新增算法要说明可用的标量、定点量程和舍入方式，并给出逐拍数值测试。
+
+维护带生成标记的文件时从算法源与[生成器](../../tools/facilities_generator/control_variants/README_CN.md)入手。直接维护的对象须同步更新对应测试和 Doxygen 注释。新增硬件预设由 SDPE 从模型生成。变更发布前复核资源管理器单项导出、独立编译和[数值测试](../../cctl/tb/ctl_component_test/README_CN.md)。
+
 ## 1. 模块定位
 
 `ctl/component` 是控制算法组件库，定位在 `ctl/math_block` 之上、`ctl/suite` 之下：

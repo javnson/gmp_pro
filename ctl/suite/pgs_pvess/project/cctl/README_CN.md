@@ -1,5 +1,7 @@
 # CCTL 主机工程
 
+[English](README.md)
+
 [套件](../../README_CN.md) · [板端构建与加载](../am243x/README_CN.md) · [ADC 与 PWM 时序](../../doc/ADC_PWM_CN.md) · [LC 网表](hw/pvess_lc.cir) · [边沿调度单测](../../../../../cctl/tb/pwm_edge_schedule_test/README_CN.md)
 
 主机持有仿真时钟，执行 MNA 求解、ADC 编码和 PWM 锁存。[回环与板端](../../src/pil/pil_device.cpp)共用逐拍服务，只有成功完成一拍才推进状态。硬件目标的等待时间不改变仿真时间。控制周期固定为 50 μs。

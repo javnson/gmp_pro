@@ -1,5 +1,7 @@
 # PVESS 软件在环仿真
 
+[English](README.md)
+
 [套件](../../README_CN.md) · [控制方法](../../doc/CONTROL_CN.md) · [LC 电路](../../doc/LC_CN.md) · [CCTL 主机](../cctl/README_CN.md)
 
 `pvess_sil` 驱动电路与两套控制状态。Windows 下设置 `ipc=1` 后，主程序从同一目录启动 `pvess_pv_ctrl` 和 `pvess_ess_ctrl`，通过两组管道分别交换采样和指令。三个可执行文件应当一起部署。默认 `ipc=0` 在进程内运行，支持 `batch=cases.txt jobs=4`。

@@ -1,5 +1,7 @@
 # CCTL PWM 边沿网格
 
+[English](README.md)
+
 [头文件](../../component/control_peripheral/pwm_edge_schedule.hpp) 以归一时间处理一个载波周期。独立于 MNA 拓扑、具体器件、调制算法及操作系统。固定容量只需存储未合并的输入边沿数。网格点和局部细分点按序生成，不分配网格缓冲区。
 
 ```cpp

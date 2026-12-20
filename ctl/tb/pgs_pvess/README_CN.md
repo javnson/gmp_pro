@@ -1,5 +1,7 @@
 # 光储双机独立测试
 
+[English](README.md)
+
 测试对象为 [pgs_pvess](../../suite/pgs_pvess/README_CN.md)。从本目录执行，使用 CMake 3.20、C/C++17 工具链和 Python 3.10 或更新版本。常规回归只需要 Python 标准库，离线运行，不发送板卡请求。
 
 ~~~powershell

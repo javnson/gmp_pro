@@ -74,31 +74,31 @@ void ctl_init_sfr_pll(srf_pll_t* pll, parameter_gt f_base, parameter_gt pid_kp, 
 void ctl_init_srf_pll_auto_tune(srf_pll_t* pll, parameter_gt f_base, parameter_gt f_ctrl, parameter_gt voltage_mag,
                                 parameter_gt bandwidth_hz, parameter_gt damping_factor)
 {
-    // 1. ½«´ø¿í Hz ×ª»»Îª×ÔÈ»½ÇÆµÂÊ rad/s
+    // 1. å°†å¸¦å®½ Hz è½¬æ¢ä¸ºè‡ªç„¶è§’é¢‘ç‡ rad/s
     parameter_gt omega_n = CTL_PARAM_CONST_2PI * bandwidth_hz;
 
-    // 2. ¼ÆËã»·Â·ÖĞµÄ¹Ì¶¨ÔöÒæ²¿·Ö K_loop = 2 * pi * Vm * f_base
-    //    ÍÆµ¼À´Ô´£º
-    //    - ¼øÏàÆ÷ÔöÒæ (rad -> Vq): K_pd = 2 * pi * Vm (ÒòÎª theta ÊÇ 0~1.0)
-    //    - VCO ÔöÒæ (freq_pu -> d_theta/dt): K_vco = f_base
+    // 2. è®¡ç®—ç¯è·¯ä¸­çš„å›ºå®šå¢ç›Šéƒ¨åˆ† K_loop = 2 * pi * Vm * f_base
+    //    æ¨å¯¼æ¥æºï¼š
+    //    - é‰´ç›¸å™¨å¢ç›Š (rad -> Vq): K_pd = 2 * pi * Vm (å› ä¸º theta æ˜¯ 0~1.0)
+    //    - VCO å¢ç›Š (freq_pu -> d_theta/dt): K_vco = f_base
     parameter_gt loop_gain_constant = CTL_PARAM_CONST_2PI * voltage_mag * f_base;
 
-    // ·À³ıÁã±£»¤
+    // é˜²é™¤é›¶ä¿æŠ¤
     if (loop_gain_constant < 0.0001f)
     {
         loop_gain_constant = 0.0001f;
     }
 
-    // 3. ¸ù¾İ¶ş½×ÏµÍ³¹«Ê½·´½â Kp ºÍ Ki
+    // 3. æ ¹æ®äºŒé˜¶ç³»ç»Ÿå…¬å¼åè§£ Kp å’Œ Ki
     //    Kp = (2 * zeta * omega_n) / K_loop
     //    Ki = (omega_n^2) / K_loop
 
     parameter_gt calculated_kp = (2.0f * damping_factor * omega_n) / loop_gain_constant;
     parameter_gt calculated_ki = (omega_n * omega_n) / loop_gain_constant;
 
-    // ¶ÔÓÚ PI ¿ØÖÆÆ÷£¬Kd Í¨³£Îª 0
+    // å¯¹äº PI æ§åˆ¶å™¨ï¼ŒKd é€šå¸¸ä¸º 0
     parameter_gt calculated_kd = 0.0f;
 
-    // 4. µ÷ÓÃÔ­ÓĞµÄ³õÊ¼»¯º¯Êı
+    // 4. è°ƒç”¨åŸæœ‰çš„åˆå§‹åŒ–å‡½æ•°
     ctl_init_sfr_pll(pll, f_base, calculated_kp, calculated_ki, calculated_kd, f_ctrl);
 }

@@ -24,12 +24,16 @@
 | `csp` | Chip/host startup, type definitions and peripheral services | `csp.general.h`, `csp.config.h`, platform `src/` |
 | `ctl/math_block` | Numeric primitives compatible with `ctrl_gt` | `gmp_math.h` |
 | `ctl/component` | Reusable real-time control modules and interfaces | component headers and selected `src/*.c` |
+| `ctl/component_f` | Copyable C99 float headers with internal relative includes and caller storage | `config.h`, `intrinsic/discrete/fir_filter.h`, `dsa/dsa_dl_scope.h` |
+| `cctl/ctl_component` | C++17 controller objects with scalar, vector and complex arithmetic | `numeric/`, `intrinsic/complex/dq_pi.hpp`, `intrinsic/discrete/fir_filter.hpp` |
 | `ctl/framework` | Control dispatch and application state frameworks | `ctl_dispatch.h`, CiA 402 support |
 | `ctl/hardware_preset` | Physical component/board parameter presets and SDPE fragments | headers plus `sdpe_src/*.json` |
 | `ctl/suite` | Complete cross-platform applications | shared `src`, common SDPE, per-target projects |
 | `cctl` | Experimental/host-oriented C++ control and plant objects | numerical solvers and power-electronics objects |
 | `slib` | MATLAB/Simulink libraries and SIL bridge artifacts | source SLX, MATLAB helpers, Release output |
 | `tools` | Installers, compatibility utilities, SDPE, source/facility generators, SIL/PIL and debugger tools | each tool's canonical directory; low-frequency Windows installer utilities live under `tools/gmp_installer/utilities` |
+
+For marked control headers, edit the CTL algorithm or the rendering logic in `tools/facilities_generator/control_variants`. The standalone C configuration, FIR and capture implementation and the native C++ numeric types, dq PI and FIR are maintained in their respective trees. Run the generation check, independent exports, documentation audit and `cctl/tb/ctl_component_test` after changes. Keep new hardware presets in the SDPE workflow.
 
 ## 2. Runtime and control flow
 

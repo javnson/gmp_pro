@@ -6,10 +6,10 @@ A grid-following PV inverter and a bidirectional GFL/GFM storage inverter share 
 
 | Project | Purpose |
 |---|---|
-| [project/cctl](project/cctl/README_CN.md) | Host MNA solver, local loopback and ADC/PWM exchange with AM2434 |
-| [project/am243x](project/am243x/README_CN.md) | One R5F or a coordinator and two R5F workers over the PVS1 UDP protocol |
-| [project/simulate](project/simulate/README_CN.md) | Direct dq SIL, in process or with two Windows controller workers |
-| [ctl/tb/pgs_pvess](../../tb/pgs_pvess/README_CN.md) | Regression tests, LC model checks and PWM benchmarks |
+| [project/cctl](project/cctl/README.md) | Host MNA solver, local loopback and ADC/PWM exchange with AM2434 |
+| [project/am243x](project/am243x/README.md) | One R5F or a coordinator and two R5F workers over the PVS1 UDP protocol |
+| [project/simulate](project/simulate/README.md) | Direct dq SIL, in process or with two Windows controller workers |
+| [ctl/tb/pgs_pvess](../../tb/pgs_pvess/README.md) | Regression tests, LC model checks and PWM benchmarks |
 
 Choose a project as the CMake source directory. For a local test from this suite directory, use PowerShell with Visual Studio 2022, CMake 3.20 or newer and Python 3.10 or newer.
 
