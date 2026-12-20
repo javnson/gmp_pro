@@ -2,7 +2,7 @@
 /**
  * @file sinv_core.hpp
  * @brief Header-only library for a preset single-phase DC/AC inverter controller.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/sinv/sinv_core.h.
+ * @details C++17 control API derived from ctl/component/digital_power/sinv/sinv_core.h.
  */
 // Implementation: ctl/component/digital_power/sinv/src/ctl_dp_sinv_core.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/interface/interface_base.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/lead_lag.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/proportional_resonant.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Header-only library for a preset single-phase DC/AC inverter controller.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sinv_core
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                          ///< Selected control and coefficient type.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift;            ///< Shared type from interface_base.
     using ctl_qpr_t = typename proportional_resonant<CtlScalar>::ctl_qpr_t; ///< Shared type from proportional_resonant.
@@ -37,7 +37,7 @@ template <typename CtlScalar = float> struct sinv_core
     /**
      * @brief Auto-tuning initialization structure for the QPR + QR SINV core.
      */
-    typedef struct _tag_sinv_core_init_t
+    struct ctl_sinv_core_init_t
     {
         /**
          * @brief Controller execution frequency (Hz).
@@ -95,12 +95,38 @@ template <typename CtlScalar = float> struct sinv_core
          * @brief Analytically tuned Resonant gain for harmonic frequencies.
          */
         parameter_gt kr_harm_tuned;
-    } ctl_sinv_core_init_t;
+
+        /**
+         * @brief Auto-tunes the SINV Core parameters based on rigorous analytical models.
+         */
+        void auto_tuning_sinv_core()
+        {
+            if (this->current_loop_bw <= CtlScalar(1.0e-3))
+                this->current_loop_bw = this->fs / CtlScalar(15.0);
+            if (this->qpr_wi <= CtlScalar(1.0e-3))
+                this->qpr_wi = CtlScalar(2.0);
+            if (this->vgrid_lead_steps <= CtlScalar(1.0e-3))
+                this->vgrid_lead_steps = CtlScalar(1.5);
+            if (this->v_out_max_pu <= CtlScalar(1.0e-3))
+                this->v_out_max_pu = CtlScalar(1.0);
+            parameter_gt z_base = this->v_base / this->i_base;
+            parameter_gt wc = CtlScalar(6.283185307179586476925286766559) * this->current_loop_bw;
+            parameter_gt kp_si = this->L_ac * wc;
+            this->kp_tuned = kp_si / z_base;
+            parameter_gt kr_si = this->R_ac * wc;
+            this->kr_fund_tuned = kr_si / z_base;
+            if (this->kr_fund_tuned < (this->kp_tuned * CtlScalar(0.1)))
+            {
+                this->kr_fund_tuned = this->kp_tuned * CtlScalar(5.0);
+            }
+            this->kr_harm_tuned = this->kr_fund_tuned * CtlScalar(0.5);
+        }
+    };
 
     /**
      * @brief Main structure for the QPR + QR control core.
      */
-    typedef struct _tag_sinv_core_t
+    struct ctl_sinv_core_t
     {
         /**
          * @brief Controller Tick counter.
@@ -194,185 +220,127 @@ template <typename CtlScalar = float> struct sinv_core
          * @brief Master switch for Grid Voltage Feedforward Phase-Lead.
          */
         fast_gt flag_enable_lead_comp;
-    } ctl_sinv_core_t;
 
-    /**
-     * @brief Binds ADC interfaces to the Core for zero-copy data fetching.
-     * @note Mirrors `ctl_attach_sinv_rc`.
-     * @param[in,out] core SINV core instance.
-     * @param[in] _u_dc Live DC-link voltage sample in p.u.
-     * @param[in] _u_ac Live AC terminal voltage sample in p.u.
-     * @param[in] _i_ac Live inverter AC current sample in p.u.
-     */
-    static inline void ctl_attach_sinv_core(ctl_sinv_core_t* core, adc_ift* _u_dc, adc_ift* _u_ac, adc_ift* _i_ac)
-    {
-        core->i_fdbk = _i_ac;
-        core->v_bus_fdbk = _u_dc;
-        core->v_grid_fdbk = _u_ac;
-    }
+        /**
+         * @brief Binds ADC interfaces to the Core for zero-copy data fetching.
+         * @note Mirrors `ctl_attach_sinv_rc`.
+         * @param[in] _u_dc Live DC-link voltage sample in p.u.
+         * @param[in] _u_ac Live AC terminal voltage sample in p.u.
+         * @param[in] _i_ac Live inverter AC current sample in p.u.
+         */
+        void attach(adc_ift* _u_dc, adc_ift* _u_ac, adc_ift* _i_ac)
+        {
+            this->i_fdbk = _i_ac;
+            this->v_bus_fdbk = _u_dc;
+            this->v_grid_fdbk = _u_ac;
+        }
 
-    /**
-     * @brief Clears history states of all internal filters and controllers.
-     * @param[in,out] core SINV core instance.
-     */
-    static inline void ctl_clear_sinv_core(ctl_sinv_core_t* core)
-    {
-        proportional_resonant<CtlScalar>::ctl_clear_qpr_controller(&core->qpr_base);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h3);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h5);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h7);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h9);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h11);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h13);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&core->qr_h15);
-        lead_lag<CtlScalar>::ctl_clear_lead(&core->vgrid_lead);
-        core->current_error = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->v_out_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears history states of all internal filters and controllers.
+         */
+        void clear()
+        {
+            this->qpr_base.clear_controller();
+            this->qr_h3.clear_controller();
+            this->qr_h5.clear_controller();
+            this->qr_h7.clear_controller();
+            this->qr_h9.clear_controller();
+            this->qr_h11.clear_controller();
+            this->qr_h13.clear_controller();
+            this->qr_h15.clear_controller();
+            this->vgrid_lead.clear_lead();
+            this->current_error = CtlScalar(0.0);
+            this->v_out_ref = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Executes one step of the QPR + QR single-phase core.
-     * @details Uses one fundamental QPR branch and a parallel harmonic QR bank.
-     *
-     * @param[in,out] core Pointer to the core instance.
-     * @param[in] i_ref Instantaneous AC current reference command (PU).
-     * @return ctrl_gt Final output voltage reference (duty cycle PU) after DC bus compensation.
-     */
-    static inline ctrl_gt ctl_step_sinv_core(ctl_sinv_core_t* core, ctrl_gt i_ref)
-    {
-        core->isr_tick++;
-        if (!core->flag_enable_ctrl)
+        /**
+         * @brief Executes one step of the QPR + QR single-phase core.
+         * @details Uses one fundamental QPR branch and a parallel harmonic QR bank.
+         *
+         * @param[in] i_ref_arg Instantaneous AC current reference command (PU).
+         * @return ctrl_gt Final output voltage reference (duty cycle PU) after DC bus compensation.
+         */
+        ctrl_gt step(ctrl_gt i_ref_arg)
         {
-            return core->v_out_ref;
+            this->isr_tick++;
+            if (!this->flag_enable_ctrl)
+            {
+                return this->v_out_ref;
+            }
+            this->i_ref = i_ref_arg;
+            this->current_error = this->i_ref - this->i_fdbk->value;
+            this->u_qpr_base = this->qpr_base.step_controller(this->current_error);
+            this->u_qr_harm = CtlScalar(0.0);
+            if (this->flag_enable_harm_ctrl)
+            {
+                this->u_qr_harm += this->qr_h3.step_controller(this->current_error);
+                this->u_qr_harm += this->qr_h5.step_controller(this->current_error);
+                this->u_qr_harm += this->qr_h7.step_controller(this->current_error);
+                this->u_qr_harm += this->qr_h9.step_controller(this->current_error);
+                this->u_qr_harm += this->qr_h11.step_controller(this->current_error);
+                this->u_qr_harm += this->qr_h13.step_controller(this->current_error);
+                this->u_qr_harm += this->qr_h15.step_controller(this->current_error);
+            }
+            if (this->flag_enable_lead_comp)
+            {
+                this->u_ff = this->vgrid_lead.step_lead(this->v_grid_fdbk->value);
+            }
+            else
+            {
+                this->u_ff = this->v_grid_fdbk->value;
+            }
+            ctrl_gt v_ref_total = this->u_qpr_base + this->u_qr_harm + this->u_ff;
+            ctrl_gt v_bus_safe = (this->v_bus_fdbk->value > CtlScalar(0.1)) ? this->v_bus_fdbk->value : CtlScalar(0.1);
+            ctrl_gt v_out_comp = (CtlScalar(v_ref_total) / v_bus_safe);
+            this->v_out_ref =
+                control_math<CtlScalar>::saturation_static_inline((v_out_comp), (this->v_out_max), (-this->v_out_max));
+            return this->v_out_ref;
         }
-        core->i_ref = i_ref;
-        core->current_error = core->i_ref - core->i_fdbk->value;
-        core->u_qpr_base =
-            proportional_resonant<CtlScalar>::ctl_step_qpr_controller(&core->qpr_base, core->current_error);
-        core->u_qr_harm = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (core->flag_enable_harm_ctrl)
-        {
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h3, core->current_error);
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h5, core->current_error);
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h7, core->current_error);
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h9, core->current_error);
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h11, core->current_error);
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h13, core->current_error);
-            core->u_qr_harm +=
-                proportional_resonant<CtlScalar>::ctl_step_qr_controller(&core->qr_h15, core->current_error);
-        }
-        if (core->flag_enable_lead_comp)
-        {
-            core->u_ff = lead_lag<CtlScalar>::ctl_step_lead(&core->vgrid_lead, core->v_grid_fdbk->value);
-        }
-        else
-        {
-            core->u_ff = core->v_grid_fdbk->value;
-        }
-        ctrl_gt v_ref_total = core->u_qpr_base + core->u_qr_harm + core->u_ff;
-        ctrl_gt v_bus_safe = (core->v_bus_fdbk->value > ((ctrl_gt)((CtlScalar)(0.1)))) ? core->v_bus_fdbk->value
-                                                                                       : ((ctrl_gt)((CtlScalar)(0.1)));
-        ctrl_gt v_out_comp = control_math<CtlScalar>::scalar_div((v_ref_total), (v_bus_safe));
-        core->v_out_ref =
-            control_math<CtlScalar>::saturation_static_inline((v_out_comp), (core->v_out_max), (-core->v_out_max));
-        return core->v_out_ref;
-    }
 
-    /**
-     * @brief Auto-tunes the SINV Core parameters based on rigorous analytical models.
-     * @param[in,out] init Pointer to the init structure.
-     */
-    static inline void ctl_auto_tuning_sinv_core(ctl_sinv_core_init_t* init)
-    {
-        if (init->current_loop_bw <= ((parameter_gt)(1.0e-3)))
-            init->current_loop_bw = init->fs / ((parameter_gt)(15.0));
-        if (init->qpr_wi <= ((parameter_gt)(1.0e-3)))
-            init->qpr_wi = ((parameter_gt)(2.0));
-        if (init->vgrid_lead_steps <= ((parameter_gt)(1.0e-3)))
-            init->vgrid_lead_steps = ((parameter_gt)(1.5));
-        if (init->v_out_max_pu <= ((parameter_gt)(1.0e-3)))
-            init->v_out_max_pu = ((parameter_gt)(1.0));
-        parameter_gt z_base = init->v_base / init->i_base;
-        parameter_gt wc = ((parameter_gt)(6.283185307179586476925286766559)) * init->current_loop_bw;
-        parameter_gt kp_si = init->L_ac * wc;
-        init->kp_tuned = kp_si / z_base;
-        parameter_gt kr_si = init->R_ac * wc;
-        init->kr_fund_tuned = kr_si / z_base;
-        if (init->kr_fund_tuned < (init->kp_tuned * ((parameter_gt)(0.1))))
+        /**
+         * @brief Initializes the SINV Core using the tuned parameters.
+         * @note Unlike sinv_rc_core, this does NOT require an external buffer injection.
+         * @param[in] init Pointer to the populated and tuned init structure.
+         */
+        void init(const ctl_sinv_core_init_t* init)
         {
-            init->kr_fund_tuned = init->kp_tuned * ((parameter_gt)(5.0));
+            this->qpr_base.init_controller(init->kp_tuned,
+                init->kr_fund_tuned,
+                init->freq_grid,
+                init->qpr_wi,
+                init->fs);
+            this->qr_h3.init_controller(init->kr_harm_tuned, init->freq_grid * CtlScalar(3.0), init->qpr_wi, init->fs);
+            this->qr_h5.init_controller(init->kr_harm_tuned, init->freq_grid * CtlScalar(5.0), init->qpr_wi, init->fs);
+            this->qr_h7.init_controller(init->kr_harm_tuned, init->freq_grid * CtlScalar(7.0), init->qpr_wi, init->fs);
+            this->qr_h9.init_controller(init->kr_harm_tuned, init->freq_grid * CtlScalar(9.0), init->qpr_wi, init->fs);
+            this->qr_h11.init_controller(init->kr_harm_tuned,
+                init->freq_grid * CtlScalar(11.0),
+                init->qpr_wi,
+                init->fs);
+            this->qr_h13.init_controller(init->kr_harm_tuned,
+                init->freq_grid * CtlScalar(13.0),
+                init->qpr_wi,
+                init->fs);
+            this->qr_h15.init_controller(init->kr_harm_tuned,
+                init->freq_grid * CtlScalar(15.0),
+                init->qpr_wi,
+                init->fs);
+            parameter_gt vgrid_phase_delay = init->vgrid_lead_steps * (CtlScalar(1.0) / init->fs) * init->freq_grid *
+                                             CtlScalar(6.283185307179586476925286766559);
+            this->vgrid_lead.init_lead_form3(vgrid_phase_delay, init->freq_grid, init->fs);
+            this->v_out_max = ((ctrl_gt)(CtlScalar((parameter_gt)(init->v_out_max_pu))));
+            this->flag_enable_ctrl = {};
+            this->flag_enable_harm_ctrl = {};
+            this->flag_enable_lead_comp = {};
+            this->v_grid_fdbk = NULL;
+            this->v_bus_fdbk = NULL;
+            this->i_fdbk = NULL;
+            this->current_error = CtlScalar(0.0);
+            this->v_out_ref = CtlScalar(0.0);
+            this->isr_tick = {};
         }
-        init->kr_harm_tuned = init->kr_fund_tuned * ((parameter_gt)(0.5));
-    }
+    };
 
-    /**
-     * @brief Initializes the SINV Core using the tuned parameters.
-     * @note Unlike sinv_rc_core, this does NOT require an external buffer injection.
-     * @param[out] core Pointer to the core structure.
-     * @param[in] init Pointer to the populated and tuned init structure.
-     */
-    static inline void ctl_init_sinv_core(ctl_sinv_core_t* core, const ctl_sinv_core_init_t* init)
-    {
-        proportional_resonant<CtlScalar>::ctl_init_qpr_controller(&core->qpr_base,
-            init->kp_tuned,
-            init->kr_fund_tuned,
-            init->freq_grid,
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h3,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(3.0)),
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h5,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(5.0)),
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h7,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(7.0)),
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h9,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(9.0)),
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h11,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(11.0)),
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h13,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(13.0)),
-            init->qpr_wi,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller(&core->qr_h15,
-            init->kr_harm_tuned,
-            init->freq_grid * ((parameter_gt)(15.0)),
-            init->qpr_wi,
-            init->fs);
-        parameter_gt vgrid_phase_delay = init->vgrid_lead_steps * (((parameter_gt)(1.0)) / init->fs) * init->freq_grid *
-                                         ((parameter_gt)(6.283185307179586476925286766559));
-        lead_lag<CtlScalar>::ctl_init_lead_form3(&core->vgrid_lead, vgrid_phase_delay, init->freq_grid, init->fs);
-        core->v_out_max = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->v_out_max_pu))));
-        core->flag_enable_ctrl = 0;
-        core->flag_enable_harm_ctrl = 0;
-        core->flag_enable_lead_comp = 0;
-        core->v_grid_fdbk = NULL;
-        core->v_bus_fdbk = NULL;
-        core->i_fdbk = NULL;
-        core->current_error = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->v_out_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->isr_tick = 0;
-    }
+    using state = ctl_sinv_core_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

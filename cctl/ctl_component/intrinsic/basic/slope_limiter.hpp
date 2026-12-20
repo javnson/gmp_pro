@@ -2,13 +2,14 @@
 /**
  * @file slope_limiter.hpp
  * @brief Provides a discrete slope limiter (rate limiter).
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/basic/slope_limiter.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/basic/slope_limiter.h.
  */
 // Implementation: ctl/component/intrinsic/basic/src/ctl_slope_limiter.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a discrete slope limiter (rate limiter).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct slope_limiter
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct slope_limiter
     /**
      * @brief Data structure for the slope limiter.
      */
-    typedef struct _tag_slope_limiter_t
+    struct ctl_slope_limiter_t
     {
         /**
          * @brief The current, rate-limited output value.
@@ -43,76 +43,70 @@ template <typename CtlScalar = float> struct slope_limiter
          * @brief The maximum allowed decrease per step (a negative value).
          */
         ctrl_gt slope_min;
-    } ctl_slope_limiter_t;
 
-    /**
-     * @brief Executes one step of the slope limiter.
-     * @details Calculates the difference between the input and the current output,
-     * limits this change by the configured slopes, and applies the limited change
-     * to the output.
-     * @param[in,out] obj Pointer to the slope limiter instance.
-     * @param[in] input The target value for the output.
-     * @return ctrl_gt The new, rate-limited output value.
-     */
-    static inline ctrl_gt ctl_step_slope_limiter(ctl_slope_limiter_t* obj, ctrl_gt input)
-    {
-        ctrl_gt delta = input - obj->out;
-        delta = control_math<CtlScalar>::saturation_static_inline((delta), (obj->slope_max), (obj->slope_min));
-        obj->out = obj->out + delta;
-        return obj->out;
-    }
+        /**
+         * @brief Executes one step of the slope limiter.
+         * @details Calculates the difference between the input and the current output,
+         * limits this change by the configured slopes, and applies the limited change
+         * to the output.
+         * @param[in] input The target value for the output.
+         * @return ctrl_gt The new, rate-limited output value.
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            ctrl_gt delta = input - this->out;
+            delta = control_math<CtlScalar>::saturation_static_inline((delta), (this->slope_max), (this->slope_min));
+            this->out = this->out + delta;
+            return this->out;
+        }
 
-    /**
-     * @brief Sets new slope limits for the module.
-     * @param[out] obj Pointer to the slope limiter instance.
-     * @param[in] slope_max The new maximum positive rate of change per step.
-     * @param[in] slope_min The new maximum negative rate of change per step.
-     */
-    static inline void ctl_set_slope_limiter_slopes(ctl_slope_limiter_t* obj, ctrl_gt slope_max, ctrl_gt slope_min)
-    {
-        obj->slope_max = slope_max;
-        obj->slope_min = slope_min;
-    }
+        /**
+         * @brief Sets new slope limits for the module.
+         * @param[in] slope_max_arg The new maximum positive rate of change per step.
+         * @param[in] slope_min_arg The new maximum negative rate of change per step.
+         */
+        void set_slopes(ctrl_gt slope_max_arg, ctrl_gt slope_min_arg)
+        {
+            this->slope_max = slope_max_arg;
+            this->slope_min = slope_min_arg;
+        }
 
-    /**
-     * @brief Sets the current output value of the limiter directly.
-     * @details This function bypasses the slope limit and forces the output to a
-     * specific value. Useful for initialization or re-synchronization.
-     * @param[out] obj Pointer to the slope limiter instance.
-     * @param[in] current The value to which the output should be set.
-     */
-    static inline void ctl_set_slope_limiter_current(ctl_slope_limiter_t* obj, ctrl_gt current)
-    {
-        obj->out = current;
-    }
+        /**
+         * @brief Sets the current output value of the limiter directly.
+         * @details This function bypasses the slope limit and forces the output to a
+         * specific value. Useful for initialization or re-synchronization.
+         * @param[in] current The value to which the output should be set.
+         */
+        void set_current(ctrl_gt current)
+        {
+            this->out = current;
+        }
 
-    /**
-     * @brief Clears the output of the slope limiter.
-     * @details Resets the output value to 0.
-     * @param[out] obj Pointer to the slope limiter instance.
-     */
-    static inline void ctl_clear_slope_limiter(ctl_slope_limiter_t* obj)
-    {
-        obj->out = 0;
-    }
+        /**
+         * @brief Clears the output of the slope limiter.
+         * @details Resets the output value to 0.
+         */
+        void clear()
+        {
+            this->out = {};
+        }
 
-    /**
-     * @brief Initializes the slope limiter module.
-     * @param[out] obj Pointer to the slope limiter instance.
-     * @param[in] slope_max The maximum positive rate of change (e.g., units/sec).
-     * @param[in] slope_min The maximum negative rate of change (e.g., -units/sec).
-     * @param[in] fs The sampling frequency (Hz) at which this module will be called.
-     */
-    static inline void ctl_init_slope_limiter(ctl_slope_limiter_t* obj,
-        parameter_gt slope_max,
-        parameter_gt slope_min,
-        parameter_gt fs)
-    {
-        assert(slope_min < slope_max);
-        assert(fs > 0.0f);
-        obj->slope_min = ((ctrl_gt)((CtlScalar)(slope_min / fs)));
-        obj->slope_max = ((ctrl_gt)((CtlScalar)(slope_max / fs)));
-        obj->out = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Initializes the slope limiter module.
+         * @param[in] slope_max_arg The maximum positive rate of change (e.g., units/sec).
+         * @param[in] slope_min_arg The maximum negative rate of change (e.g., -units/sec).
+         * @param[in] fs The sampling frequency (Hz) at which this module will be called.
+         */
+        void init(parameter_gt slope_max_arg, parameter_gt slope_min_arg, parameter_gt fs)
+        {
+            assert(slope_min_arg < slope_max_arg);
+            assert(fs > 0.0f);
+            this->slope_min = CtlScalar(slope_min_arg / fs);
+            this->slope_max = CtlScalar(slope_max_arg / fs);
+            this->out = CtlScalar(0.0);
+        }
+    };
+
+    using state = ctl_slope_limiter_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

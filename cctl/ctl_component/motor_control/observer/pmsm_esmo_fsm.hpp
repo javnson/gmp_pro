@@ -2,7 +2,7 @@
 /**
  * @file pmsm_esmo_fsm.hpp
  * @brief 5-State Sensorless FSM Orchestrator (Bumpless Transfer).
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/pmsm_esmo_fsm.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/pmsm_esmo_fsm.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_pmsm_esmo_fsm.c
 #pragma once
@@ -13,6 +13,7 @@
 #include <cctl/ctl_component/motor_control/basic/vf_generator.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
 #include <cctl/ctl_component/motor_control/observer/pmsm_esmo.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -20,12 +21,11 @@
 namespace cctl::ctl_component
 {
 /** @brief 5-State Sensorless FSM Orchestrator (Bumpless Transfer).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_esmo_fsm
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                          ///< Selected control and coefficient type.
     using ctl_pmsm_esmo_t = typename pmsm_esmo<CtlScalar>::ctl_pmsm_esmo_t; ///< Shared type from pmsm_esmo.
     using ctl_slope_f_pu_controller =
@@ -88,7 +88,7 @@ template <typename CtlScalar = float> struct pmsm_esmo_fsm
     /**
      * @brief Core structure for the Sensorless State Machine Orchestrator.
      */
-    typedef struct _tag_pmsm_esmo_fsm_t
+    struct ctl_pmsm_esmo_fsm_t
     {
         /**
          * @brief Highly unified IDQ target output for Current PI loops.
@@ -154,194 +154,183 @@ template <typename CtlScalar = float> struct pmsm_esmo_fsm
          * @brief Snapshot of closed-loop Iq for DOWN/STOP braking.
          */
         ctrl_gt brake_iq_held;
-    } ctl_pmsm_esmo_fsm_t;
 
-    /**
-     * @brief Safely clears and resets the FSM to its default startup state.
-     * @param[in,out] fsm Pointer to the FSM instance.
-     */
-    static inline void ctl_clear_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm)
-    {
-        fsm->state = ESMO_FSM_STATE_IF_STARTUP;
-        fsm->current_fsm_event = ESMO_FSM_EVENT_NONE;
-        control_math<CtlScalar>::ctl_vector2_clear(&fsm->out_idq_ref);
-        fsm->delta_theta_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = ((ctrl_gt)((CtlScalar)(0.0)));
-        fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = ((ctrl_gt)((CtlScalar)(1.0)));
-    }
-
-    /**
-     * @brief Executes one high-frequency step of the 5-State Sensorless FSM Orchestrator.
-     *
-     * @param[in,out] fsm Pointer to the FSM instance.
-     * @param[in] target_spd_pu The final target speed from user/system (determines startup polarity).
-     * @param[in] speed_pi_iq_out The live Iq calculation from the external Speed Controller.
-     * @param[in] mtpa_id_ref The live Id calculation from the external MTPA/Field Weakening module.
-     * @return ctl_esmo_fsm_event_e Returns the state change event to trigger user-level bumpless alignment.
-     */
-    static inline ctl_esmo_fsm_event_e ctl_step_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm,
-        ctrl_gt target_spd_pu,
-        ctrl_gt speed_pi_iq_out,
-        ctrl_gt mtpa_id_ref)
-    {
-        fsm->current_fsm_event = ESMO_FSM_EVENT_NONE;
-        ctrl_gt smo_spd = fsm->esmo_ptr->spd_out.speed;
-        ctrl_gt smo_theta = fsm->esmo_ptr->pos_out.elec_position;
-        fast_gt is_smo_lock = fsm->esmo_ptr->flag_observer_locked;
-        ctrl_gt sign_dir = (target_spd_pu >= ((ctrl_gt)((CtlScalar)(0.0)))) ? ((ctrl_gt)((CtlScalar)(1.0)))
-                                                                            : (-((ctrl_gt)((CtlScalar)(1.0))));
-        ctrl_gt iq_startup_signed = control_math<CtlScalar>::scalar_mul((fsm->if_is_startup), (sign_dir));
-        switch (fsm->state)
+        /**
+         * @brief Safely clears and resets the FSM to its default startup state.
+         */
+        void clear_esmo_fsm()
         {
-        case ESMO_FSM_STATE_IF_STARTUP: {
-            ctrl_gt theta_if = vf_generator<CtlScalar>::ctl_step_slope_f_pu(fsm->if_slope_ptr);
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_d] = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_q] = iq_startup_signed;
-            if (is_smo_lock)
+            this->state = ESMO_FSM_STATE_IF_STARTUP;
+            this->current_fsm_event = ESMO_FSM_EVENT_NONE;
+            this->out_idq_ref = {};
+            this->delta_theta_pu = CtlScalar(0.0);
+            this->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = CtlScalar(0.0);
+            this->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = CtlScalar(1.0);
+        }
+
+        /**
+         * @brief Executes one high-frequency step of the 5-State Sensorless FSM Orchestrator.
+         *
+         * @param[in] target_spd_pu The final target speed from user/system (determines startup polarity).
+         * @param[in] speed_pi_iq_out The live Iq calculation from the external Speed Controller.
+         * @param[in] mtpa_id_ref The live Id calculation from the external MTPA/Field Weakening module.
+         * @return ctl_esmo_fsm_event_e Returns the state change event to trigger user-level bumpless alignment.
+         */
+        ctl_esmo_fsm_event_e step_esmo_fsm(ctrl_gt target_spd_pu, ctrl_gt speed_pi_iq_out, ctrl_gt mtpa_id_ref)
+        {
+            this->current_fsm_event = ESMO_FSM_EVENT_NONE;
+            ctrl_gt smo_spd = this->esmo_ptr->spd_out.speed;
+            ctrl_gt smo_theta = this->esmo_ptr->pos_out.elec_position;
+            fast_gt is_smo_lock = this->esmo_ptr->flag_observer_locked;
+            ctrl_gt sign_dir = (target_spd_pu >= CtlScalar(0.0)) ? CtlScalar(1.0) : (-CtlScalar(1.0));
+            ctrl_gt iq_startup_signed = (this->if_is_startup * sign_dir);
+            switch (this->state)
             {
-                fsm->delta_theta_pu = ((CtlScalar)(((CtlScalar)(theta_if - smo_theta + ((ctrl_gt)((CtlScalar)(1.0))))) -
-                                                   ((int32_t)(theta_if - smo_theta + ((ctrl_gt)((CtlScalar)(1.0)))))));
-                control_math<CtlScalar>::ctl_set_phasor_via_angle(fsm->delta_theta_pu, &fsm->delta_phasor);
-                ctrl_gt abs_smo_spd = control_math<CtlScalar>::abs_static_inline(smo_spd);
-                ctrl_gt abs_if_spd = control_math<CtlScalar>::abs_static_inline(fsm->if_slope_ptr->current_freq_pu);
-                if ((abs_smo_spd > fsm->speed_up_th_pu) && (abs_if_spd > fsm->speed_up_th_pu))
+            case ESMO_FSM_STATE_IF_STARTUP: {
+                ctrl_gt theta_if = this->if_slope_ptr->step_slope_f_pu();
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_d] = CtlScalar(0.0);
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_q] = iq_startup_signed;
+                if (is_smo_lock)
                 {
-                    fsm->state = ESMO_FSM_STATE_TRANSITION_UP;
-                    slope_limiter<CtlScalar>::ctl_set_slope_limiter_current(&fsm->alpha_ramp,
-                        ((ctrl_gt)((CtlScalar)(0.0))));
-                    ctl_vector2_t dq_if, dq_real;
-                    dq_if.dat[control_math<CtlScalar>::phase_d] = ((ctrl_gt)((CtlScalar)(0.0)));
-                    dq_if.dat[control_math<CtlScalar>::phase_q] = iq_startup_signed;
-                    control_math<CtlScalar>::ctl_ct_ipark2(&dq_if, &fsm->delta_phasor, &dq_real);
-                    fsm->transition_id_start = dq_real.dat[control_math<CtlScalar>::phase_alpha];
-                    fsm->transition_iq_boost = iq_startup_signed - dq_real.dat[control_math<CtlScalar>::phase_beta];
-                    fsm->out_idq_ref = dq_real;
-                    fsm->current_fsm_event = ESMO_FSM_EVENT_JUST_ENTERED_CLOSED_LOOP;
+                    this->delta_theta_pu = CtlScalar(CtlScalar(theta_if - smo_theta + CtlScalar(1.0)) -
+                                                     ((int32_t)(theta_if - smo_theta + CtlScalar(1.0))));
+                    control_math<CtlScalar>::ctl_set_phasor_via_angle(this->delta_theta_pu, &this->delta_phasor);
+                    ctrl_gt abs_smo_spd = control_math<CtlScalar>::abs_static_inline(smo_spd);
+                    ctrl_gt abs_if_spd =
+                        control_math<CtlScalar>::abs_static_inline(this->if_slope_ptr->current_freq_pu);
+                    if ((abs_smo_spd > this->speed_up_th_pu) && (abs_if_spd > this->speed_up_th_pu))
+                    {
+                        this->state = ESMO_FSM_STATE_TRANSITION_UP;
+                        this->alpha_ramp.set_current((ctrl_gt)(CtlScalar(0.0)));
+                        ctl_vector2_t dq_if, dq_real;
+                        dq_if.dat[control_math<CtlScalar>::phase_d] = CtlScalar(0.0);
+                        dq_if.dat[control_math<CtlScalar>::phase_q] = iq_startup_signed;
+                        dq_real = dq_if.rotated(this->delta_phasor.phasor());
+                        this->transition_id_start = dq_real.dat[control_math<CtlScalar>::phase_alpha];
+                        this->transition_iq_boost =
+                            iq_startup_signed - dq_real.dat[control_math<CtlScalar>::phase_beta];
+                        this->out_idq_ref = dq_real;
+                        this->current_fsm_event = ESMO_FSM_EVENT_JUST_ENTERED_CLOSED_LOOP;
+                    }
                 }
+                break;
             }
-            break;
-        }
-        case ESMO_FSM_STATE_TRANSITION_UP: {
-            fsm->alpha =
-                slope_limiter<CtlScalar>::ctl_step_slope_limiter(&fsm->alpha_ramp, ((ctrl_gt)((CtlScalar)(1.0))));
-            ctrl_gt one_minus_alpha = ((ctrl_gt)((CtlScalar)(1.0))) - fsm->alpha;
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_d] =
-                control_math<CtlScalar>::scalar_mul((fsm->transition_id_start), (one_minus_alpha)) +
-                control_math<CtlScalar>::scalar_mul((mtpa_id_ref), (fsm->alpha));
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_q] =
-                speed_pi_iq_out + control_math<CtlScalar>::scalar_mul((fsm->transition_iq_boost), (one_minus_alpha));
-            fsm->delta_theta_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = ((ctrl_gt)((CtlScalar)(1.0)));
-            if (fsm->alpha >= ((ctrl_gt)((CtlScalar)(1.0))))
-            {
-                fsm->state = ESMO_FSM_STATE_CLOSED_LOOP;
+            case ESMO_FSM_STATE_TRANSITION_UP: {
+                this->alpha = this->alpha_ramp.step((ctrl_gt)(CtlScalar(1.0)));
+                ctrl_gt one_minus_alpha = CtlScalar(1.0) - this->alpha;
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_d] =
+                    (this->transition_id_start * one_minus_alpha) + (mtpa_id_ref * this->alpha);
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_q] =
+                    speed_pi_iq_out + (this->transition_iq_boost * one_minus_alpha);
+                this->delta_theta_pu = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = CtlScalar(1.0);
+                if (this->alpha >= CtlScalar(1.0))
+                {
+                    this->state = ESMO_FSM_STATE_CLOSED_LOOP;
+                }
+                break;
             }
-            break;
-        }
-        case ESMO_FSM_STATE_CLOSED_LOOP: {
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_d] = mtpa_id_ref;
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_q] = speed_pi_iq_out;
-            fsm->delta_theta_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = ((ctrl_gt)((CtlScalar)(1.0)));
-            if ((control_math<CtlScalar>::abs_static_inline(smo_spd) < fsm->speed_down_th_pu) || (is_smo_lock == 0))
-            {
-                fsm->state = ESMO_FSM_STATE_TRANSITION_DOWN;
-                slope_limiter<CtlScalar>::ctl_set_slope_limiter_current(&fsm->alpha_ramp,
-                    ((ctrl_gt)((CtlScalar)(0.0))));
-                fsm->brake_iq_held = speed_pi_iq_out;
-                fsm->brake_id_held = mtpa_id_ref;
-                fsm->current_fsm_event = ESMO_FSM_EVENT_JUST_EXITED_CLOSED_LOOP;
+            case ESMO_FSM_STATE_CLOSED_LOOP: {
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_d] = mtpa_id_ref;
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_q] = speed_pi_iq_out;
+                this->delta_theta_pu = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = CtlScalar(1.0);
+                if ((control_math<CtlScalar>::abs_static_inline(smo_spd) < this->speed_down_th_pu) ||
+                    (is_smo_lock == 0))
+                {
+                    this->state = ESMO_FSM_STATE_TRANSITION_DOWN;
+                    this->alpha_ramp.set_current((ctrl_gt)(CtlScalar(0.0)));
+                    this->brake_iq_held = speed_pi_iq_out;
+                    this->brake_id_held = mtpa_id_ref;
+                    this->current_fsm_event = ESMO_FSM_EVENT_JUST_EXITED_CLOSED_LOOP;
+                }
+                break;
             }
-            break;
-        }
-        case ESMO_FSM_STATE_TRANSITION_DOWN: {
-            fsm->alpha =
-                slope_limiter<CtlScalar>::ctl_step_slope_limiter(&fsm->alpha_ramp, ((ctrl_gt)((CtlScalar)(1.0))));
-            ctrl_gt one_minus_alpha = ((ctrl_gt)((CtlScalar)(1.0))) - fsm->alpha;
-            vf_generator<CtlScalar>::ctl_step_slope_f_pu(fsm->if_slope_ptr);
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_q] =
-                control_math<CtlScalar>::scalar_mul((speed_pi_iq_out), (one_minus_alpha)) +
-                control_math<CtlScalar>::scalar_mul((fsm->brake_iq_held), (fsm->alpha));
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_d] =
-                control_math<CtlScalar>::scalar_mul((mtpa_id_ref), (one_minus_alpha)) +
-                control_math<CtlScalar>::scalar_mul((fsm->brake_id_held), (fsm->alpha));
-            fsm->delta_theta_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = ((ctrl_gt)((CtlScalar)(1.0)));
-            if (fsm->alpha >= ((ctrl_gt)((CtlScalar)(1.0))))
-            {
-                fsm->state = ESMO_FSM_STATE_IF_STOP;
+            case ESMO_FSM_STATE_TRANSITION_DOWN: {
+                this->alpha = this->alpha_ramp.step((ctrl_gt)(CtlScalar(1.0)));
+                ctrl_gt one_minus_alpha = CtlScalar(1.0) - this->alpha;
+                this->if_slope_ptr->step_slope_f_pu();
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_q] =
+                    (speed_pi_iq_out * one_minus_alpha) + (this->brake_iq_held * this->alpha);
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_d] =
+                    (mtpa_id_ref * one_minus_alpha) + (this->brake_id_held * this->alpha);
+                this->delta_theta_pu = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = CtlScalar(1.0);
+                if (this->alpha >= CtlScalar(1.0))
+                {
+                    this->state = ESMO_FSM_STATE_IF_STOP;
+                }
+                break;
             }
-            break;
-        }
-        case ESMO_FSM_STATE_IF_STOP: {
-            vf_generator<CtlScalar>::ctl_step_slope_f_pu(fsm->if_slope_ptr);
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_d] = fsm->brake_id_held;
-            fsm->out_idq_ref.dat[control_math<CtlScalar>::phase_q] = fsm->brake_iq_held;
-            fsm->delta_theta_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = ((ctrl_gt)((CtlScalar)(0.0)));
-            fsm->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = ((ctrl_gt)((CtlScalar)(1.0)));
-            if (control_math<CtlScalar>::abs_static_inline(fsm->if_slope_ptr->current_freq_pu) <=
-                ((ctrl_gt)((CtlScalar)(0.001f))))
-            {
-                fsm->state = ESMO_FSM_STATE_IF_STARTUP;
+            case ESMO_FSM_STATE_IF_STOP: {
+                this->if_slope_ptr->step_slope_f_pu();
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_d] = this->brake_id_held;
+                this->out_idq_ref.dat[control_math<CtlScalar>::phase_q] = this->brake_iq_held;
+                this->delta_theta_pu = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_sin] = CtlScalar(0.0);
+                this->delta_phasor.dat[control_math<CtlScalar>::phasor_cos] = CtlScalar(1.0);
+                if (control_math<CtlScalar>::abs_static_inline(this->if_slope_ptr->current_freq_pu) <=
+                    CtlScalar(0.001f))
+                {
+                    this->state = ESMO_FSM_STATE_IF_STARTUP;
+                }
+                break;
             }
-            break;
+            }
+            return this->current_fsm_event;
         }
-        }
-        return fsm->current_fsm_event;
-    }
 
-    /**
-     * @brief Router: Dynamically selects and returns the active Rotation Interface.
-     *
-     * @details Instead of exposing raw angles, the FSM acts as a router. The application
-     * layer calls this function to get a pointer to the correct `rotation_ift`
-     * (either from the IF slope generator or the SMO) based on the current state.
-     *
-     * @param[in] fsm Pointer to the FSM instance.
-     * @return const rotation_ift* Pointer to the active position sensor interface.
-     */
-    static inline const rotation_ift* ctl_esmo_fsm_get_active_pos_ift(const ctl_pmsm_esmo_fsm_t* fsm)
-    {
-        if ((fsm->state == ESMO_FSM_STATE_CLOSED_LOOP) || (fsm->state == ESMO_FSM_STATE_TRANSITION_UP))
+        /**
+         * @brief Router: Dynamically selects and returns the active Rotation Interface.
+         *
+         * @details Instead of exposing raw angles, the FSM acts as a router. The application
+         * layer calls this function to get a pointer to the correct `rotation_ift`
+         * (either from the IF slope generator or the SMO) based on the current state.
+         *
+         * @return const rotation_ift* Pointer to the active position sensor interface.
+         */
+        const rotation_ift* esmo_fsm_get_active_pos_ift() const
         {
-            return &fsm->esmo_ptr->pos_out;
+            if ((this->state == ESMO_FSM_STATE_CLOSED_LOOP) || (this->state == ESMO_FSM_STATE_TRANSITION_UP))
+            {
+                return &this->esmo_ptr->pos_out;
+            }
+            return &this->if_slope_ptr->enc;
         }
-        return &fsm->if_slope_ptr->enc;
-    }
 
-    /**
-     * @brief Initializes the ESMO FSM module, binds external pointers, and configures thresholds.
-     * @param[out] fsm Pointer to the FSM instance.
-     * @param[in] esmo_ptr Pointer to the existing ESMO observer instance.
-     * @param[in] if_slope_ptr Pointer to the external IF slope generator instance.
-     * @param[in] fs Controller execution frequency in Hz.
-     * @param[in] t_trans_sec Desired cross-fade transition duration in seconds.
-     * @param[in] up_th_pu Speed threshold (PU) to enter closed-loop.
-     * @param[in] down_th_pu Speed threshold (PU) to drop out of closed-loop.
-     * @param[in] if_is_start The fixed magnitude of current injected during open-loop start.
-     */
-    static inline void ctl_init_esmo_fsm(ctl_pmsm_esmo_fsm_t* fsm,
-        ctl_pmsm_esmo_t* esmo_ptr,
-        ctl_slope_f_pu_controller* if_slope_ptr,
-        parameter_gt fs,
-        parameter_gt t_trans_sec,
-        parameter_gt up_th_pu,
-        parameter_gt down_th_pu,
-        parameter_gt if_is_start)
-    {
-        fsm->esmo_ptr = esmo_ptr;
-        fsm->if_slope_ptr = if_slope_ptr;
-        fsm->speed_up_th_pu = ((ctrl_gt)((CtlScalar)(up_th_pu)));
-        fsm->speed_down_th_pu = ((ctrl_gt)((CtlScalar)(down_th_pu)));
-        fsm->if_is_startup = ((ctrl_gt)((CtlScalar)(if_is_start)));
-        parameter_gt alpha_step = 1.0f / (t_trans_sec * fs);
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&fsm->alpha_ramp, alpha_step, -alpha_step, fs);
-        slope_limiter<CtlScalar>::ctl_set_slope_limiter_current(&fsm->alpha_ramp, ((ctrl_gt)((CtlScalar)(0.0))));
-        ctl_clear_esmo_fsm(fsm);
-    }
+        /**
+         * @brief Initializes the ESMO FSM module, binds external pointers, and configures thresholds.
+         * @param[in] esmo_ptr_arg Pointer to the existing ESMO observer instance.
+         * @param[in] if_slope_ptr_arg Pointer to the external IF slope generator instance.
+         * @param[in] fs Controller execution frequency in Hz.
+         * @param[in] t_trans_sec Desired cross-fade transition duration in seconds.
+         * @param[in] up_th_pu Speed threshold (PU) to enter closed-loop.
+         * @param[in] down_th_pu Speed threshold (PU) to drop out of closed-loop.
+         * @param[in] if_is_start The fixed magnitude of current injected during open-loop start.
+         */
+        void init_esmo_fsm(ctl_pmsm_esmo_t* esmo_ptr_arg,
+            ctl_slope_f_pu_controller* if_slope_ptr_arg,
+            parameter_gt fs,
+            parameter_gt t_trans_sec,
+            parameter_gt up_th_pu,
+            parameter_gt down_th_pu,
+            parameter_gt if_is_start)
+        {
+            this->esmo_ptr = esmo_ptr_arg;
+            this->if_slope_ptr = if_slope_ptr_arg;
+            this->speed_up_th_pu = CtlScalar(up_th_pu);
+            this->speed_down_th_pu = CtlScalar(down_th_pu);
+            this->if_is_startup = CtlScalar(if_is_start);
+            parameter_gt alpha_step = 1.0f / (t_trans_sec * fs);
+            this->alpha_ramp.init(alpha_step, -alpha_step, fs);
+            this->alpha_ramp.set_current((ctrl_gt)(CtlScalar(0.0)));
+            this->clear_esmo_fsm();
+        }
+    };
+
+    using state = ctl_pmsm_esmo_fsm_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

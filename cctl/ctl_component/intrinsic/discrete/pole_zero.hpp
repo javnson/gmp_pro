@@ -2,13 +2,14 @@
 /**
  * @file pole_zero.hpp
  * @brief Provides discrete pole-zero compensators (1P1Z, 2P2Z, 3P3Z) with frequency-based design.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/discrete/pole_zero.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/discrete/pole_zero.h.
  */
 // Implementation: ctl/component/intrinsic/discrete/src/ctl_discrete_pole_zero.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides discrete pole-zero compensators (1P1Z, 2P2Z, 3P3Z) with frequency-based design.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pole_zero
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct pole_zero
      * @brief Data structure for a 1-Pole-1-Zero compensator.
      * @details Implements H(z) = (b0 + b1*z^-1) / (1 + a1*z^-1)
      */
-    typedef struct _tag_ctrl_1p1z_t
+    struct ctrl_1p1z_t
     {
         /**
          * @brief Pole coefficients: [a1].
@@ -52,39 +52,98 @@ template <typename CtlScalar = float> struct pole_zero
          * @brief The current output of the compensator, u(n).
          */
         ctrl_gt output;
-    } ctrl_1p1z_t;
 
-    /**
-     * @brief Clears the internal states of the 1P1Z compensator.
-     * @param[out] c Pointer to the 1P1Z compensator instance.
-     */
-    static inline void ctl_clear_1p1z(ctrl_1p1z_t* c)
-    {
-        c->output = 0.0f;
-        c->resp[0] = 0.0f;
-        c->exct[0] = 0.0f;
-    }
+        /**
+         * @brief Clears the internal states of the 1P1Z compensator.
+         */
+        void clear_1p1z()
+        {
+            this->output = 0.0f;
+            this->resp[0] = 0.0f;
+            this->exct[0] = 0.0f;
+        }
 
-    /**
-     * @brief Executes one step of the 1P1Z compensator.
-     * @param[in,out] c Pointer to the 1P1Z compensator instance.
-     * @param[in] input The current input to the compensator, e(n).
-     * @return ctrl_gt The calculated output, u(n).
-     */
-    static inline ctrl_gt ctl_step_1p1z(ctrl_1p1z_t* c, ctrl_gt input)
-    {
-        c->output = control_math<CtlScalar>::scalar_mul((c->coef_b[0]), (input)) +
-                    control_math<CtlScalar>::scalar_mul((c->coef_b[1]), (c->exct[0])) -
-                    control_math<CtlScalar>::scalar_mul((c->coef_a[0]), (c->resp[0]));
-        c->exct[0] = input;
-        c->resp[0] = c->output;
-        return c->output;
-    }
+        /**
+         * @brief Executes one step of the 1P1Z compensator.
+         * @param[in] input The current input to the compensator, e(n).
+         * @return ctrl_gt The calculated output, u(n).
+         */
+        ctrl_gt step_1p1z(ctrl_gt input)
+        {
+            this->output =
+                (this->coef_b[0] * input) + (this->coef_b[1] * this->exct[0]) - (this->coef_a[0] * this->resp[0]);
+            this->exct[0] = input;
+            this->resp[0] = this->output;
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes a 1P1Z compensator from a real pole and a real zero frequency.
+         * @param[in] gain The desired DC gain of the compensator.
+         * @param[in] f_z The frequency of the zero in Hz.
+         * @param[in] f_p The frequency of the pole in Hz.
+         * @param[in] fs The sampling frequency in Hz.
+         */
+        void init_1p1z(parameter_gt gain, parameter_gt f_z, parameter_gt f_p, parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            parameter_gt Kz = CtlScalar(std::tan(CtlScalar(CtlScalar(3.141592653589793238462643383279) * f_z / fs)));
+            parameter_gt Kp = CtlScalar(std::tan(CtlScalar(CtlScalar(3.141592653589793238462643383279) * f_p / fs)));
+            parameter_gt den_norm = Kp + 1.0f;
+            if (den_norm < 1e-9f)
+                den_norm = 1e-9f;
+            parameter_gt b0 = (Kz + 1.0f) / den_norm;
+            parameter_gt b1 = (Kz - 1.0f) / den_norm;
+            parameter_gt a1 = (Kp - 1.0f) / den_norm;
+            parameter_gt dc_gain_comp = (f_p > 1e-9f && f_z > 1e-9f) ? (f_p / f_z) : 1.0f;
+            parameter_gt final_gain = gain * dc_gain_comp;
+            this->coef_b[0] = CtlScalar(b0 * final_gain);
+            this->coef_b[1] = CtlScalar(b1 * final_gain);
+            this->coef_a[0] = CtlScalar(-a1);
+            this->clear_1p1z();
+        }
+
+        /**
+         * @brief Calculates the linear gain of the 1P1Z compensator at a specific frequency.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the gain (Hz).
+         * @return parameter_gt The linear gain (magnitude).
+         */
+        parameter_gt get_1p1z_gain(parameter_gt fs, parameter_gt f)
+        {
+            assert(fs > 0);
+            parameter_gt w = CtlScalar(6.283185307179586476925286766559) * f / fs;
+            parameter_gt cw = CtlScalar(std::cos(CtlScalar(w))), sw = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt a1 = CtlScalar(this->coef_a[0]), b1 = CtlScalar(this->coef_b[1]);
+            parameter_gt nr = CtlScalar(this->coef_b[0]) + b1 * cw, ni = -b1 * sw;
+            parameter_gt dr = 1 + a1 * cw, di = -a1 * sw;
+            parameter_gt den = CtlScalar(std::sqrt(CtlScalar(dr * dr + di * di)));
+            return den < 1e-9f ? 0 : CtlScalar(std::sqrt(CtlScalar(nr * nr + ni * ni))) / den;
+        }
+
+        /**
+         * @brief Calculates the phase lag of the 1P1Z compensator at a specific frequency.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the phase lag (Hz).
+         * @return parameter_gt The phase lag in radians. A positive value indicates lag.
+         */
+        parameter_gt get_1p1z_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            assert(fs > 0);
+            parameter_gt w = CtlScalar(6.283185307179586476925286766559) * f / fs;
+            parameter_gt cw = CtlScalar(std::cos(CtlScalar(w))), sw = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt a1 = CtlScalar(this->coef_a[0]), b1 = CtlScalar(this->coef_b[1]);
+            parameter_gt nr = CtlScalar(this->coef_b[0]) + b1 * cw, ni = -b1 * sw;
+            parameter_gt dr = 1 + a1 * cw, di = -a1 * sw;
+            return CtlScalar(std::atan2(CtlScalar(di), CtlScalar(dr))) -
+                   CtlScalar(std::atan2(CtlScalar(ni), CtlScalar(nr)));
+        }
+    };
 
     /**
      * @brief Data structure for a 2-Poles-2-Zeros compensator.
      */
-    typedef struct _tag_ctrl_2p2z_t
+    struct ctrl_2p2z_t
     {
         /**
          * @brief Pole coefficients: [a1, a2].
@@ -106,45 +165,153 @@ template <typename CtlScalar = float> struct pole_zero
          * @brief The current output of the compensator, u(n).
          */
         ctrl_gt output;
-    } ctrl_2p2z_t;
 
-    /**
-     * @brief Clears the internal states of the 2P2Z compensator.
-     * @param[out] c Pointer to the 2P2Z compensator instance.
-     */
-    static inline void ctl_clear_2p2z(ctrl_2p2z_t* c)
-    {
-        c->output = 0.0f;
-        c->resp[0] = 0.0f;
-        c->resp[1] = 0.0f;
-        c->exct[0] = 0.0f;
-        c->exct[1] = 0.0f;
-    }
+        /**
+         * @brief Clears the internal states of the 2P2Z compensator.
+         */
+        void clear_2p2z()
+        {
+            this->output = 0.0f;
+            this->resp[0] = 0.0f;
+            this->resp[1] = 0.0f;
+            this->exct[0] = 0.0f;
+            this->exct[1] = 0.0f;
+        }
 
-    /**
-     * @brief Executes one step of the 2P2Z compensator.
-     * @param[in,out] c Pointer to the 2P2Z compensator instance.
-     * @param[in] input The current input to the compensator, e(n).
-     * @return ctrl_gt The calculated output, u(n).
-     */
-    static inline ctrl_gt ctl_step_2p2z(ctrl_2p2z_t* c, ctrl_gt input)
-    {
-        c->output = control_math<CtlScalar>::scalar_mul((c->coef_b[0]), (input)) +
-                    control_math<CtlScalar>::scalar_mul((c->coef_b[1]), (c->exct[0])) +
-                    control_math<CtlScalar>::scalar_mul((c->coef_b[2]), (c->exct[1])) -
-                    (control_math<CtlScalar>::scalar_mul((c->coef_a[0]), (c->resp[0])) +
-                        control_math<CtlScalar>::scalar_mul((c->coef_a[1]), (c->resp[1])));
-        c->exct[1] = c->exct[0];
-        c->exct[0] = input;
-        c->resp[1] = c->resp[0];
-        c->resp[0] = c->output;
-        return c->output;
-    }
+        /**
+         * @brief Executes one step of the 2P2Z compensator.
+         * @param[in] input The current input to the compensator, e(n).
+         * @return ctrl_gt The calculated output, u(n).
+         */
+        ctrl_gt step_2p2z(ctrl_gt input)
+        {
+            this->output = (this->coef_b[0] * input) + (this->coef_b[1] * this->exct[0]) +
+                           (this->coef_b[2] * this->exct[1]) -
+                           ((this->coef_a[0] * this->resp[0]) + (this->coef_a[1] * this->resp[1]));
+            this->exct[1] = this->exct[0];
+            this->exct[0] = input;
+            this->resp[1] = this->resp[0];
+            this->resp[0] = this->output;
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes a 2P2Z compensator with two real poles and two real zeros.
+         * @param[in] gain The desired DC gain.
+         * @param[in] f_z1 Frequency of the first zero (Hz).
+         * @param[in] f_z2 Frequency of the second zero (Hz).
+         * @param[in] f_p1 Frequency of the first pole (Hz).
+         * @param[in] f_p2 Frequency of the second pole (Hz).
+         * @param[in] fs Sampling frequency (Hz).
+         */
+        void init_2p2z_real(parameter_gt gain,
+            parameter_gt f_z1,
+            parameter_gt f_z2,
+            parameter_gt f_p1,
+            parameter_gt f_p2,
+            parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            parameter_gt num_poly_z[3], den_poly_z[3];
+            _calc_poly2_coeffs(f_z1, f_z2, 0, fs, num_poly_z);
+            _calc_poly2_coeffs(f_p1, f_p2, 0, fs, den_poly_z);
+            parameter_gt norm = 1.0f / den_poly_z[0];
+            parameter_gt a1 = den_poly_z[1] * norm;
+            parameter_gt a2 = den_poly_z[2] * norm;
+            parameter_gt dc_gain_comp = (f_p1 * f_p2) / (f_z1 * f_z2);
+            if (f_z1 < 1e-9f || f_z2 < 1e-9f)
+                dc_gain_comp = 1.0f;
+            parameter_gt final_gain = gain * dc_gain_comp;
+            this->coef_b[0] = CtlScalar(num_poly_z[0] * norm * final_gain);
+            this->coef_b[1] = CtlScalar(num_poly_z[1] * norm * final_gain);
+            this->coef_b[2] = CtlScalar(num_poly_z[2] * norm * final_gain);
+            this->coef_a[0] = CtlScalar(a1);
+            this->coef_a[1] = CtlScalar(a2);
+            this->clear_2p2z();
+        }
+
+        /**
+         * @brief Initializes a 2P2Z compensator with two real poles and a pair of complex-conjugate zeros.
+         * @param[in] gain The desired DC gain.
+         * @param[in] f_czr Real part of the complex zero location in the s-plane (-sigma, in Hz).
+         * @param[in] f_czi Imaginary part of the complex zero location in the s-plane (wd, in Hz).
+         * @param[in] f_p1 Frequency of the first pole (Hz).
+         * @param[in] f_p2 Frequency of the second pole (Hz).
+         * @param[in] fs Sampling frequency (Hz).
+         */
+        void init_2p2z_complex_zeros(parameter_gt gain,
+            parameter_gt f_czr,
+            parameter_gt f_czi,
+            parameter_gt f_p1,
+            parameter_gt f_p2,
+            parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            parameter_gt num_poly_z[3], den_poly_z[3];
+            _calc_poly2_coeffs(f_czr, f_czi, 1, fs, num_poly_z);
+            _calc_poly2_coeffs(f_p1, f_p2, 0, fs, den_poly_z);
+            parameter_gt norm = 1.0f / den_poly_z[0];
+            parameter_gt a1 = den_poly_z[1] * norm;
+            parameter_gt a2 = den_poly_z[2] * norm;
+            parameter_gt dc_gain_comp = (f_p1 * f_p2) / (f_czr * f_czr + f_czi * f_czi);
+            if (f_czr < 1e-9f && f_czi < 1e-9f)
+                dc_gain_comp = 1.0f;
+            parameter_gt final_gain = gain * dc_gain_comp;
+            this->coef_b[0] = CtlScalar(num_poly_z[0] * norm * final_gain);
+            this->coef_b[1] = CtlScalar(num_poly_z[1] * norm * final_gain);
+            this->coef_b[2] = CtlScalar(num_poly_z[2] * norm * final_gain);
+            this->coef_a[0] = CtlScalar(a1);
+            this->coef_a[1] = CtlScalar(a2);
+            this->clear_2p2z();
+        }
+
+        /**
+         * @brief Calculates the linear gain of the 2P2Z compensator at a specific frequency.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the gain (Hz).
+         * @return parameter_gt The linear gain (magnitude).
+         */
+        parameter_gt get_2p2z_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2.0f * w))),
+                         sin_2w = CtlScalar(std::sin(CtlScalar(2.0f * w)));
+            parameter_gt num_real = this->coef_b[0] + this->coef_b[1] * cos_w + this->coef_b[2] * cos_2w;
+            parameter_gt num_imag = -this->coef_b[1] * sin_w - this->coef_b[2] * sin_2w;
+            parameter_gt den_real = 1.0f + this->coef_a[0] * cos_w + this->coef_a[1] * cos_2w;
+            parameter_gt den_imag = -this->coef_a[0] * sin_w - this->coef_a[1] * sin_2w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            return (mag_den < 1e-9f) ? 0.0f : (mag_num / mag_den);
+        }
+
+        /**
+         * @brief Calculates the phase lag of the 2P2Z compensator at a specific frequency.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the phase lag (Hz).
+         * @return parameter_gt The phase lag in radians.
+         */
+        parameter_gt get_2p2z_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2.0f * w))),
+                         sin_2w = CtlScalar(std::sin(CtlScalar(2.0f * w)));
+            parameter_gt num_real = this->coef_b[0] + this->coef_b[1] * cos_w + this->coef_b[2] * cos_2w;
+            parameter_gt num_imag = -this->coef_b[1] * sin_w - this->coef_b[2] * sin_2w;
+            parameter_gt den_real = 1.0f + this->coef_a[0] * cos_w + this->coef_a[1] * cos_2w;
+            parameter_gt den_imag = -this->coef_a[0] * sin_w - this->coef_a[1] * sin_2w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            return -(phase_num - phase_den);
+        }
+    };
 
     /**
      * @brief Data structure for a 3-Poles-3-Zeros compensator.
      */
-    typedef struct _tag_ctrl_3p3z_t
+    struct ctrl_3p3z_t
     {
         /**
          * @brief Pole coefficients: [a1, a2, a3].
@@ -166,46 +333,288 @@ template <typename CtlScalar = float> struct pole_zero
          * @brief The current output of the compensator, u(n).
          */
         ctrl_gt output;
-    } ctrl_3p3z_t;
 
-    /**
-     * @brief Clears the internal states of the 3P3Z compensator.
-     * @param[out] c Pointer to the 3P3Z compensator instance.
-     */
-    static inline void ctl_clear_3p3z(ctrl_3p3z_t* c)
-    {
-        int i;
-        c->output = 0.0f;
-        for (i = 0; i < 3; i++)
+        /**
+         * @brief Clears the internal states of the 3P3Z compensator.
+         */
+        void clear_3p3z()
         {
-            c->resp[i] = ((ctrl_gt)((CtlScalar)(0.0)));
-            c->exct[i] = ((ctrl_gt)((CtlScalar)(0.0)));
+            int i;
+            this->output = 0.0f;
+            for (i = 0; i < 3; i++)
+            {
+                this->resp[i] = CtlScalar(0.0);
+                this->exct[i] = CtlScalar(0.0);
+            }
         }
-    }
 
-    /**
-     * @brief Executes one step of the 3P3Z compensator.
-     * @param[in,out] c Pointer to the 3P3Z compensator instance.
-     * @param[in] input The current input to the compensator, e(n).
-     * @return ctrl_gt The calculated output, u(n).
-     */
-    static inline ctrl_gt ctl_step_3p3z(ctrl_3p3z_t* c, ctrl_gt input)
-    {
-        c->output = control_math<CtlScalar>::scalar_mul((c->coef_b[0]), (input)) +
-                    control_math<CtlScalar>::scalar_mul((c->coef_b[1]), (c->exct[0])) +
-                    control_math<CtlScalar>::scalar_mul((c->coef_b[2]), (c->exct[1])) +
-                    control_math<CtlScalar>::scalar_mul((c->coef_b[3]), (c->exct[2])) -
-                    (control_math<CtlScalar>::scalar_mul((c->coef_a[0]), (c->resp[0])) +
-                        control_math<CtlScalar>::scalar_mul((c->coef_a[1]), (c->resp[1])) +
-                        control_math<CtlScalar>::scalar_mul((c->coef_a[2]), (c->resp[2])));
-        c->exct[2] = c->exct[1];
-        c->exct[1] = c->exct[0];
-        c->exct[0] = input;
-        c->resp[2] = c->resp[1];
-        c->resp[1] = c->resp[0];
-        c->resp[0] = c->output;
-        return c->output;
-    }
+        /**
+         * @brief Executes one step of the 3P3Z compensator.
+         * @param[in] input The current input to the compensator, e(n).
+         * @return ctrl_gt The calculated output, u(n).
+         */
+        ctrl_gt step_3p3z(ctrl_gt input)
+        {
+            this->output = (this->coef_b[0] * input) + (this->coef_b[1] * this->exct[0]) +
+                           (this->coef_b[2] * this->exct[1]) + (this->coef_b[3] * this->exct[2]) -
+                           ((this->coef_a[0] * this->resp[0]) + (this->coef_a[1] * this->resp[1]) +
+                               (this->coef_a[2] * this->resp[2]));
+            this->exct[2] = this->exct[1];
+            this->exct[1] = this->exct[0];
+            this->exct[0] = input;
+            this->resp[2] = this->resp[1];
+            this->resp[1] = this->resp[0];
+            this->resp[0] = this->output;
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes a 3P3Z compensator with three real poles and three real zeros.
+         * @param[in] gain The desired overall DC gain.
+         * @param[in] f_z1 F z1 frequency in Hz.
+         * @param[in] f_p1 F p1 frequency in Hz.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f_z2 F z2 frequency in Hz.
+         * @param[in] f_z3 F z3 frequency in Hz.
+         * @param[in] f_p2 F p2 frequency in Hz.
+         * @param[in] f_p3 F p3 frequency in Hz.
+         */
+        void init_3p3z_real(parameter_gt gain,
+            parameter_gt f_z1,
+            parameter_gt f_z2,
+            parameter_gt f_z3,
+            parameter_gt f_p1,
+            parameter_gt f_p2,
+            parameter_gt f_p3,
+            parameter_gt fs)
+        {
+            int i;
+            assert(fs > 0.0f);
+            ctrl_2p2z_t sec1;
+            ctrl_1p1z_t sec2;
+            sec1.init_2p2z_real(1.0f, f_z1, f_z2, f_p1, f_p2, fs);
+            sec2.init_1p1z(1.0f, f_z3, f_p3, fs);
+            parameter_gt b2[3] = {sec1.coef_b[0], sec1.coef_b[1], sec1.coef_b[2]};
+            parameter_gt c2[2] = {sec2.coef_b[0], sec2.coef_b[1]};
+            parameter_gt b3[4];
+            _multiply_num_poly2_poly1(b2, c2, b3);
+            parameter_gt a2[2] = {sec1.coef_a[0], sec1.coef_a[1]};
+            parameter_gt a1[1] = {sec2.coef_a[0]};
+            parameter_gt a3[3];
+            _multiply_den_poly2_poly1(a2, a1, a3);
+            parameter_gt dc_gain_comp = (f_p1 * f_p2 * f_p3) / (f_z1 * f_z2 * f_z3);
+            if (f_z1 < 1e-9f || f_z2 < 1e-9f || f_z3 < 1e-9f)
+                dc_gain_comp = 1.0f;
+            parameter_gt final_gain = gain * dc_gain_comp;
+            for (i = 0; i < 4; ++i)
+                this->coef_b[i] = CtlScalar(b3[i] * final_gain);
+            for (i = 0; i < 3; ++i)
+                this->coef_a[i] = CtlScalar(a3[i]);
+            this->clear_3p3z();
+        }
+
+        /**
+         * @brief Initializes a 3P3Z compensator with one complex-conjugate zero pair and one real zero.
+         * @param[in] gain The desired overall DC gain.
+         * @param[in] f_czr Real part of the complex zero frequency in Hz.
+         * @param[in] f_z3 Frequency of the real zero (Hz).
+         * @param[in] f_p1 F p1 frequency in Hz.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f_czi Imaginary part of the complex zero frequency in Hz.
+         * @param[in] f_p2 F p2 frequency in Hz.
+         * @param[in] f_p3 F p3 frequency in Hz.
+         */
+        void init_3p3z_complex_zeros(parameter_gt gain,
+            parameter_gt f_czr,
+            parameter_gt f_czi,
+            parameter_gt f_z3,
+            parameter_gt f_p1,
+            parameter_gt f_p2,
+            parameter_gt f_p3,
+            parameter_gt fs)
+        {
+            int i;
+            assert(fs > 0.0f);
+            ctrl_2p2z_t sec1;
+            ctrl_1p1z_t sec2;
+            sec1.init_2p2z_complex_zeros(1.0f, f_czr, f_czi, f_p1, f_p2, fs);
+            sec2.init_1p1z(1.0f, f_z3, f_p3, fs);
+            parameter_gt b2[3] = {sec1.coef_b[0], sec1.coef_b[1], sec1.coef_b[2]};
+            parameter_gt c2[2] = {sec2.coef_b[0], sec2.coef_b[1]};
+            parameter_gt b3[4];
+            _multiply_num_poly2_poly1(b2, c2, b3);
+            parameter_gt a2[2] = {sec1.coef_a[0], sec1.coef_a[1]};
+            parameter_gt a1[1] = {sec2.coef_a[0]};
+            parameter_gt a3[3];
+            _multiply_den_poly2_poly1(a2, a1, a3);
+            parameter_gt dc_gain_comp = (f_p1 * f_p2 * f_p3) / ((f_czr * f_czr + f_czi * f_czi) * f_z3);
+            if (f_z3 < 1e-9f)
+                dc_gain_comp = 1.0f;
+            parameter_gt final_gain = gain * dc_gain_comp;
+            for (i = 0; i < 4; ++i)
+                this->coef_b[i] = CtlScalar(b3[i] * final_gain);
+            for (i = 0; i < 3; ++i)
+                this->coef_a[i] = CtlScalar(a3[i]);
+            this->clear_3p3z();
+        }
+
+        /**
+         * @brief Initializes a 3P3Z compensator with one complex-conjugate pole pair and one real pole.
+         * @param[in] gain The desired overall DC gain.
+         * @param[in] f_z1 F z1 frequency in Hz.
+         * @param[in] f_cpr Real part of the complex pole frequency in Hz.
+         * @param[in] f_p3 Frequency of the real pole (Hz).
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f_z2 F z2 frequency in Hz.
+         * @param[in] f_z3 F z3 frequency in Hz.
+         * @param[in] f_cpi Imaginary part of the complex pole frequency in Hz.
+         */
+        void init_3p3z_complex_poles(parameter_gt gain,
+            parameter_gt f_z1,
+            parameter_gt f_z2,
+            parameter_gt f_z3,
+            parameter_gt f_cpr,
+            parameter_gt f_cpi,
+            parameter_gt f_p3,
+            parameter_gt fs)
+        {
+            int i;
+            assert(fs > 0.0f);
+            ctrl_2p2z_t sec1;
+            ctrl_1p1z_t sec2;
+            parameter_gt num_poly[3], den_poly[3];
+            _calc_poly2_coeffs(f_z1, f_z2, 0, fs, num_poly);
+            _calc_poly2_coeffs(f_cpr, f_cpi, 1, fs, den_poly);
+            parameter_gt norm = 1.0f / den_poly[0];
+            sec1.coef_a[0] = den_poly[1] * norm;
+            sec1.coef_a[1] = den_poly[2] * norm;
+            sec1.coef_b[0] = num_poly[0] * norm;
+            sec1.coef_b[1] = num_poly[1] * norm;
+            sec1.coef_b[2] = num_poly[2] * norm;
+            sec2.init_1p1z(1.0f, f_z3, f_p3, fs);
+            parameter_gt b2[3] = {sec1.coef_b[0], sec1.coef_b[1], sec1.coef_b[2]};
+            parameter_gt c2[2] = {sec2.coef_b[0], sec2.coef_b[1]};
+            parameter_gt b3[4];
+            _multiply_num_poly2_poly1(b2, c2, b3);
+            parameter_gt a2[2] = {sec1.coef_a[0], sec1.coef_a[1]};
+            parameter_gt a1[1] = {sec2.coef_a[0]};
+            parameter_gt a3[3];
+            _multiply_den_poly2_poly1(a2, a1, a3);
+            parameter_gt dc_gain_comp = ((f_cpr * f_cpr + f_cpi * f_cpi) * f_p3) / (f_z1 * f_z2 * f_z3);
+            if (f_z1 < 1e-9f || f_z2 < 1e-9f || f_z3 < 1e-9f)
+                dc_gain_comp = 1.0f;
+            parameter_gt final_gain = gain * dc_gain_comp;
+            for (i = 0; i < 4; ++i)
+                this->coef_b[i] = CtlScalar(b3[i] * final_gain);
+            for (i = 0; i < 3; ++i)
+                this->coef_a[i] = CtlScalar(a3[i]);
+            this->clear_3p3z();
+        }
+
+        /**
+         * @brief Initializes a 3P3Z compensator with one complex-conjugate pole pair and one complex-conjugate zero pair.
+         * @param[in] gain The desired overall DC gain.
+         * @param[in] f_czr Real part of the complex zero frequency in Hz.
+         * @param[in] f_z3 Frequency of the real zero (Hz).
+         * @param[in] f_cpr Real part of the complex pole frequency in Hz.
+         * @param[in] f_p3 Frequency of the real pole (Hz).
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f_czi Imaginary part of the complex zero frequency in Hz.
+         * @param[in] f_cpi Imaginary part of the complex pole frequency in Hz.
+         */
+        void init_3p3z_complex_pair(parameter_gt gain,
+            parameter_gt f_czr,
+            parameter_gt f_czi,
+            parameter_gt f_z3,
+            parameter_gt f_cpr,
+            parameter_gt f_cpi,
+            parameter_gt f_p3,
+            parameter_gt fs)
+        {
+            int i;
+            assert(fs > 0.0f);
+            ctrl_2p2z_t complex_sec;
+            ctrl_1p1z_t real_sec;
+            parameter_gt num_poly[3], den_poly[3];
+            _calc_poly2_coeffs(f_czr, f_czi, 1, fs, num_poly);
+            _calc_poly2_coeffs(f_cpr, f_cpi, 1, fs, den_poly);
+            parameter_gt norm = 1.0f / den_poly[0];
+            complex_sec.coef_a[0] = den_poly[1] * norm;
+            complex_sec.coef_a[1] = den_poly[2] * norm;
+            complex_sec.coef_b[0] = num_poly[0] * norm;
+            complex_sec.coef_b[1] = num_poly[1] * norm;
+            complex_sec.coef_b[2] = num_poly[2] * norm;
+            real_sec.init_1p1z(1.0f, f_z3, f_p3, fs);
+            parameter_gt b2[3] = {complex_sec.coef_b[0], complex_sec.coef_b[1], complex_sec.coef_b[2]};
+            parameter_gt c2[2] = {real_sec.coef_b[0], real_sec.coef_b[1]};
+            parameter_gt b3[4];
+            _multiply_num_poly2_poly1(b2, c2, b3);
+            parameter_gt a2[2] = {complex_sec.coef_a[0], complex_sec.coef_a[1]};
+            parameter_gt a1[1] = {real_sec.coef_a[0]};
+            parameter_gt a3[3];
+            _multiply_den_poly2_poly1(a2, a1, a3);
+            parameter_gt dc_gain_comp_c = (f_cpr * f_cpr + f_cpi * f_cpi) / (f_czr * f_czr + f_czi * f_czi);
+            parameter_gt dc_gain_comp_r = (f_p3 / f_z3);
+            if (f_z3 < 1e-9f)
+                dc_gain_comp_r = 1.0f;
+            parameter_gt final_gain = gain * (dc_gain_comp_c * dc_gain_comp_r);
+            for (i = 0; i < 4; ++i)
+                this->coef_b[i] = CtlScalar(b3[i] * final_gain);
+            for (i = 0; i < 3; ++i)
+                this->coef_a[i] = CtlScalar(a3[i]);
+            this->clear_3p3z();
+        }
+
+        /**
+         * @brief Calculates the linear gain of the 3P3Z compensator at a specific frequency.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the gain (Hz).
+         * @return parameter_gt The linear gain (magnitude).
+         */
+        parameter_gt get_3p3z_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2.0f * w))),
+                         sin_2w = CtlScalar(std::sin(CtlScalar(2.0f * w)));
+            parameter_gt cos_3w = CtlScalar(std::cos(CtlScalar(3.0f * w))),
+                         sin_3w = CtlScalar(std::sin(CtlScalar(3.0f * w)));
+            parameter_gt num_real =
+                this->coef_b[0] + this->coef_b[1] * cos_w + this->coef_b[2] * cos_2w + this->coef_b[3] * cos_3w;
+            parameter_gt num_imag = -this->coef_b[1] * sin_w - this->coef_b[2] * sin_2w - this->coef_b[3] * sin_3w;
+            parameter_gt den_real =
+                1.0f + this->coef_a[0] * cos_w + this->coef_a[1] * cos_2w + this->coef_a[2] * cos_3w;
+            parameter_gt den_imag = -this->coef_a[0] * sin_w - this->coef_a[1] * sin_2w - this->coef_a[2] * sin_3w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            return (mag_den < 1e-9f) ? 0.0f : (mag_num / mag_den);
+        }
+
+        /**
+         * @brief Calculates the phase lag of the 3P3Z compensator at a specific frequency.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the phase lag (Hz).
+         * @return parameter_gt The phase lag in radians.
+         */
+        parameter_gt get_3p3z_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2.0f * w))),
+                         sin_2w = CtlScalar(std::sin(CtlScalar(2.0f * w)));
+            parameter_gt cos_3w = CtlScalar(std::cos(CtlScalar(3.0f * w))),
+                         sin_3w = CtlScalar(std::sin(CtlScalar(3.0f * w)));
+            parameter_gt num_real =
+                this->coef_b[0] + this->coef_b[1] * cos_w + this->coef_b[2] * cos_2w + this->coef_b[3] * cos_3w;
+            parameter_gt num_imag = -this->coef_b[1] * sin_w - this->coef_b[2] * sin_2w - this->coef_b[3] * sin_3w;
+            parameter_gt den_real =
+                1.0f + this->coef_a[0] * cos_w + this->coef_a[1] * cos_2w + this->coef_a[2] * cos_3w;
+            parameter_gt den_imag = -this->coef_a[0] * sin_w - this->coef_a[1] * sin_2w - this->coef_a[2] * sin_3w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            return -(phase_num - phase_den);
+        }
+    };
 
     /**
      * @brief Multiply num poly2 poly1.
@@ -254,15 +663,15 @@ template <typename CtlScalar = float> struct pole_zero
         parameter_gt c0, c1;
         if (is_complex)
         {
-            parameter_gt sigma = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * r1_hz;
-            parameter_gt wd = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * r2_hz;
+            parameter_gt sigma = 2.0f * CtlScalar(3.141592653589793238462643383279) * r1_hz;
+            parameter_gt wd = 2.0f * CtlScalar(3.141592653589793238462643383279) * r2_hz;
             c1 = 2.0f * sigma;
             c0 = sigma * sigma + wd * wd;
         }
         else
         {
-            parameter_gt w1 = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * r1_hz;
-            parameter_gt w2 = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * r2_hz;
+            parameter_gt w1 = 2.0f * CtlScalar(3.141592653589793238462643383279) * r1_hz;
+            parameter_gt w2 = 2.0f * CtlScalar(3.141592653589793238462643383279) * r2_hz;
             c1 = w1 + w2;
             c0 = w1 * w2;
         }
@@ -273,446 +682,6 @@ template <typename CtlScalar = float> struct pole_zero
         coeffs[2] = k2 - c1 * k + c0;
     }
 
-    /**
-     * @brief Initializes a 1P1Z compensator from a real pole and a real zero frequency.
-     * @param[out] c Pointer to the 1P1Z compensator instance.
-     * @param[in] gain The desired DC gain of the compensator.
-     * @param[in] f_z The frequency of the zero in Hz.
-     * @param[in] f_p The frequency of the pole in Hz.
-     * @param[in] fs The sampling frequency in Hz.
-     */
-    static inline void ctl_init_1p1z(ctrl_1p1z_t* c,
-        parameter_gt gain,
-        parameter_gt f_z,
-        parameter_gt f_p,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        parameter_gt Kz =
-            ((parameter_gt)std::tan((CtlScalar)(((parameter_gt)(3.141592653589793238462643383279)) * f_z / fs)));
-        parameter_gt Kp =
-            ((parameter_gt)std::tan((CtlScalar)(((parameter_gt)(3.141592653589793238462643383279)) * f_p / fs)));
-        parameter_gt den_norm = Kp + 1.0f;
-        if (den_norm < 1e-9f)
-            den_norm = 1e-9f;
-        parameter_gt b0 = (Kz + 1.0f) / den_norm;
-        parameter_gt b1 = (Kz - 1.0f) / den_norm;
-        parameter_gt a1 = (Kp - 1.0f) / den_norm;
-        parameter_gt dc_gain_comp = (f_p > 1e-9f && f_z > 1e-9f) ? (f_p / f_z) : 1.0f;
-        parameter_gt final_gain = gain * dc_gain_comp;
-        c->coef_b[0] = ((ctrl_gt)((CtlScalar)(b0 * final_gain)));
-        c->coef_b[1] = ((ctrl_gt)((CtlScalar)(b1 * final_gain)));
-        c->coef_a[0] = ((ctrl_gt)((CtlScalar)(-a1)));
-        ctl_clear_1p1z(c);
-    }
-
-    /**
-     * @brief Initializes a 2P2Z compensator with two real poles and two real zeros.
-     * @param[out] c Pointer to the 2P2Z compensator instance.
-     * @param[in] gain The desired DC gain.
-     * @param[in] f_z1 Frequency of the first zero (Hz).
-     * @param[in] f_z2 Frequency of the second zero (Hz).
-     * @param[in] f_p1 Frequency of the first pole (Hz).
-     * @param[in] f_p2 Frequency of the second pole (Hz).
-     * @param[in] fs Sampling frequency (Hz).
-     */
-    static inline void ctl_init_2p2z_real(ctrl_2p2z_t* c,
-        parameter_gt gain,
-        parameter_gt f_z1,
-        parameter_gt f_z2,
-        parameter_gt f_p1,
-        parameter_gt f_p2,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        parameter_gt num_poly_z[3], den_poly_z[3];
-        _calc_poly2_coeffs(f_z1, f_z2, 0, fs, num_poly_z);
-        _calc_poly2_coeffs(f_p1, f_p2, 0, fs, den_poly_z);
-        parameter_gt norm = 1.0f / den_poly_z[0];
-        parameter_gt a1 = den_poly_z[1] * norm;
-        parameter_gt a2 = den_poly_z[2] * norm;
-        parameter_gt dc_gain_comp = (f_p1 * f_p2) / (f_z1 * f_z2);
-        if (f_z1 < 1e-9f || f_z2 < 1e-9f)
-            dc_gain_comp = 1.0f;
-        parameter_gt final_gain = gain * dc_gain_comp;
-        c->coef_b[0] = ((ctrl_gt)((CtlScalar)(num_poly_z[0] * norm * final_gain)));
-        c->coef_b[1] = ((ctrl_gt)((CtlScalar)(num_poly_z[1] * norm * final_gain)));
-        c->coef_b[2] = ((ctrl_gt)((CtlScalar)(num_poly_z[2] * norm * final_gain)));
-        c->coef_a[0] = ((ctrl_gt)((CtlScalar)(a1)));
-        c->coef_a[1] = ((ctrl_gt)((CtlScalar)(a2)));
-        ctl_clear_2p2z(c);
-    }
-
-    /**
-     * @brief Initializes a 2P2Z compensator with two real poles and a pair of complex-conjugate zeros.
-     * @param[out] c Pointer to the 2P2Z compensator instance.
-     * @param[in] gain The desired DC gain.
-     * @param[in] f_czr Real part of the complex zero location in the s-plane (-sigma, in Hz).
-     * @param[in] f_czi Imaginary part of the complex zero location in the s-plane (wd, in Hz).
-     * @param[in] f_p1 Frequency of the first pole (Hz).
-     * @param[in] f_p2 Frequency of the second pole (Hz).
-     * @param[in] fs Sampling frequency (Hz).
-     */
-    static inline void ctl_init_2p2z_complex_zeros(ctrl_2p2z_t* c,
-        parameter_gt gain,
-        parameter_gt f_czr,
-        parameter_gt f_czi,
-        parameter_gt f_p1,
-        parameter_gt f_p2,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        parameter_gt num_poly_z[3], den_poly_z[3];
-        _calc_poly2_coeffs(f_czr, f_czi, 1, fs, num_poly_z);
-        _calc_poly2_coeffs(f_p1, f_p2, 0, fs, den_poly_z);
-        parameter_gt norm = 1.0f / den_poly_z[0];
-        parameter_gt a1 = den_poly_z[1] * norm;
-        parameter_gt a2 = den_poly_z[2] * norm;
-        parameter_gt dc_gain_comp = (f_p1 * f_p2) / (f_czr * f_czr + f_czi * f_czi);
-        if (f_czr < 1e-9f && f_czi < 1e-9f)
-            dc_gain_comp = 1.0f;
-        parameter_gt final_gain = gain * dc_gain_comp;
-        c->coef_b[0] = ((ctrl_gt)((CtlScalar)(num_poly_z[0] * norm * final_gain)));
-        c->coef_b[1] = ((ctrl_gt)((CtlScalar)(num_poly_z[1] * norm * final_gain)));
-        c->coef_b[2] = ((ctrl_gt)((CtlScalar)(num_poly_z[2] * norm * final_gain)));
-        c->coef_a[0] = ((ctrl_gt)((CtlScalar)(a1)));
-        c->coef_a[1] = ((ctrl_gt)((CtlScalar)(a2)));
-        ctl_clear_2p2z(c);
-    }
-
-    /**
-     * @brief Initializes a 3P3Z compensator with three real poles and three real zeros.
-     * @param[out] c Pointer to the 3P3Z compensator instance.
-     * @param[in] gain The desired overall DC gain.
-     * @param[in] f_z1 F z1 frequency in Hz.
-     * @param[in] f_p1 F p1 frequency in Hz.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f_z2 F z2 frequency in Hz.
-     * @param[in] f_z3 F z3 frequency in Hz.
-     * @param[in] f_p2 F p2 frequency in Hz.
-     * @param[in] f_p3 F p3 frequency in Hz.
-     */
-    static inline void ctl_init_3p3z_real(ctrl_3p3z_t* c,
-        parameter_gt gain,
-        parameter_gt f_z1,
-        parameter_gt f_z2,
-        parameter_gt f_z3,
-        parameter_gt f_p1,
-        parameter_gt f_p2,
-        parameter_gt f_p3,
-        parameter_gt fs)
-    {
-        int i;
-        assert(fs > 0.0f);
-        ctrl_2p2z_t sec1;
-        ctrl_1p1z_t sec2;
-        ctl_init_2p2z_real(&sec1, 1.0f, f_z1, f_z2, f_p1, f_p2, fs);
-        ctl_init_1p1z(&sec2, 1.0f, f_z3, f_p3, fs);
-        parameter_gt b2[3] = {sec1.coef_b[0], sec1.coef_b[1], sec1.coef_b[2]};
-        parameter_gt c2[2] = {sec2.coef_b[0], sec2.coef_b[1]};
-        parameter_gt b3[4];
-        _multiply_num_poly2_poly1(b2, c2, b3);
-        parameter_gt a2[2] = {sec1.coef_a[0], sec1.coef_a[1]};
-        parameter_gt a1[1] = {sec2.coef_a[0]};
-        parameter_gt a3[3];
-        _multiply_den_poly2_poly1(a2, a1, a3);
-        parameter_gt dc_gain_comp = (f_p1 * f_p2 * f_p3) / (f_z1 * f_z2 * f_z3);
-        if (f_z1 < 1e-9f || f_z2 < 1e-9f || f_z3 < 1e-9f)
-            dc_gain_comp = 1.0f;
-        parameter_gt final_gain = gain * dc_gain_comp;
-        for (i = 0; i < 4; ++i)
-            c->coef_b[i] = ((ctrl_gt)((CtlScalar)(b3[i] * final_gain)));
-        for (i = 0; i < 3; ++i)
-            c->coef_a[i] = ((ctrl_gt)((CtlScalar)(a3[i])));
-        ctl_clear_3p3z(c);
-    }
-
-    /**
-     * @brief Initializes a 3P3Z compensator with one complex-conjugate zero pair and one real zero.
-     * @param[out] c Pointer to the 3P3Z compensator instance.
-     * @param[in] gain The desired overall DC gain.
-     * @param[in] f_czr Real part of the complex zero frequency in Hz.
-     * @param[in] f_z3 Frequency of the real zero (Hz).
-     * @param[in] f_p1 F p1 frequency in Hz.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f_czi Imaginary part of the complex zero frequency in Hz.
-     * @param[in] f_p2 F p2 frequency in Hz.
-     * @param[in] f_p3 F p3 frequency in Hz.
-     */
-    static inline void ctl_init_3p3z_complex_zeros(ctrl_3p3z_t* c,
-        parameter_gt gain,
-        parameter_gt f_czr,
-        parameter_gt f_czi,
-        parameter_gt f_z3,
-        parameter_gt f_p1,
-        parameter_gt f_p2,
-        parameter_gt f_p3,
-        parameter_gt fs)
-    {
-        int i;
-        assert(fs > 0.0f);
-        ctrl_2p2z_t sec1;
-        ctrl_1p1z_t sec2;
-        ctl_init_2p2z_complex_zeros(&sec1, 1.0f, f_czr, f_czi, f_p1, f_p2, fs);
-        ctl_init_1p1z(&sec2, 1.0f, f_z3, f_p3, fs);
-        parameter_gt b2[3] = {sec1.coef_b[0], sec1.coef_b[1], sec1.coef_b[2]};
-        parameter_gt c2[2] = {sec2.coef_b[0], sec2.coef_b[1]};
-        parameter_gt b3[4];
-        _multiply_num_poly2_poly1(b2, c2, b3);
-        parameter_gt a2[2] = {sec1.coef_a[0], sec1.coef_a[1]};
-        parameter_gt a1[1] = {sec2.coef_a[0]};
-        parameter_gt a3[3];
-        _multiply_den_poly2_poly1(a2, a1, a3);
-        parameter_gt dc_gain_comp = (f_p1 * f_p2 * f_p3) / ((f_czr * f_czr + f_czi * f_czi) * f_z3);
-        if (f_z3 < 1e-9f)
-            dc_gain_comp = 1.0f;
-        parameter_gt final_gain = gain * dc_gain_comp;
-        for (i = 0; i < 4; ++i)
-            c->coef_b[i] = ((ctrl_gt)((CtlScalar)(b3[i] * final_gain)));
-        for (i = 0; i < 3; ++i)
-            c->coef_a[i] = ((ctrl_gt)((CtlScalar)(a3[i])));
-        ctl_clear_3p3z(c);
-    }
-
-    /**
-     * @brief Initializes a 3P3Z compensator with one complex-conjugate pole pair and one real pole.
-     * @param[out] c Pointer to the 3P3Z compensator instance.
-     * @param[in] gain The desired overall DC gain.
-     * @param[in] f_z1 F z1 frequency in Hz.
-     * @param[in] f_cpr Real part of the complex pole frequency in Hz.
-     * @param[in] f_p3 Frequency of the real pole (Hz).
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f_z2 F z2 frequency in Hz.
-     * @param[in] f_z3 F z3 frequency in Hz.
-     * @param[in] f_cpi Imaginary part of the complex pole frequency in Hz.
-     */
-    static inline void ctl_init_3p3z_complex_poles(ctrl_3p3z_t* c,
-        parameter_gt gain,
-        parameter_gt f_z1,
-        parameter_gt f_z2,
-        parameter_gt f_z3,
-        parameter_gt f_cpr,
-        parameter_gt f_cpi,
-        parameter_gt f_p3,
-        parameter_gt fs)
-    {
-        int i;
-        assert(fs > 0.0f);
-        ctrl_2p2z_t sec1;
-        ctrl_1p1z_t sec2;
-        parameter_gt num_poly[3], den_poly[3];
-        _calc_poly2_coeffs(f_z1, f_z2, 0, fs, num_poly);
-        _calc_poly2_coeffs(f_cpr, f_cpi, 1, fs, den_poly);
-        parameter_gt norm = 1.0f / den_poly[0];
-        sec1.coef_a[0] = den_poly[1] * norm;
-        sec1.coef_a[1] = den_poly[2] * norm;
-        sec1.coef_b[0] = num_poly[0] * norm;
-        sec1.coef_b[1] = num_poly[1] * norm;
-        sec1.coef_b[2] = num_poly[2] * norm;
-        ctl_init_1p1z(&sec2, 1.0f, f_z3, f_p3, fs);
-        parameter_gt b2[3] = {sec1.coef_b[0], sec1.coef_b[1], sec1.coef_b[2]};
-        parameter_gt c2[2] = {sec2.coef_b[0], sec2.coef_b[1]};
-        parameter_gt b3[4];
-        _multiply_num_poly2_poly1(b2, c2, b3);
-        parameter_gt a2[2] = {sec1.coef_a[0], sec1.coef_a[1]};
-        parameter_gt a1[1] = {sec2.coef_a[0]};
-        parameter_gt a3[3];
-        _multiply_den_poly2_poly1(a2, a1, a3);
-        parameter_gt dc_gain_comp = ((f_cpr * f_cpr + f_cpi * f_cpi) * f_p3) / (f_z1 * f_z2 * f_z3);
-        if (f_z1 < 1e-9f || f_z2 < 1e-9f || f_z3 < 1e-9f)
-            dc_gain_comp = 1.0f;
-        parameter_gt final_gain = gain * dc_gain_comp;
-        for (i = 0; i < 4; ++i)
-            c->coef_b[i] = ((ctrl_gt)((CtlScalar)(b3[i] * final_gain)));
-        for (i = 0; i < 3; ++i)
-            c->coef_a[i] = ((ctrl_gt)((CtlScalar)(a3[i])));
-        ctl_clear_3p3z(c);
-    }
-
-    /**
-     * @brief Initializes a 3P3Z compensator with one complex-conjugate pole pair and one complex-conjugate zero pair.
-     * @param[out] c Pointer to the 3P3Z compensator instance.
-     * @param[in] gain The desired overall DC gain.
-     * @param[in] f_czr Real part of the complex zero frequency in Hz.
-     * @param[in] f_z3 Frequency of the real zero (Hz).
-     * @param[in] f_cpr Real part of the complex pole frequency in Hz.
-     * @param[in] f_p3 Frequency of the real pole (Hz).
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f_czi Imaginary part of the complex zero frequency in Hz.
-     * @param[in] f_cpi Imaginary part of the complex pole frequency in Hz.
-     */
-    static inline void ctl_init_3p3z_complex_pair(ctrl_3p3z_t* c,
-        parameter_gt gain,
-        parameter_gt f_czr,
-        parameter_gt f_czi,
-        parameter_gt f_z3,
-        parameter_gt f_cpr,
-        parameter_gt f_cpi,
-        parameter_gt f_p3,
-        parameter_gt fs)
-    {
-        int i;
-        assert(fs > 0.0f);
-        ctrl_2p2z_t complex_sec;
-        ctrl_1p1z_t real_sec;
-        parameter_gt num_poly[3], den_poly[3];
-        _calc_poly2_coeffs(f_czr, f_czi, 1, fs, num_poly);
-        _calc_poly2_coeffs(f_cpr, f_cpi, 1, fs, den_poly);
-        parameter_gt norm = 1.0f / den_poly[0];
-        complex_sec.coef_a[0] = den_poly[1] * norm;
-        complex_sec.coef_a[1] = den_poly[2] * norm;
-        complex_sec.coef_b[0] = num_poly[0] * norm;
-        complex_sec.coef_b[1] = num_poly[1] * norm;
-        complex_sec.coef_b[2] = num_poly[2] * norm;
-        ctl_init_1p1z(&real_sec, 1.0f, f_z3, f_p3, fs);
-        parameter_gt b2[3] = {complex_sec.coef_b[0], complex_sec.coef_b[1], complex_sec.coef_b[2]};
-        parameter_gt c2[2] = {real_sec.coef_b[0], real_sec.coef_b[1]};
-        parameter_gt b3[4];
-        _multiply_num_poly2_poly1(b2, c2, b3);
-        parameter_gt a2[2] = {complex_sec.coef_a[0], complex_sec.coef_a[1]};
-        parameter_gt a1[1] = {real_sec.coef_a[0]};
-        parameter_gt a3[3];
-        _multiply_den_poly2_poly1(a2, a1, a3);
-        parameter_gt dc_gain_comp_c = (f_cpr * f_cpr + f_cpi * f_cpi) / (f_czr * f_czr + f_czi * f_czi);
-        parameter_gt dc_gain_comp_r = (f_p3 / f_z3);
-        if (f_z3 < 1e-9f)
-            dc_gain_comp_r = 1.0f;
-        parameter_gt final_gain = gain * (dc_gain_comp_c * dc_gain_comp_r);
-        for (i = 0; i < 4; ++i)
-            c->coef_b[i] = ((ctrl_gt)((CtlScalar)(b3[i] * final_gain)));
-        for (i = 0; i < 3; ++i)
-            c->coef_a[i] = ((ctrl_gt)((CtlScalar)(a3[i])));
-        ctl_clear_3p3z(c);
-    }
-
-    /**
-     * @brief Calculates the linear gain of the 2P2Z compensator at a specific frequency.
-     * @param[in] c Pointer to the 2P2Z compensator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the gain (Hz).
-     * @return parameter_gt The linear gain (magnitude).
-     */
-    static inline parameter_gt ctl_get_2p2z_gain(ctrl_2p2z_t* c, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2.0f * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2.0f * w)));
-        parameter_gt num_real = c->coef_b[0] + c->coef_b[1] * cos_w + c->coef_b[2] * cos_2w;
-        parameter_gt num_imag = -c->coef_b[1] * sin_w - c->coef_b[2] * sin_2w;
-        parameter_gt den_real = 1.0f + c->coef_a[0] * cos_w + c->coef_a[1] * cos_2w;
-        parameter_gt den_imag = -c->coef_a[0] * sin_w - c->coef_a[1] * sin_2w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        return (mag_den < 1e-9f) ? 0.0f : (mag_num / mag_den);
-    }
-
-    /**
-     * @brief Calculates the phase lag of the 2P2Z compensator at a specific frequency.
-     * @param[in] c Pointer to the 2P2Z compensator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the phase lag (Hz).
-     * @return parameter_gt The phase lag in radians.
-     */
-    static inline parameter_gt ctl_get_2p2z_phase_lag(ctrl_2p2z_t* c, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2.0f * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2.0f * w)));
-        parameter_gt num_real = c->coef_b[0] + c->coef_b[1] * cos_w + c->coef_b[2] * cos_2w;
-        parameter_gt num_imag = -c->coef_b[1] * sin_w - c->coef_b[2] * sin_2w;
-        parameter_gt den_real = 1.0f + c->coef_a[0] * cos_w + c->coef_a[1] * cos_2w;
-        parameter_gt den_imag = -c->coef_a[0] * sin_w - c->coef_a[1] * sin_2w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        return -(phase_num - phase_den);
-    }
-
-    /**
-     * @brief Calculates the linear gain of the 3P3Z compensator at a specific frequency.
-     * @param[in] c Pointer to the 3P3Z compensator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the gain (Hz).
-     * @return parameter_gt The linear gain (magnitude).
-     */
-    static inline parameter_gt ctl_get_3p3z_gain(ctrl_3p3z_t* c, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2.0f * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2.0f * w)));
-        parameter_gt cos_3w = ((parameter_gt)std::cos((CtlScalar)(3.0f * w))),
-                     sin_3w = ((parameter_gt)std::sin((CtlScalar)(3.0f * w)));
-        parameter_gt num_real = c->coef_b[0] + c->coef_b[1] * cos_w + c->coef_b[2] * cos_2w + c->coef_b[3] * cos_3w;
-        parameter_gt num_imag = -c->coef_b[1] * sin_w - c->coef_b[2] * sin_2w - c->coef_b[3] * sin_3w;
-        parameter_gt den_real = 1.0f + c->coef_a[0] * cos_w + c->coef_a[1] * cos_2w + c->coef_a[2] * cos_3w;
-        parameter_gt den_imag = -c->coef_a[0] * sin_w - c->coef_a[1] * sin_2w - c->coef_a[2] * sin_3w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        return (mag_den < 1e-9f) ? 0.0f : (mag_num / mag_den);
-    }
-
-    /**
-     * @brief Calculates the phase lag of the 3P3Z compensator at a specific frequency.
-     * @param[in] c Pointer to the 3P3Z compensator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the phase lag (Hz).
-     * @return parameter_gt The phase lag in radians.
-     */
-    static inline parameter_gt ctl_get_3p3z_phase_lag(ctrl_3p3z_t* c, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2.0f * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2.0f * w)));
-        parameter_gt cos_3w = ((parameter_gt)std::cos((CtlScalar)(3.0f * w))),
-                     sin_3w = ((parameter_gt)std::sin((CtlScalar)(3.0f * w)));
-        parameter_gt num_real = c->coef_b[0] + c->coef_b[1] * cos_w + c->coef_b[2] * cos_2w + c->coef_b[3] * cos_3w;
-        parameter_gt num_imag = -c->coef_b[1] * sin_w - c->coef_b[2] * sin_2w - c->coef_b[3] * sin_3w;
-        parameter_gt den_real = 1.0f + c->coef_a[0] * cos_w + c->coef_a[1] * cos_2w + c->coef_a[2] * cos_3w;
-        parameter_gt den_imag = -c->coef_a[0] * sin_w - c->coef_a[1] * sin_2w - c->coef_a[2] * sin_3w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        return -(phase_num - phase_den);
-    }
-
-    /**
-     * @brief Calculates the linear gain of the 1P1Z compensator at a specific frequency.
-     * @param[in] c Pointer to the 1P1Z compensator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the gain (Hz).
-     * @return parameter_gt The linear gain (magnitude).
-     */
-    static inline parameter_gt ctl_get_1p1z_gain(ctrl_1p1z_t* c, parameter_gt fs, parameter_gt f)
-    {
-        assert(fs > 0);
-        parameter_gt w = ((parameter_gt)(6.283185307179586476925286766559)) * f / fs;
-        parameter_gt cw = ((parameter_gt)std::cos((CtlScalar)(w))), sw = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt a1 = ((parameter_gt)((CtlScalar)(c->coef_a[0]))), b1 = ((parameter_gt)((CtlScalar)(c->coef_b[1])));
-        parameter_gt nr = ((parameter_gt)((CtlScalar)(c->coef_b[0]))) + b1 * cw, ni = -b1 * sw;
-        parameter_gt dr = 1 + a1 * cw, di = -a1 * sw;
-        parameter_gt den = ((parameter_gt)std::sqrt((CtlScalar)(dr * dr + di * di)));
-        return den < 1e-9f ? 0 : ((parameter_gt)std::sqrt((CtlScalar)(nr * nr + ni * ni))) / den;
-    }
-
-    /**
-     * @brief Calculates the phase lag of the 1P1Z compensator at a specific frequency.
-     * @param[in] c Pointer to the 1P1Z compensator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the phase lag (Hz).
-     * @return parameter_gt The phase lag in radians. A positive value indicates lag.
-     */
-    static inline parameter_gt ctl_get_1p1z_phase_lag(ctrl_1p1z_t* c, parameter_gt fs, parameter_gt f)
-    {
-        assert(fs > 0);
-        parameter_gt w = ((parameter_gt)(6.283185307179586476925286766559)) * f / fs;
-        parameter_gt cw = ((parameter_gt)std::cos((CtlScalar)(w))), sw = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt a1 = ((parameter_gt)((CtlScalar)(c->coef_a[0]))), b1 = ((parameter_gt)((CtlScalar)(c->coef_b[1])));
-        parameter_gt nr = ((parameter_gt)((CtlScalar)(c->coef_b[0]))) + b1 * cw, ni = -b1 * sw;
-        parameter_gt dr = 1 + a1 * cw, di = -a1 * sw;
-        return ((parameter_gt)std::atan2((CtlScalar)(di), (CtlScalar)(dr))) -
-               ((parameter_gt)std::atan2((CtlScalar)(ni), (CtlScalar)(nr)));
-    }
+    using state = ctrl_3p3z_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

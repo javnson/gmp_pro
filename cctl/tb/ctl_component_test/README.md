@@ -30,7 +30,7 @@ No GMP installation, target BSP, Python environment or network connection is req
 ## Test matrix
 
 The 47 portable cases register four CTest checks each. The two hosted DataLink checks
-bring the total to 190. The C API shares symbol names across profiles. Each C profile
+and two C++ arithmetic and object tests bring the total to 192. The C API shares symbol names across profiles. Each C profile
 has a separate executable and each executable links both C++ precisions in one translation unit.
 
 | CTest label | Reference and comparison |
@@ -69,6 +69,8 @@ Scope, facility and CRC sources are linked. Tests register and remove a facility
 invalid dimensions and trigger channels, and capture two channels twice at a 20 kHz input
 rate. The second capture skips every other tick. The checks include F32/F64 sample type,
 byte length, channel layout, history, rearming and generation counters.
+
+Use `-L cpp` to select [arithmetic](numeric.cpp) and [controller objects](objects.cpp).
 
 These tests sample behavior across the module families. They do not exercise every exported
 function, evaluate switching stability, run a hardware transport, or validate a fixed-point

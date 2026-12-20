@@ -48,10 +48,10 @@ bool sample_order()
     ctl_init_dq_pi(&regulator, 0.5, 1250, 0.5, 1250, PVESS_CONTROL_HZ);
     const ctl_vector2_t ref{{Real(.5), Real(-.25)}}, fb{};
     ctl_step_dq_pi(&regulator, &ref, &fb, nullptr, nullptr);
-    const Real first = DqPi::ctl_dq_pi_axis_command(Real(.5), Real(.5), 0, 0);
-    const Real z = DqPi::ctl_step_dq_pi_axis_integral(0, Real(.5), 0, Real(.5), Real(.0625), 0, 1);
-    const Real next = DqPi::ctl_dq_pi_axis_command(Real(.5), Real(.5), z, 0);
-    const Real pure_i = DqPi::ctl_step_dq_pi_axis_integral(1, Real(-.25), 1, 0, Real(.5), Real(.25), 1);
+    const Real first = DqPi::command(Real(.5), Real(.5), 0, 0);
+    const Real z = DqPi::advance(0, Real(.5), 0, Real(.5), Real(.0625), 0, 1);
+    const Real next = DqPi::command(Real(.5), Real(.5), z, 0);
+    const Real pure_i = DqPi::advance(1, Real(-.25), 1, 0, Real(.5), Real(.25), 1);
     return first == Real(.25) && z == Real(.03125) && next == regulator.out.dat[0] &&
            regulator.out.dat[1] == Real(-.140625) && pure_i == Real(.625) &&
            first == ctl_dq_pi_axis_command(Real(.5), Real(.5), 0, 0) &&

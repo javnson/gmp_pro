@@ -209,22 +209,6 @@ class Contracts:
     def render(self, kind, text):
         if kind == "constant":
             return self.constant(re.search(r"(\w+)\s*=", text)[1]) + "\n" + text
-        if text.startswith("template<class R>"):
-            op = re.search("scalar_(\\w+)", text)[1]
-            operation = {"mul": "product", "div": "quotient", "add": "sum", "sub": "difference"}[op]
-            return (
-                block(
-                    "@brief Evaluate a " + operation + " using the CTL control-domain casts.\n"
-                    "@tparam R Arithmetic type of the right operand.\n@param[in] a Left operand in the control domain.\n"
-                    "@param[in] b Right operand."
-                    + (" Must be nonzero." if op == "div" else "")
-                    + "\n@return The "
-                    + operation
-                    + " cast back to the selected scalar."
-                )
-                + "\n"
-                + text
-            )
         items = list(declarations(text))
         if not items:
             return (

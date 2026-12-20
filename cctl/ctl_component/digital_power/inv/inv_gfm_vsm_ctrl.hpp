@@ -2,7 +2,7 @@
 /**
  * @file inv_gfm_vsm_ctrl.hpp
  * @brief Virtual synchronous machine frequency and voltage references.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/inv_gfm_vsm_ctrl.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/inv_gfm_vsm_ctrl.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_gfm_vsm_ctrl.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Virtual synchronous machine frequency and voltage references.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct inv_gfm_vsm_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_filter_IIR1_t =
         typename discrete_filter<CtlScalar>::ctl_filter_IIR1_t;            ///< Shared type from discrete_filter.
@@ -31,10 +31,12 @@ template <typename CtlScalar = float> struct inv_gfm_vsm_ctrl
     using fast_gt = typename control_math<CtlScalar>::fast_gt;             ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;   ///< Shared type from control_math.
 
+    struct inv_gfm_vsm_init_t;
+
     /**
      * @brief Virtual synchronous machine power and frequency states.
      */
-    typedef struct _tag_inv_gfm_vsm_ctrl
+    struct inv_gfm_vsm_ctrl_t
     {
         /**
          * @brief Measured d-q terminal voltage in p.u.
@@ -108,12 +110,141 @@ template <typename CtlScalar = float> struct inv_gfm_vsm_ctrl
          * @brief Nonzero enables the control action.
          */
         fast_gt flag_enable;
-    } inv_gfm_vsm_ctrl_t;
+
+        /**
+         * @brief Bind live voltage and current in the same rotating frame.
+         * @param[in] vdq_arg Live d-q voltage in p.u. in the selected electrical frame.
+         * @param[in] idq_arg Live d-q output current in p.u. in the selected electrical frame.
+         */
+        void attach(ctl_vector2_t* vdq_arg, ctl_vector2_t* idq_arg)
+        {
+            this->vdq = vdq_arg;
+            this->idq = idq_arg;
+        }
+
+        /**
+         * @brief Set the virtual machine's electrical P/Q dispatch.
+         * @param[in] p Requested active power in p.u.
+         * @param[in] q Requested reactive power in p.u.
+         */
+        void set_power_reference(ctrl_gt p, ctrl_gt q)
+        {
+            this->pq_set.dat[0] = p;
+            this->pq_set.dat[1] = q;
+        }
+
+        /**
+         * @brief Reset power filters, frequency state and voltage command to their initial values.
+         */
+        void clear()
+        {
+            this->pq_inst = {};
+            this->pq_filt = {};
+            this->power_lpf[0].clear_filter_iir1();
+            this->power_lpf[1].clear_filter_iir1();
+            this->frequency_ref_hz = this->frequency_nominal_hz;
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = this->voltage_nominal;
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = {};
+        }
+
+        /**
+         * @brief Enable the swing equation and reactive droop on subsequent samples.
+         */
+        void enable()
+        {
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Restore nominal outputs on the next sample while the P/Q filters continue running.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Integrate the damped power imbalance at fs and apply the frequency and voltage bounds.
+         * @details The Euler increment in Hz is Ts times the net power imbalance divided by inertia_s. Damping uses
+         * frequency error in Hz. Disabled steps keep the power filters running and reset the frequency to nominal.
+         */
+        void step()
+        {
+            ctrl_gt frequency_error;
+            ctrl_gt acceleration_hz_s;
+            ctrl_gt q_error;
+
+            assert(this->vdq);
+            assert(this->idq);
+            this->pq_inst.dat[0] =
+                (this->vdq->dat[control_math<CtlScalar>::phase_d] * this->idq->dat[control_math<CtlScalar>::phase_d]) +
+                (this->vdq->dat[control_math<CtlScalar>::phase_q] * this->idq->dat[control_math<CtlScalar>::phase_q]);
+            this->pq_inst.dat[1] =
+                (this->vdq->dat[control_math<CtlScalar>::phase_q] * this->idq->dat[control_math<CtlScalar>::phase_d]) -
+                (this->vdq->dat[control_math<CtlScalar>::phase_d] * this->idq->dat[control_math<CtlScalar>::phase_q]);
+            this->pq_filt.dat[0] = this->power_lpf[0].step_filter_iir1(this->pq_inst.dat[0]);
+            this->pq_filt.dat[1] = this->power_lpf[1].step_filter_iir1(this->pq_inst.dat[1]);
+            if (!this->flag_enable)
+            {
+                this->frequency_ref_hz = this->frequency_nominal_hz;
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = this->voltage_nominal;
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = {};
+                return;
+            }
+            frequency_error = this->frequency_ref_hz - this->frequency_nominal_hz;
+            acceleration_hz_s =
+                (CtlScalar((this->pq_set.dat[0] - this->pq_filt.dat[0] - (this->damping_pu_per_hz * frequency_error))) /
+                    this->inertia_s);
+            this->frequency_ref_hz += (acceleration_hz_s * this->inv_fs);
+            this->frequency_ref_hz = control_math<CtlScalar>::saturation_static_inline((this->frequency_ref_hz),
+                (this->frequency_nominal_hz + this->frequency_delta_limit_hz),
+                (this->frequency_nominal_hz - this->frequency_delta_limit_hz));
+            q_error = this->pq_filt.dat[1] - this->pq_set.dat[1];
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = control_math<CtlScalar>::saturation_static_inline(
+                (this->voltage_nominal - (this->q_droop_v_per_pu * q_error)),
+                (this->voltage_max),
+                (this->voltage_min));
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = {};
+        }
+
+        /**
+         * @brief Initialize power filters, virtual inertia and nominal references with swing dynamics disabled.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init(const inv_gfm_vsm_init_t* init)
+        {
+            assert(init);
+            assert(init->fs > 0.0f);
+            assert(init->frequency_nominal_hz > 0.0f);
+            assert(init->power_lpf_hz > 0.0f);
+            assert(init->inertia_s > 0.0f);
+            assert(init->damping_pu_per_hz >= 0.0f);
+            assert(init->frequency_delta_limit_hz >= 0.0f);
+            assert(init->voltage_max >= init->voltage_min);
+            this->vdq = NULL;
+            this->idq = NULL;
+            this->frequency_nominal_hz = ((ctrl_gt)(CtlScalar((parameter_gt)(init->frequency_nominal_hz))));
+            this->frequency_ref_hz = this->frequency_nominal_hz;
+            this->voltage_nominal = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_nominal))));
+            this->inertia_s = ((ctrl_gt)(CtlScalar((parameter_gt)(init->inertia_s))));
+            this->damping_pu_per_hz = ((ctrl_gt)(CtlScalar((parameter_gt)(init->damping_pu_per_hz))));
+            this->q_droop_v_per_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(init->q_droop_v_per_pu))));
+            this->inv_fs = CtlScalar(1.0f / init->fs);
+            this->frequency_delta_limit_hz = ((ctrl_gt)(CtlScalar((parameter_gt)(init->frequency_delta_limit_hz))));
+            this->voltage_min = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_min))));
+            this->voltage_max = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_max))));
+            this->power_lpf[0].init_filter_iir1_lpf(init->fs, init->power_lpf_hz);
+            this->power_lpf[1].init_filter_iir1_lpf(init->fs, init->power_lpf_hz);
+            this->pq_set = {};
+            this->flag_enable = {};
+            this->clear();
+        }
+    };
 
     /**
      * @brief Swing-equation constants, power filters and command bounds.
      */
-    typedef struct _tag_inv_gfm_vsm_init
+    struct inv_gfm_vsm_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -155,147 +286,8 @@ template <typename CtlScalar = float> struct inv_gfm_vsm_ctrl
          * @brief Upper d-axis reference limit in p.u.
          */
         parameter_gt voltage_max;
-    } inv_gfm_vsm_init_t;
+    };
 
-    /**
-     * @brief Bind live voltage and current in the same rotating frame.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     * @param[in] vdq Live d-q voltage in p.u. in the selected electrical frame.
-     * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
-     */
-    static inline void ctl_attach_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm, ctl_vector2_t* vdq, ctl_vector2_t* idq)
-    {
-        assert(vsm);
-        vsm->vdq = vdq;
-        vsm->idq = idq;
-    }
-
-    /**
-     * @brief Set the virtual machine's electrical P/Q dispatch.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     * @param[in] p Requested active power in p.u.
-     * @param[in] q Requested reactive power in p.u.
-     */
-    static inline void ctl_set_inv_gfm_vsm_power_reference(inv_gfm_vsm_ctrl_t* vsm, ctrl_gt p, ctrl_gt q)
-    {
-        vsm->pq_set.dat[0] = p;
-        vsm->pq_set.dat[1] = q;
-    }
-
-    /**
-     * @brief Reset power filters, frequency state and voltage command to their initial values.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     */
-    static inline void ctl_clear_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&vsm->pq_inst);
-        control_math<CtlScalar>::ctl_vector2_clear(&vsm->pq_filt);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&vsm->power_lpf[0]);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&vsm->power_lpf[1]);
-        vsm->frequency_ref_hz = vsm->frequency_nominal_hz;
-        vsm->vdq_ref.dat[control_math<CtlScalar>::phase_d] = vsm->voltage_nominal;
-        vsm->vdq_ref.dat[control_math<CtlScalar>::phase_q] = 0;
-    }
-
-    /**
-     * @brief Enable the swing equation and reactive droop on subsequent samples.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     */
-    static inline void ctl_enable_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm)
-    {
-        vsm->flag_enable = 1;
-    }
-
-    /**
-     * @brief Restore nominal outputs on the next sample while the P/Q filters continue running.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     */
-    static inline void ctl_disable_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm)
-    {
-        vsm->flag_enable = 0;
-    }
-
-    /**
-     * @brief Integrate the damped power imbalance at fs and apply the frequency and voltage bounds.
-     * @details The Euler increment in Hz is Ts times the net power imbalance divided by inertia_s. Damping uses
-     * frequency error in Hz. Disabled steps keep the power filters running and reset the frequency to nominal.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     */
-    static inline void ctl_step_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm)
-    {
-        ctrl_gt frequency_error;
-        ctrl_gt acceleration_hz_s;
-        ctrl_gt q_error;
-        assert(vsm);
-        assert(vsm->vdq);
-        assert(vsm->idq);
-        vsm->pq_inst.dat[0] = control_math<CtlScalar>::scalar_mul((vsm->vdq->dat[control_math<CtlScalar>::phase_d]),
-                                  (vsm->idq->dat[control_math<CtlScalar>::phase_d])) +
-                              control_math<CtlScalar>::scalar_mul((vsm->vdq->dat[control_math<CtlScalar>::phase_q]),
-                                  (vsm->idq->dat[control_math<CtlScalar>::phase_q]));
-        vsm->pq_inst.dat[1] = control_math<CtlScalar>::scalar_mul((vsm->vdq->dat[control_math<CtlScalar>::phase_q]),
-                                  (vsm->idq->dat[control_math<CtlScalar>::phase_d])) -
-                              control_math<CtlScalar>::scalar_mul((vsm->vdq->dat[control_math<CtlScalar>::phase_d]),
-                                  (vsm->idq->dat[control_math<CtlScalar>::phase_q]));
-        vsm->pq_filt.dat[0] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&vsm->power_lpf[0], vsm->pq_inst.dat[0]);
-        vsm->pq_filt.dat[1] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&vsm->power_lpf[1], vsm->pq_inst.dat[1]);
-        if (!vsm->flag_enable)
-        {
-            vsm->frequency_ref_hz = vsm->frequency_nominal_hz;
-            vsm->vdq_ref.dat[control_math<CtlScalar>::phase_d] = vsm->voltage_nominal;
-            vsm->vdq_ref.dat[control_math<CtlScalar>::phase_q] = 0;
-            return;
-        }
-        frequency_error = vsm->frequency_ref_hz - vsm->frequency_nominal_hz;
-        acceleration_hz_s = control_math<CtlScalar>::scalar_div(
-            (vsm->pq_set.dat[0] - vsm->pq_filt.dat[0] -
-                control_math<CtlScalar>::scalar_mul((vsm->damping_pu_per_hz), (frequency_error))),
-            (vsm->inertia_s));
-        vsm->frequency_ref_hz += control_math<CtlScalar>::scalar_mul((acceleration_hz_s), (vsm->inv_fs));
-        vsm->frequency_ref_hz = control_math<CtlScalar>::saturation_static_inline((vsm->frequency_ref_hz),
-            (vsm->frequency_nominal_hz + vsm->frequency_delta_limit_hz),
-            (vsm->frequency_nominal_hz - vsm->frequency_delta_limit_hz));
-        q_error = vsm->pq_filt.dat[1] - vsm->pq_set.dat[1];
-        vsm->vdq_ref.dat[control_math<CtlScalar>::phase_d] = control_math<CtlScalar>::saturation_static_inline(
-            (vsm->voltage_nominal - control_math<CtlScalar>::scalar_mul((vsm->q_droop_v_per_pu), (q_error))),
-            (vsm->voltage_max),
-            (vsm->voltage_min));
-        vsm->vdq_ref.dat[control_math<CtlScalar>::phase_q] = 0;
-    }
-
-    /**
-     * @brief Initialize power filters, virtual inertia and nominal references with swing dynamics disabled.
-     * @param[in,out] vsm Virtual synchronous machine state for one converter.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_inv_gfm_vsm(inv_gfm_vsm_ctrl_t* vsm, const inv_gfm_vsm_init_t* init)
-    {
-        assert(vsm);
-        assert(init);
-        assert(init->fs > 0.0f);
-        assert(init->frequency_nominal_hz > 0.0f);
-        assert(init->power_lpf_hz > 0.0f);
-        assert(init->inertia_s > 0.0f);
-        assert(init->damping_pu_per_hz >= 0.0f);
-        assert(init->frequency_delta_limit_hz >= 0.0f);
-        assert(init->voltage_max >= init->voltage_min);
-        vsm->vdq = NULL;
-        vsm->idq = NULL;
-        vsm->frequency_nominal_hz = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->frequency_nominal_hz))));
-        vsm->frequency_ref_hz = vsm->frequency_nominal_hz;
-        vsm->voltage_nominal = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_nominal))));
-        vsm->inertia_s = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->inertia_s))));
-        vsm->damping_pu_per_hz = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->damping_pu_per_hz))));
-        vsm->q_droop_v_per_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->q_droop_v_per_pu))));
-        vsm->inv_fs = ((ctrl_gt)((CtlScalar)(1.0f / init->fs)));
-        vsm->frequency_delta_limit_hz = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->frequency_delta_limit_hz))));
-        vsm->voltage_min = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_min))));
-        vsm->voltage_max = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_max))));
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&vsm->power_lpf[0], init->fs, init->power_lpf_hz);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&vsm->power_lpf[1], init->fs, init->power_lpf_hz);
-        control_math<CtlScalar>::ctl_vector2_clear(&vsm->pq_set);
-        vsm->flag_enable = 0;
-        ctl_clear_inv_gfm_vsm(vsm);
-    }
+    using state = inv_gfm_vsm_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

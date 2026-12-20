@@ -2,7 +2,7 @@
 /**
  * @file imfoc_core.hpp
  * @brief Standalone induction-motor d/q current-loop core.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/current_loop/imfoc_core.h.
+ * @details C++17 control API derived from ctl/component/motor_control/current_loop/imfoc_core.h.
  */
 // Implementation: ctl/component/motor_control/current_loop/src/ctl_mc_imfoc_core.c
 #pragma once
@@ -11,11 +11,11 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/interface/interface_base.hpp>
 #include <cctl/ctl_component/intrinsic/complex/dq_pi.hpp>
-#include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
 #include <cctl/ctl_component/motor_control/consultant/acim_consultant.hpp>
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -23,12 +23,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Standalone induction-motor d/q current-loop core.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct imfoc_core
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                               ///< Selected control and coefficient type.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift; ///< Shared type from interface_base.
     using ctl_consultant_im_t =
@@ -52,7 +51,7 @@ template <typename CtlScalar = float> struct imfoc_core
     /**
      * @brief Configuration required to initialize the IM IFOC.
      */
-    typedef struct _tag_im_ifoc_init
+    struct im_ifoc_init_t
     {
         /**
          * @brief Control update rate in Hz.
@@ -110,12 +109,12 @@ template <typename CtlScalar = float> struct imfoc_core
          * @brief Zero selects delay-based automatic bandwidth.
          */
         parameter_gt current_loop_bw;
-    } im_ifoc_init_t;
+    };
 
     /**
      * @brief IM IFOC controller data and operating state.
      */
-    typedef struct _tag_im_ifoc_ctrl
+    struct im_ifoc_ctrl_t
     {
         /**
          * @brief Control interrupt count.
@@ -249,374 +248,330 @@ template <typename CtlScalar = float> struct imfoc_core
          * @brief Nonzero adds the external d-q feedforward voltage to the controller output.
          */
         fast_gt flag_enable_vdq_feedforward;
-    } im_ifoc_ctrl_t;
 
-    /**
-     * @brief Bind the phase-current and DC bus measurements and the synchronous frame interfaces.
-     * @param[in,out] mc IM IFOC controller instance.
-     * @param[in] iuvw Retained ADC interface for U, V and W phase currents in p.u.
-     * @param[in] udc Retained ADC interface for DC bus voltage in p.u.
-     * @param[in] field_position Retained rotor-flux electrical angle feedback in turns.
-     * @param[in] synchronous_speed Retained synchronous electrical speed feedback in p.u.
-     */
-    static inline void ctl_attach_im_ifoc_port(im_ifoc_ctrl_t* mc,
-        tri_adc_ift* iuvw,
-        adc_ift* udc,
-        rotation_ift* field_position,
-        velocity_ift* synchronous_speed)
-    {
-        assert(mc && iuvw && udc && field_position);
-        mc->adc_iuvw = iuvw;
-        mc->adc_udc = udc;
-        mc->field_pos_if = field_position;
-        mc->synchronous_spd_if = synchronous_speed;
-    }
-
-    /**
-     * @brief Reset the IM IFOC.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_clear_im_ifoc(im_ifoc_ctrl_t* mc)
-    {
-        int i;
-        for (i = 0; i < 3; ++i)
-            discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&mc->filter_iuvw[i]);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&mc->filter_udc);
-        dq_pi<CtlScalar>::ctl_clear_dq_pi(&mc->idq_ctrl);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_ff);
-        control_math<CtlScalar>::ctl_vector3_clear(&mc->iuvw);
-        control_math<CtlScalar>::ctl_vector3_clear(&mc->iab0);
-        control_math<CtlScalar>::ctl_vector3_clear(&mc->idq0);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->phasor);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_ctrl_out);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_decouple);
-        control_math<CtlScalar>::ctl_vector3_clear(&mc->vdq_out);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_out_bus_compensator);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_out_sat);
-        control_math<CtlScalar>::ctl_vector3_clear(&mc->vab0);
-        mc->magnetizing_current_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        mc->udc = ((ctrl_gt)((CtlScalar)(0.0)));
-        mc->isr_tick = 0;
-    }
-
-    /**
-     * @brief Enable the IM IFOC.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_enable_im_ifoc(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_current_ctrl = 1;
-    }
-
-    /**
-     * @brief Disable the IM IFOC.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_disable_im_ifoc(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_current_ctrl = 0;
-    }
-
-    /**
-     * @brief Enable the IM IFOC decouple.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_enable_im_ifoc_decouple(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_decouple = 1;
-    }
-
-    /**
-     * @brief Disable the IM IFOC decouple.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_disable_im_ifoc_decouple(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_decouple = 0;
-    }
-
-    /**
-     * @brief Enable the IM IFOC bus compensation.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_enable_im_ifoc_bus_compensation(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_bus_compensation = 1;
-    }
-
-    /**
-     * @brief Disable the IM IFOC bus compensation.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_disable_im_ifoc_bus_compensation(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_bus_compensation = 0;
-    }
-
-    /**
-     * @brief Enable the IM IFOC d-q voltage feedforward.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_enable_im_ifoc_vdq_ff(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_vdq_feedforward = 1;
-    }
-
-    /**
-     * @brief Disable the IM IFOC d-q voltage feedforward.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_disable_im_ifoc_vdq_ff(im_ifoc_ctrl_t* mc)
-    {
-        mc->flag_enable_vdq_feedforward = 0;
-    }
-
-    /**
-     * @brief Set the IM IFOC reference.
-     * @param[in,out] mc IM IFOC controller instance.
-     * @param[in] id_ref Direct-axis current reference in p.u.
-     * @param[in] iq_ref Quadrature-axis current reference in p.u.
-     */
-    static inline void ctl_set_im_ifoc_ref(im_ifoc_ctrl_t* mc, ctrl_gt id_ref, ctrl_gt iq_ref)
-    {
-        mc->idq_ref.dat[control_math<CtlScalar>::phase_d] = id_ref;
-        mc->idq_ref.dat[control_math<CtlScalar>::phase_q] = iq_ref;
-    }
-
-    /**
-     * @brief Set the IM IFOC d-q voltage reference.
-     * @param[in,out] mc IM IFOC controller instance.
-     * @param[in] vd Direct-axis voltage in p.u.
-     * @param[in] vq Quadrature-axis voltage in p.u.
-     */
-    static inline void ctl_set_im_ifoc_vdq_ref(im_ifoc_ctrl_t* mc, ctrl_gt vd, ctrl_gt vq)
-    {
-        mc->vdq_ref.dat[control_math<CtlScalar>::phase_d] = vd;
-        mc->vdq_ref.dat[control_math<CtlScalar>::phase_q] = vq;
-    }
-
-    /**
-     * @brief Set the IM IFOC magnetizing current.
-     * @param[in,out] mc IM IFOC controller instance.
-     * @param[in] i_md_pu Direct-axis magnetizing current in p.u.
-     */
-    static inline void ctl_set_im_ifoc_magnetizing_current(im_ifoc_ctrl_t* mc, ctrl_gt i_md_pu)
-    {
-        mc->magnetizing_current_pu = i_md_pu;
-    }
-
-    /**
-     * @brief Update indirect field orientation and current feedback at the configured interrupt rate.
-     * @param[in,out] mc IM IFOC controller instance.
-     */
-    static inline void ctl_step_im_ifoc(im_ifoc_ctrl_t* mc)
-    {
-        ctl_vector2_t total_ff;
-        ctl_vector2_t limit_max;
-        ctl_vector2_t limit_min;
-        ctrl_gt v_scale = ((ctrl_gt)((CtlScalar)(1.0)));
-        assert(mc->adc_iuvw && mc->adc_udc && mc->field_pos_if);
-        ++mc->isr_tick;
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(mc->field_pos_if->elec_position, &mc->phasor);
-        mc->iuvw.dat[control_math<CtlScalar>::phase_U] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&mc->filter_iuvw[control_math<CtlScalar>::phase_U],
-                mc->adc_iuvw->value.dat[control_math<CtlScalar>::phase_A]);
-        mc->iuvw.dat[control_math<CtlScalar>::phase_V] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&mc->filter_iuvw[control_math<CtlScalar>::phase_V],
-                mc->adc_iuvw->value.dat[control_math<CtlScalar>::phase_B]);
-        mc->iuvw.dat[control_math<CtlScalar>::phase_W] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&mc->filter_iuvw[control_math<CtlScalar>::phase_W],
-                mc->adc_iuvw->value.dat[control_math<CtlScalar>::phase_C]);
-        control_math<CtlScalar>::ctl_ct_clarke(&mc->iuvw, &mc->iab0);
-        mc->udc = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&mc->filter_udc, mc->adc_udc->value);
-        control_math<CtlScalar>::ctl_ct_park(&mc->iab0, &mc->phasor, &mc->idq0);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_decouple);
-        if (mc->flag_enable_decouple)
+        /**
+         * @brief Bind the phase-current and DC bus measurements and the synchronous frame interfaces.
+         * @param[in] iuvw_arg Retained ADC interface for U, V and W phase currents in p.u.
+         * @param[in] udc_arg Retained ADC interface for DC bus voltage in p.u.
+         * @param[in] field_position Retained rotor-flux electrical angle feedback in turns.
+         * @param[in] synchronous_speed Retained synchronous electrical speed feedback in p.u.
+         */
+        void attach_port(tri_adc_ift* iuvw_arg,
+            adc_ift* udc_arg,
+            rotation_ift* field_position,
+            velocity_ift* synchronous_speed)
         {
-            assert(mc->synchronous_spd_if);
-            mc->vdq_decouple.dat[control_math<CtlScalar>::phase_d] =
-                -control_math<CtlScalar>::scalar_mul((mc->synchronous_spd_if->speed),
-                    (control_math<CtlScalar>::scalar_mul((mc->sf_dec_lsigma),
-                        (mc->idq0.dat[control_math<CtlScalar>::phase_q]))));
-            mc->vdq_decouple.dat[control_math<CtlScalar>::phase_q] =
-                control_math<CtlScalar>::scalar_mul((mc->synchronous_spd_if->speed),
-                    (control_math<CtlScalar>::scalar_mul((mc->sf_dec_lsigma),
-                         (mc->idq0.dat[control_math<CtlScalar>::phase_d])) +
-                        control_math<CtlScalar>::scalar_mul((mc->sf_dec_backemf), (mc->magnetizing_current_pu))));
+            assert(iuvw_arg && udc_arg && field_position);
+            this->adc_iuvw = iuvw_arg;
+            this->adc_udc = udc_arg;
+            this->field_pos_if = field_position;
+            this->synchronous_spd_if = synchronous_speed;
         }
-        control_math<CtlScalar>::ctl_vector2_copy(&total_ff, &mc->vdq_decouple);
-        if (mc->flag_enable_vdq_feedforward)
-            control_math<CtlScalar>::ctl_vector2_add(&total_ff, &total_ff, &mc->vdq_ff);
-        if (mc->flag_enable_current_ctrl)
-        {
-            dq_pi<CtlScalar>::ctl_step_dq_pi(&mc->idq_ctrl,
-                &mc->idq_ref,
-                (ctl_vector2_t*)&mc->idq0,
-                &total_ff,
-                &mc->vdq_ref);
-            control_math<CtlScalar>::ctl_vector2_copy(&mc->vdq_ctrl_out, &mc->idq_ctrl.ctrl_out);
-        }
-        else
-        {
-            control_math<CtlScalar>::ctl_vector2_add((ctl_vector2_t*)&mc->vdq_out, &mc->vdq_ref, &total_ff);
-            control_math<CtlScalar>::ctl_vector2_sat_circle_sq((ctl_vector2_t*)&mc->vdq_out,
-                (ctl_vector2_t*)&mc->vdq_out,
-                mc->max_vs_mag_sq);
-            control_math<CtlScalar>::ctl_vector2_copy(&mc->vdq_ref, (ctl_vector2_t*)&mc->vdq_out);
-        }
-        control_math<CtlScalar>::ctl_vector2_copy((ctl_vector2_t*)&mc->vdq_out, &mc->vdq_ref);
-        if (mc->flag_enable_bus_compensation)
-        {
-            v_scale = (mc->udc > ((ctrl_gt)((CtlScalar)(0.5))))
-                          ? control_math<CtlScalar>::scalar_div((mc->max_dcbus_voltage), (mc->udc))
-                          : mc->max_dcbus_voltage;
-        }
-        mc->vdq_out_bus_compensator.dat[control_math<CtlScalar>::phase_d] =
-            control_math<CtlScalar>::scalar_mul((mc->vdq_out.dat[control_math<CtlScalar>::phase_d]), (v_scale));
-        mc->vdq_out_bus_compensator.dat[control_math<CtlScalar>::phase_q] =
-            control_math<CtlScalar>::scalar_mul((mc->vdq_out.dat[control_math<CtlScalar>::phase_q]), (v_scale));
-        control_math<CtlScalar>::ctl_vector2_copy(&mc->vdq_out_sat, &mc->vdq_out_bus_compensator);
-        control_math<CtlScalar>::ctl_vector2_sat_circle_sq(&mc->vdq_out_sat, &mc->vdq_out_sat, mc->max_vs_mag_sq);
-        limit_max.dat[0] = limit_max.dat[1] = mc->max_vs_rect;
-        limit_min.dat[0] = limit_min.dat[1] = -mc->max_vs_rect;
-        control_math<CtlScalar>::ctl_vector2_sat_rect(&mc->vdq_out_sat, &mc->vdq_out_sat, &limit_max, &limit_min);
-        mc->vdq_out.dat[control_math<CtlScalar>::phase_d] = mc->vdq_out_sat.dat[control_math<CtlScalar>::phase_d];
-        mc->vdq_out.dat[control_math<CtlScalar>::phase_q] = mc->vdq_out_sat.dat[control_math<CtlScalar>::phase_q];
-        mc->vdq_out.dat[control_math<CtlScalar>::phase_0] = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_ct_ipark(&mc->vdq_out, &mc->phasor, &mc->vab0);
-    }
 
-    /**
-     * @brief Set the IM IFOC saturation.
-     * @param[in,out] mc IM IFOC controller instance.
-     * @param[in] volt_rect_pu Absolute voltage limit per axis in p.u.
-     * @param[in] volt_circle_pu Voltage vector magnitude limit in p.u.
-     */
-    static inline void ctl_set_im_ifoc_saturation(im_ifoc_ctrl_t* mc,
-        parameter_gt volt_rect_pu,
-        parameter_gt volt_circle_pu)
-    {
-        ctl_vector2_t max;
-        ctl_vector2_t min;
-        assert(mc && volt_rect_pu >= 0.0f && volt_circle_pu >= 0.0f);
-        mc->max_vs_rect = ((ctrl_gt)((CtlScalar)(volt_rect_pu)));
-        mc->max_vs_mag = ((ctrl_gt)((CtlScalar)(volt_circle_pu)));
-        mc->max_vs_mag_sq = control_math<CtlScalar>::scalar_mul((mc->max_vs_mag), (mc->max_vs_mag));
-        max.dat[0] = max.dat[1] = mc->max_vs_rect;
-        min.dat[0] = min.dat[1] = -mc->max_vs_rect;
-        dq_pi<CtlScalar>::ctl_set_dq_pi_circle_limit_sq(&mc->idq_ctrl, mc->max_vs_mag_sq);
-        dq_pi<CtlScalar>::ctl_set_dq_pi_rect_limit(&mc->idq_ctrl, &max, &min);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&mc->idq_ctrl.axis[control_math<CtlScalar>::phase_d],
-            control_math<CtlScalar>::scalar_mul((((ctrl_gt)((CtlScalar)(0.8f)))), (mc->max_vs_rect)),
-            -control_math<CtlScalar>::scalar_mul((((ctrl_gt)((CtlScalar)(0.8f)))), (mc->max_vs_rect)));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&mc->idq_ctrl.axis[control_math<CtlScalar>::phase_q],
-            control_math<CtlScalar>::scalar_mul((((ctrl_gt)((CtlScalar)(0.8f)))), (mc->max_vs_rect)),
-            -control_math<CtlScalar>::scalar_mul((((ctrl_gt)((CtlScalar)(0.8f)))), (mc->max_vs_rect)));
-    }
+        /**
+         * @brief Reset the IM IFOC.
+         */
+        void clear()
+        {
+            int i;
+            for (i = 0; i < 3; ++i)
+                this->filter_iuvw[i].clear_filter_iir1();
+            this->filter_udc.clear_filter_iir1();
+            this->idq_ctrl.clear();
+            this->vdq_ff = {};
+            this->iuvw = {};
+            this->iab0 = {};
+            this->idq0 = {};
+            this->phasor = {};
+            this->vdq_ctrl_out = {};
+            this->vdq_decouple = {};
+            this->vdq_out = {};
+            this->vdq_out_bus_compensator = {};
+            this->vdq_out_sat = {};
+            this->vab0 = {};
+            this->magnetizing_current_pu = CtlScalar(0.0);
+            this->udc = CtlScalar(0.0);
+            this->isr_tick = {};
+        }
 
-    /**
-     * @brief Tune and initialize the IM IFOC consultant.
-     * @param[out] mc IM IFOC controller instance.
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @param[in] pu Per-unit bases shared by the controller and the plant.
-     * @param[in] fs Control update rate in Hz.
-     * @param[in] v_bus Nominal DC bus voltage in V.
-     * @param[in] v_phase_limit RMS phase voltage limit in V, converted to a peak before normalization.
-     * @param[in] current_loop_bw Desired current loop bandwidth.
-     */
-    static inline void ctl_autotune_and_init_im_ifoc_consultant(im_ifoc_ctrl_t* mc,
-        const ctl_consultant_im_t* motor,
-        const ctl_consultant_pu_im_t* pu,
-        parameter_gt fs,
-        parameter_gt v_bus,
-        parameter_gt v_phase_limit,
-        parameter_gt current_loop_bw)
-    {
-        parameter_gt fs_safe = (fs > 1.0f) ? fs : 10000.0f;
-        parameter_gt bw = current_loop_bw;
-        parameter_gt omega_bw;
-        parameter_gt gain_scale;
-        parameter_gt voltage_limit_pu;
-        parameter_gt ff_scale;
-        assert(mc && motor && pu);
-        assert(pu->V_s_base > 0.0f && pu->I_s_base > 0.0f && pu->W_base > 0.0f);
-        if (bw <= 0.0f)
-            bw = fs_safe / (9.0f * ((parameter_gt)(3.141592653589793238462643383279)));
-        omega_bw = ((parameter_gt)(6.283185307179586476925286766559)) * bw;
-        gain_scale = pu->I_s_base / pu->V_s_base;
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&mc->filter_iuvw[control_math<CtlScalar>::phase_U],
-            fs_safe,
-            fs_safe / 3.0f);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&mc->filter_iuvw[control_math<CtlScalar>::phase_V],
-            fs_safe,
-            fs_safe / 3.0f);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&mc->filter_iuvw[control_math<CtlScalar>::phase_W],
-            fs_safe,
-            fs_safe / 3.0f);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&mc->filter_udc, fs_safe, fs_safe / 3.0f);
-        dq_pi<CtlScalar>::ctl_init_dq_pi(&mc->idq_ctrl,
-            motor->sigma_Ls * omega_bw * gain_scale,
-            motor->R_eq * omega_bw * gain_scale,
-            motor->sigma_Ls * omega_bw * gain_scale,
-            motor->R_eq * omega_bw * gain_scale,
-            fs_safe);
-        dq_pi<CtlScalar>::ctl_enable_dq_pi_feedforward(&mc->idq_ctrl);
-        dq_pi<CtlScalar>::ctl_enable_dq_pi_circle_limit(&mc->idq_ctrl);
-        dq_pi<CtlScalar>::ctl_enable_dq_pi_rect_limit(&mc->idq_ctrl);
-        voltage_limit_pu = v_phase_limit * 1.41421356237f / pu->V_s_base;
-        ctl_set_im_ifoc_saturation(mc, voltage_limit_pu, voltage_limit_pu);
-        mc->max_dcbus_voltage = ((ctrl_gt)((CtlScalar)(v_bus / pu->V_s_base)));
-        ff_scale = pu->W_base * pu->I_s_base / pu->V_s_base;
-        mc->sf_dec_lsigma = ((ctrl_gt)((CtlScalar)(motor->sigma_Ls * ff_scale)));
-        mc->sf_dec_backemf = ((ctrl_gt)((CtlScalar)(motor->Lm_sq_over_Lr * ff_scale)));
-        mc->adc_iuvw = NULL;
-        mc->adc_udc = NULL;
-        mc->field_pos_if = NULL;
-        mc->synchronous_spd_if = NULL;
-        mc->flag_enable_current_ctrl = 0;
-        mc->flag_enable_decouple = 1;
-        mc->flag_enable_bus_compensation = 0;
-        mc->flag_enable_vdq_feedforward = 0;
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->idq_ref);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_ref);
-        ctl_clear_im_ifoc(mc);
-    }
+        /**
+         * @brief Enable the IM IFOC.
+         */
+        void enable()
+        {
+            this->flag_enable_current_ctrl = 1;
+        }
 
-    /**
-     * @brief Tune and initialize the IM IFOC.
-     * @param[out] mc IM IFOC controller instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_autotune_and_init_im_ifoc(im_ifoc_ctrl_t* mc, const im_ifoc_init_t* init)
-    {
-        ctl_consultant_im_t motor;
-        ctl_consultant_pu_im_t pu;
-        parameter_gt omega_base;
-        assert(mc && init);
-        omega_base = (init->freq_base > 0.0f)
-                         ? ((parameter_gt)(6.283185307179586476925286766559)) * init->freq_base
-                         : init->spd_base * 1000.0f * ((parameter_gt)(3.141592653589793238462643383279)) / 30.0f *
-                               init->pole_pairs;
-        acim_consultant<CtlScalar>::ctl_consultant_im_init(&motor,
-            (uint32_t)init->pole_pairs,
-            init->mtr_Rs,
-            init->mtr_Rr,
-            init->mtr_Ls,
-            init->mtr_Lr,
-            init->mtr_Lm);
-        pu_consultant<CtlScalar>::ctl_consultant_pu_im_init(&pu,
-            init->v_base,
-            init->i_base,
-            omega_base,
-            (uint32_t)init->pole_pairs,
-            1.0f);
-        ctl_autotune_and_init_im_ifoc_consultant(mc,
-            &motor,
-            &pu,
-            init->fs,
-            init->v_bus,
-            init->v_phase_limit,
-            init->current_loop_bw);
-    }
+        /**
+         * @brief Disable the IM IFOC.
+         */
+        void disable()
+        {
+            this->flag_enable_current_ctrl = {};
+        }
+
+        /**
+         * @brief Enable the IM IFOC decouple.
+         */
+        void enable_decouple()
+        {
+            this->flag_enable_decouple = 1;
+        }
+
+        /**
+         * @brief Disable the IM IFOC decouple.
+         */
+        void disable_decouple()
+        {
+            this->flag_enable_decouple = {};
+        }
+
+        /**
+         * @brief Enable the IM IFOC bus compensation.
+         */
+        void enable_bus_compensation()
+        {
+            this->flag_enable_bus_compensation = 1;
+        }
+
+        /**
+         * @brief Disable the IM IFOC bus compensation.
+         */
+        void disable_bus_compensation()
+        {
+            this->flag_enable_bus_compensation = {};
+        }
+
+        /**
+         * @brief Enable the IM IFOC d-q voltage feedforward.
+         */
+        void enable_vdq_ff()
+        {
+            this->flag_enable_vdq_feedforward = 1;
+        }
+
+        /**
+         * @brief Disable the IM IFOC d-q voltage feedforward.
+         */
+        void disable_vdq_ff()
+        {
+            this->flag_enable_vdq_feedforward = {};
+        }
+
+        /**
+         * @brief Set the IM IFOC reference.
+         * @param[in] id_ref Direct-axis current reference in p.u.
+         * @param[in] iq_ref Quadrature-axis current reference in p.u.
+         */
+        void set_ref(ctrl_gt id_ref, ctrl_gt iq_ref)
+        {
+            this->idq_ref.dat[control_math<CtlScalar>::phase_d] = id_ref;
+            this->idq_ref.dat[control_math<CtlScalar>::phase_q] = iq_ref;
+        }
+
+        /**
+         * @brief Set the IM IFOC d-q voltage reference.
+         * @param[in] vd Direct-axis voltage in p.u.
+         * @param[in] vq Quadrature-axis voltage in p.u.
+         */
+        void set_vdq_ref(ctrl_gt vd, ctrl_gt vq)
+        {
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = vd;
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = vq;
+        }
+
+        /**
+         * @brief Set the IM IFOC magnetizing current.
+         * @param[in] i_md_pu Direct-axis magnetizing current in p.u.
+         */
+        void set_magnetizing_current(ctrl_gt i_md_pu)
+        {
+            this->magnetizing_current_pu = i_md_pu;
+        }
+
+        /**
+         * @brief Update indirect field orientation and current feedback at the configured interrupt rate.
+         */
+        void step()
+        {
+            ctl_vector2_t total_ff;
+            ctl_vector2_t limit_max;
+            ctl_vector2_t limit_min;
+            ctrl_gt v_scale = CtlScalar(1.0);
+            assert(this->adc_iuvw && this->adc_udc && this->field_pos_if);
+            ++this->isr_tick;
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->field_pos_if->elec_position, &this->phasor);
+            this->iuvw.dat[control_math<CtlScalar>::phase_U] =
+                this->filter_iuvw[control_math<CtlScalar>::phase_U].step_filter_iir1(
+                    this->adc_iuvw->value.dat[control_math<CtlScalar>::phase_A]);
+            this->iuvw.dat[control_math<CtlScalar>::phase_V] =
+                this->filter_iuvw[control_math<CtlScalar>::phase_V].step_filter_iir1(
+                    this->adc_iuvw->value.dat[control_math<CtlScalar>::phase_B]);
+            this->iuvw.dat[control_math<CtlScalar>::phase_W] =
+                this->filter_iuvw[control_math<CtlScalar>::phase_W].step_filter_iir1(
+                    this->adc_iuvw->value.dat[control_math<CtlScalar>::phase_C]);
+            control_math<CtlScalar>::ctl_ct_clarke(&this->iuvw, &this->iab0);
+            this->udc = this->filter_udc.step_filter_iir1(this->adc_udc->value);
+            this->idq0 = this->iab0.rotated(this->phasor.phasor().conj());
+            this->vdq_decouple = {};
+            if (this->flag_enable_decouple)
+            {
+                assert(this->synchronous_spd_if);
+                this->vdq_decouple.dat[control_math<CtlScalar>::phase_d] =
+                    -(this->synchronous_spd_if->speed *
+                        (this->sf_dec_lsigma * this->idq0.dat[control_math<CtlScalar>::phase_q]));
+                this->vdq_decouple.dat[control_math<CtlScalar>::phase_q] =
+                    (this->synchronous_spd_if->speed *
+                        ((this->sf_dec_lsigma * this->idq0.dat[control_math<CtlScalar>::phase_d]) +
+                            (this->sf_dec_backemf * this->magnetizing_current_pu)));
+            }
+            total_ff = this->vdq_decouple;
+            if (this->flag_enable_vdq_feedforward)
+                total_ff = total_ff + this->vdq_ff;
+            if (this->flag_enable_current_ctrl)
+            {
+                this->vdq_ref = this->idq_ctrl.step(this->idq_ref, this->idq0.template head<2>(), total_ff);
+                this->vdq_ctrl_out = this->idq_ctrl.ctrl_out;
+            }
+            else
+            {
+                this->vdq_out.set_head(this->vdq_ref + total_ff);
+                this->vdq_out.set_head(this->vdq_out.template head<2>().limited_squared(this->max_vs_mag_sq));
+                this->vdq_ref = this->vdq_out.template head<2>();
+            }
+            this->vdq_out.set_head(this->vdq_ref);
+            if (this->flag_enable_bus_compensation)
+            {
+                v_scale = (this->udc > CtlScalar(0.5)) ? (CtlScalar(this->max_dcbus_voltage) / this->udc)
+                                                       : this->max_dcbus_voltage;
+            }
+            this->vdq_out_bus_compensator.dat[control_math<CtlScalar>::phase_d] =
+                (this->vdq_out.dat[control_math<CtlScalar>::phase_d] * v_scale);
+            this->vdq_out_bus_compensator.dat[control_math<CtlScalar>::phase_q] =
+                (this->vdq_out.dat[control_math<CtlScalar>::phase_q] * v_scale);
+            this->vdq_out_sat = this->vdq_out_bus_compensator;
+            this->vdq_out_sat = this->vdq_out_sat.limited_squared(this->max_vs_mag_sq);
+            limit_max.dat[0] = limit_max.dat[1] = this->max_vs_rect;
+            limit_min.dat[0] = limit_min.dat[1] = -this->max_vs_rect;
+            this->vdq_out_sat = this->vdq_out_sat.clamped(limit_min, limit_max);
+            this->vdq_out.dat[control_math<CtlScalar>::phase_d] =
+                this->vdq_out_sat.dat[control_math<CtlScalar>::phase_d];
+            this->vdq_out.dat[control_math<CtlScalar>::phase_q] =
+                this->vdq_out_sat.dat[control_math<CtlScalar>::phase_q];
+            this->vdq_out.dat[control_math<CtlScalar>::phase_0] = CtlScalar(0.0);
+            this->vab0 = this->vdq_out.rotated(this->phasor.phasor());
+        }
+
+        /**
+         * @brief Set the IM IFOC saturation.
+         * @param[in] volt_rect_pu Absolute voltage limit per axis in p.u.
+         * @param[in] volt_circle_pu Voltage vector magnitude limit in p.u.
+         */
+        void set_saturation(parameter_gt volt_rect_pu, parameter_gt volt_circle_pu)
+        {
+            ctl_vector2_t max;
+            ctl_vector2_t min;
+            assert(volt_rect_pu >= 0.0f && volt_circle_pu >= 0.0f);
+            this->max_vs_rect = CtlScalar(volt_rect_pu);
+            this->max_vs_mag = CtlScalar(volt_circle_pu);
+            this->max_vs_mag_sq = (this->max_vs_mag * this->max_vs_mag);
+            max.dat[0] = max.dat[1] = this->max_vs_rect;
+            min.dat[0] = min.dat[1] = -this->max_vs_rect;
+            this->idq_ctrl.set_circle_limit_sq(this->max_vs_mag_sq);
+            this->idq_ctrl.set_rect_limit(max, min);
+            this->idq_ctrl.axis[control_math<CtlScalar>::phase_d].set_int_limit(
+                ((ctrl_gt)(CtlScalar(0.8f)) * this->max_vs_rect),
+                -((ctrl_gt)(CtlScalar(0.8f)) * this->max_vs_rect));
+            this->idq_ctrl.axis[control_math<CtlScalar>::phase_q].set_int_limit(
+                ((ctrl_gt)(CtlScalar(0.8f)) * this->max_vs_rect),
+                -((ctrl_gt)(CtlScalar(0.8f)) * this->max_vs_rect));
+        }
+
+        /**
+         * @brief Tune and initialize the IM IFOC consultant.
+         * @param[in] motor Motor parameters in the specified machine model.
+         * @param[in] pu Per-unit bases shared by the controller and the plant.
+         * @param[in] fs Control update rate in Hz.
+         * @param[in] v_bus Nominal DC bus voltage in V.
+         * @param[in] v_phase_limit RMS phase voltage limit in V, converted to a peak before normalization.
+         * @param[in] current_loop_bw Desired current loop bandwidth.
+         */
+        void autotune_and_init_consultant(const ctl_consultant_im_t* motor,
+            const ctl_consultant_pu_im_t* pu,
+            parameter_gt fs,
+            parameter_gt v_bus,
+            parameter_gt v_phase_limit,
+            parameter_gt current_loop_bw)
+        {
+            parameter_gt fs_safe = (fs > 1.0f) ? fs : 10000.0f;
+            parameter_gt bw = current_loop_bw;
+            parameter_gt omega_bw;
+            parameter_gt gain_scale;
+            parameter_gt voltage_limit_pu;
+            parameter_gt ff_scale;
+            assert(motor && pu);
+            assert(pu->V_s_base > 0.0f && pu->I_s_base > 0.0f && pu->W_base > 0.0f);
+            if (bw <= 0.0f)
+                bw = fs_safe / (9.0f * CtlScalar(3.141592653589793238462643383279));
+            omega_bw = CtlScalar(6.283185307179586476925286766559) * bw;
+            gain_scale = pu->I_s_base / pu->V_s_base;
+            this->filter_iuvw[control_math<CtlScalar>::phase_U].init_filter_iir1_lpf(fs_safe, fs_safe / 3.0f);
+            this->filter_iuvw[control_math<CtlScalar>::phase_V].init_filter_iir1_lpf(fs_safe, fs_safe / 3.0f);
+            this->filter_iuvw[control_math<CtlScalar>::phase_W].init_filter_iir1_lpf(fs_safe, fs_safe / 3.0f);
+            this->filter_udc.init_filter_iir1_lpf(fs_safe, fs_safe / 3.0f);
+            this->idq_ctrl.init(motor->sigma_Ls * omega_bw * gain_scale,
+                motor->R_eq * omega_bw * gain_scale,
+                motor->sigma_Ls * omega_bw * gain_scale,
+                motor->R_eq * omega_bw * gain_scale,
+                fs_safe);
+            this->idq_ctrl.enable_feedforward();
+            this->idq_ctrl.enable_circle_limit();
+            this->idq_ctrl.enable_rect_limit();
+            voltage_limit_pu = v_phase_limit * 1.41421356237f / pu->V_s_base;
+            this->set_saturation(voltage_limit_pu, voltage_limit_pu);
+            this->max_dcbus_voltage = CtlScalar(v_bus / pu->V_s_base);
+            ff_scale = pu->W_base * pu->I_s_base / pu->V_s_base;
+            this->sf_dec_lsigma = CtlScalar(motor->sigma_Ls * ff_scale);
+            this->sf_dec_backemf = CtlScalar(motor->Lm_sq_over_Lr * ff_scale);
+            this->adc_iuvw = NULL;
+            this->adc_udc = NULL;
+            this->field_pos_if = NULL;
+            this->synchronous_spd_if = NULL;
+            this->flag_enable_current_ctrl = {};
+            this->flag_enable_decouple = 1;
+            this->flag_enable_bus_compensation = {};
+            this->flag_enable_vdq_feedforward = {};
+            this->idq_ref = {};
+            this->vdq_ref = {};
+            this->clear();
+        }
+
+        /**
+         * @brief Tune and initialize the IM IFOC.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void autotune_and_init(const im_ifoc_init_t* init)
+        {
+            ctl_consultant_im_t motor;
+            ctl_consultant_pu_im_t pu;
+            parameter_gt omega_base;
+            assert(init);
+            omega_base =
+                (init->freq_base > 0.0f)
+                    ? CtlScalar(6.283185307179586476925286766559) * init->freq_base
+                    : init->spd_base * 1000.0f * CtlScalar(3.141592653589793238462643383279) / 30.0f * init->pole_pairs;
+            motor
+                .init((uint32_t)init->pole_pairs, init->mtr_Rs, init->mtr_Rr, init->mtr_Ls, init->mtr_Lr, init->mtr_Lm);
+            pu.init(init->v_base, init->i_base, omega_base, (uint32_t)init->pole_pairs, 1.0f);
+            this->autotune_and_init_consultant(&motor,
+                &pu,
+                init->fs,
+                init->v_bus,
+                init->v_phase_limit,
+                init->current_loop_bw);
+        }
+    };
+
+    using state = im_ifoc_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

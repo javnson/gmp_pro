@@ -35,11 +35,12 @@
 /**
  * @file dlog_4ch_f.hpp
  * @brief Header file for a 4-channel data logging module (floating-point).
- * @details C++17 floating-point control API derived from ctl/component/dsa/ti_dlog/dlog_4ch_f.h.
+ * @details C++17 control API derived from ctl/component/dsa/ti_dlog/dlog_4ch_f.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -47,18 +48,17 @@
 namespace cctl::ctl_component
 {
 /** @brief Header file for a 4-channel data logging module (floating-point).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dlog_4ch_f
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**
      * @brief Data structure for the 4-channel data logger.
      */
-    typedef struct
+    struct DLOG_4CH_F
     {
         /**
          * @brief Pointer to the first data source (also the trigger source).
@@ -120,66 +120,66 @@ template <typename CtlScalar = float> struct dlog_4ch_f
          * @brief The current index for writing into the output buffers.
          */
         int16_t count;
-    } DLOG_4CH_F;
 
-    /**
-     * @brief Initializes the 4-channel data logger object.
-     * @param[in,out] v Pointer to the `DLOG_4CH_F` object.
-     */
-    static inline void DLOG_4CH_F_init(DLOG_4CH_F* v)
-    {
-        v->input_ptr1 = 0;
-        v->input_ptr2 = 0;
-        v->input_ptr3 = 0;
-        v->input_ptr4 = 0;
-        v->output_ptr1 = 0;
-        v->output_ptr2 = 0;
-        v->output_ptr3 = 0;
-        v->output_ptr4 = 0;
-        v->prev_value = 0;
-        v->trig_value = 0;
-        v->status = 0;
-        v->pre_scalar = 0;
-        v->skip_count = 0;
-        v->size = 0;
-        v->count = 0;
-    }
-
-    /**
-     * @brief Executes one step of the data logging logic (inline function version).
-     * @details This function checks for the trigger condition and logs data if the trigger is active.
-     * It should be called periodically at the desired sampling rate.
-     * @param[in,out] v Pointer to the `DLOG_4CH_F` object.
-     */
-    static inline void DLOG_4CH_F_FUNC(DLOG_4CH_F* v)
-    {
-        switch (v->status)
+        /**
+         * @brief Initializes the 4-channel data logger object.
+         */
+        void init()
         {
-        case 1:
-            if (((*v->input_ptr1) > v->trig_value) && (v->prev_value < v->trig_value))
-            {
-                v->status = 2;
-            }
-            break;
-        case 2:
-            v->skip_count++;
-            if (v->skip_count == v->pre_scalar)
-            {
-                v->skip_count = 0;
-                v->output_ptr1[v->count] = *v->input_ptr1;
-                v->output_ptr2[v->count] = *v->input_ptr2;
-                v->output_ptr3[v->count] = *v->input_ptr3;
-                v->output_ptr4[v->count] = *v->input_ptr4;
-                v->count++;
-                if (v->count == v->size)
-                {
-                    v->count = 0;
-                    v->status = 1;
-                }
-            }
-            break;
+            this->input_ptr1 = {};
+            this->input_ptr2 = {};
+            this->input_ptr3 = {};
+            this->input_ptr4 = {};
+            this->output_ptr1 = {};
+            this->output_ptr2 = {};
+            this->output_ptr3 = {};
+            this->output_ptr4 = {};
+            this->prev_value = {};
+            this->trig_value = {};
+            this->status = {};
+            this->pre_scalar = {};
+            this->skip_count = {};
+            this->size = {};
+            this->count = {};
         }
-        v->prev_value = *v->input_ptr1;
-    }
+
+        /**
+         * @brief Executes one step of the data logging logic (inline function version).
+         * @details This function checks for the trigger condition and logs data if the trigger is active.
+         * It should be called periodically at the desired sampling rate.
+         */
+        void FUNC()
+        {
+            switch (this->status)
+            {
+            case 1:
+                if (((*this->input_ptr1) > this->trig_value) && (this->prev_value < this->trig_value))
+                {
+                    this->status = 2;
+                }
+                break;
+            case 2:
+                this->skip_count++;
+                if (this->skip_count == this->pre_scalar)
+                {
+                    this->skip_count = {};
+                    this->output_ptr1[this->count] = *this->input_ptr1;
+                    this->output_ptr2[this->count] = *this->input_ptr2;
+                    this->output_ptr3[this->count] = *this->input_ptr3;
+                    this->output_ptr4[this->count] = *this->input_ptr4;
+                    this->count++;
+                    if (this->count == this->size)
+                    {
+                        this->count = {};
+                        this->status = 1;
+                    }
+                }
+                break;
+            }
+            this->prev_value = *this->input_ptr1;
+        }
+    };
+
+    using state = DLOG_4CH_F; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

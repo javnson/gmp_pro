@@ -2,7 +2,7 @@
 /**
  * @file dq_ladrc1.hpp
  * @brief Decoupled d-q LADRC1 control with feedforward and vector limiting.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/complex/dq_ladrc1.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/complex/dq_ladrc1.h.
  */
 // Implementation: ctl/component/intrinsic/complex/src/ctl_dq_ladrc1.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/ladrc1.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Decoupled d-q LADRC1 control with feedforward and vector limiting.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dq_ladrc1
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_ladrc1_t = typename ladrc1<CtlScalar>::ctl_ladrc1_t;         ///< Shared type from ladrc1.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct dq_ladrc1
     /**
      * @brief DQ LADRC1 data and operating state.
      */
-    typedef struct _tag_ctl_dq_ladrc1_t
+    struct ctl_dq_ladrc1_t
     {
         /**
          * @brief Independent d-axis and q-axis LADRC controllers.
@@ -75,200 +75,185 @@ template <typename CtlScalar = float> struct dq_ladrc1
          * @brief Enables rectangular limiting.
          */
         fast_gt flag_enable_rect_limit;
-    } ctl_dq_ladrc1_t;
 
-    /**
-     * @brief Clears observer states and intermediate outputs without changing parameters.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_clear_dq_ladrc1(ctl_dq_ladrc1_t* dq)
-    {
-        ladrc1<CtlScalar>::ctl_clear_ladrc1(&dq->axis[0]);
-        ladrc1<CtlScalar>::ctl_clear_ladrc1(&dq->axis[1]);
-        control_math<CtlScalar>::ctl_vector2_clear(&dq->ctrl_out);
-        control_math<CtlScalar>::ctl_vector2_clear(&dq->ff_out);
-        control_math<CtlScalar>::ctl_vector2_clear(&dq->out);
-    }
-
-    /**
-     * @brief Executes one d-q LADRC control step.
-     * @details Processing order is LADRC control, optional feedforward, optional
-     * circular limiting, optional rectangular limiting, and observer input
-     * back-calculation. The observer receives the complete command actually applied
-     * to the plant, including feedforward.
-     * @param[in,out] dq DQ LADRC1 instance.
-     * @param[in] target Vector2 interface for target.
-     * @param[in] feedback Vector2 interface for feedback.
-     * @param[in] feedforward Additive d-q command in the same units as the controller output.
-     * @param[out] output Destination for the calculated output.
-     */
-    static inline void ctl_step_dq_ladrc1(ctl_dq_ladrc1_t* dq,
-        const ctl_vector2_t* target,
-        const ctl_vector2_t* feedback,
-        const ctl_vector2_t* feedforward,
-        ctl_vector2_t* output)
-    {
-        ctl_vector2_t command;
-        uint_fast8_t axis;
-        assert(dq);
-        assert(target);
-        assert(feedback);
-        for (axis = 0; axis < 2; ++axis)
-            dq->ctrl_out.dat[axis] =
-                ladrc1<CtlScalar>::ctl_step_ladrc1_raw(&dq->axis[axis], target->dat[axis], feedback->dat[axis]);
-        if (dq->flag_enable_feedforward)
+        /**
+         * @brief Clears observer states and intermediate outputs without changing parameters.
+         */
+        void clear()
         {
-            assert(feedforward);
-            control_math<CtlScalar>::ctl_vector2_copy(&dq->ff_out, feedforward);
+            this->axis[0].clear();
+            this->axis[1].clear();
+            this->ctrl_out = {};
+            this->ff_out = {};
+            this->out = {};
         }
-        else
+
+        /**
+         * @brief Executes one d-q LADRC control step.
+         * @details Processing order is LADRC control, optional feedforward, optional
+         * circular limiting, optional rectangular limiting, and observer input
+         * back-calculation. The observer receives the complete command actually applied
+         * to the plant, including feedforward.
+         * @param[in] target Vector2 interface for target.
+         * @param[in] feedback Vector2 interface for feedback.
+         * @param[in] feedforward Additive d-q command in the same units as the controller output.
+         * @param[out] output Destination for the calculated output.
+         */
+        void step(const ctl_vector2_t* target,
+            const ctl_vector2_t* feedback,
+            const ctl_vector2_t* feedforward,
+            ctl_vector2_t* output)
         {
-            control_math<CtlScalar>::ctl_vector2_clear(&dq->ff_out);
+            ctl_vector2_t command;
+            uint_fast8_t axis_local;
+
+            assert(target);
+            assert(feedback);
+            for (axis_local = 0; axis_local < 2; ++axis_local)
+                this->ctrl_out.dat[axis_local] =
+                    this->axis[axis_local].step_raw(target->dat[axis_local], feedback->dat[axis_local]);
+            if (this->flag_enable_feedforward)
+            {
+                assert(feedforward);
+                this->ff_out = *feedforward;
+            }
+            else
+            {
+                this->ff_out = {};
+            }
+            command = this->ctrl_out + this->ff_out;
+            if (this->flag_enable_circle_limit)
+                command = command.limited_squared(this->circle_limit_sq);
+            if (this->flag_enable_rect_limit)
+                command = command.clamped(this->rect_limit_min, this->rect_limit_max);
+            this->out = command;
+            for (axis_local = 0; axis_local < 2; ++axis_local)
+            {
+                this->axis[axis_local].out = this->out.dat[axis_local];
+                this->axis[axis_local].u_prev = this->out.dat[axis_local];
+            }
+            if (output)
+                *output = this->out;
         }
-        control_math<CtlScalar>::ctl_vector2_add(&command, &dq->ctrl_out, &dq->ff_out);
-        if (dq->flag_enable_circle_limit)
-            control_math<CtlScalar>::ctl_vector2_sat_circle_sq(&command, &command, dq->circle_limit_sq);
-        if (dq->flag_enable_rect_limit)
-            control_math<CtlScalar>::ctl_vector2_sat_rect(&command, &command, &dq->rect_limit_max, &dq->rect_limit_min);
-        control_math<CtlScalar>::ctl_vector2_copy(&dq->out, &command);
-        for (axis = 0; axis < 2; ++axis)
+
+        /**
+         * @brief Set the DQ LADRC1 circle limit.
+         * @param[in] radius Allowed d-q vector magnitude in p.u.
+         */
+        void set_circle_limit(ctrl_gt radius)
         {
-            dq->axis[axis].out = dq->out.dat[axis];
-            dq->axis[axis].u_prev = dq->out.dat[axis];
+            assert(radius >= CtlScalar(0.0));
+            this->circle_limit_sq = (radius * radius);
         }
-        if (output)
-            control_math<CtlScalar>::ctl_vector2_copy(output, &dq->out);
-    }
 
-    /**
-     * @brief Set the DQ LADRC1 circle limit.
-     * @param[in,out] dq DQ LADRC1 instance.
-     * @param[in] radius Allowed d-q vector magnitude in p.u.
-     */
-    static inline void ctl_set_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq, ctrl_gt radius)
-    {
-        assert(radius >= ((ctrl_gt)((CtlScalar)(0.0))));
-        dq->circle_limit_sq = control_math<CtlScalar>::scalar_mul((radius), (radius));
-    }
+        /**
+         * @brief Set the squared radius of the d-q voltage limit without a square root.
+         * @param[in] radius_sq Squared d-q magnitude limit in squared p.u.
+         */
+        void set_circle_limit_sq(ctrl_gt radius_sq)
+        {
+            assert(radius_sq >= CtlScalar(0.0));
+            this->circle_limit_sq = radius_sq;
+        }
 
-    /**
-     * @brief Set the squared radius of the d-q voltage limit without a square root.
-     * @param[in,out] dq DQ LADRC1 instance.
-     * @param[in] radius_sq Squared d-q magnitude limit in squared p.u.
-     */
-    static inline void ctl_set_dq_ladrc1_circle_limit_sq(ctl_dq_ladrc1_t* dq, ctrl_gt radius_sq)
-    {
-        assert(radius_sq >= ((ctrl_gt)((CtlScalar)(0.0))));
-        dq->circle_limit_sq = radius_sq;
-    }
+        /**
+         * @brief Set the DQ LADRC1 rect limit.
+         * @param[in] limit_max Upper clamp in output units.
+         * @param[in] limit_min Lower clamp in output units.
+         */
+        void set_rect_limit(const ctl_vector2_t* limit_max, const ctl_vector2_t* limit_min)
+        {
+            assert(limit_max);
+            assert(limit_min);
+            assert(limit_max->dat[0] >= limit_min->dat[0]);
+            assert(limit_max->dat[1] >= limit_min->dat[1]);
+            this->rect_limit_max = *limit_max;
+            this->rect_limit_min = *limit_min;
+        }
 
-    /**
-     * @brief Set the DQ LADRC1 rect limit.
-     * @param[in,out] dq DQ LADRC1 instance.
-     * @param[in] limit_max Upper clamp in output units.
-     * @param[in] limit_min Lower clamp in output units.
-     */
-    static inline void ctl_set_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq,
-        const ctl_vector2_t* limit_max,
-        const ctl_vector2_t* limit_min)
-    {
-        assert(limit_max);
-        assert(limit_min);
-        assert(limit_max->dat[0] >= limit_min->dat[0]);
-        assert(limit_max->dat[1] >= limit_min->dat[1]);
-        control_math<CtlScalar>::ctl_vector2_copy(&dq->rect_limit_max, limit_max);
-        control_math<CtlScalar>::ctl_vector2_copy(&dq->rect_limit_min, limit_min);
-    }
+        /**
+         * @brief Enable the DQ LADRC1 feedforward.
+         */
+        void enable_feedforward()
+        {
+            this->flag_enable_feedforward = 1;
+        }
 
-    /**
-     * @brief Enable the DQ LADRC1 feedforward.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_enable_dq_ladrc1_feedforward(ctl_dq_ladrc1_t* dq)
-    {
-        dq->flag_enable_feedforward = 1;
-    }
+        /**
+         * @brief Disable the DQ LADRC1 feedforward.
+         */
+        void disable_feedforward()
+        {
+            this->flag_enable_feedforward = {};
+        }
 
-    /**
-     * @brief Disable the DQ LADRC1 feedforward.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_disable_dq_ladrc1_feedforward(ctl_dq_ladrc1_t* dq)
-    {
-        dq->flag_enable_feedforward = 0;
-    }
+        /**
+         * @brief Enable the DQ LADRC1 circle limit.
+         */
+        void enable_circle_limit()
+        {
+            this->flag_enable_circle_limit = 1;
+        }
 
-    /**
-     * @brief Enable the DQ LADRC1 circle limit.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_enable_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq)
-    {
-        dq->flag_enable_circle_limit = 1;
-    }
+        /**
+         * @brief Disable the DQ LADRC1 circle limit.
+         */
+        void disable_circle_limit()
+        {
+            this->flag_enable_circle_limit = {};
+        }
 
-    /**
-     * @brief Disable the DQ LADRC1 circle limit.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_disable_dq_ladrc1_circle_limit(ctl_dq_ladrc1_t* dq)
-    {
-        dq->flag_enable_circle_limit = 0;
-    }
+        /**
+         * @brief Enable the DQ LADRC1 rect limit.
+         */
+        void enable_rect_limit()
+        {
+            this->flag_enable_rect_limit = 1;
+        }
 
-    /**
-     * @brief Enable the DQ LADRC1 rect limit.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_enable_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq)
-    {
-        dq->flag_enable_rect_limit = 1;
-    }
+        /**
+         * @brief Disable the DQ LADRC1 rect limit.
+         */
+        void disable_rect_limit()
+        {
+            this->flag_enable_rect_limit = {};
+        }
 
-    /**
-     * @brief Disable the DQ LADRC1 rect limit.
-     * @param[in,out] dq DQ LADRC1 instance.
-     */
-    static inline void ctl_disable_dq_ladrc1_rect_limit(ctl_dq_ladrc1_t* dq)
-    {
-        dq->flag_enable_rect_limit = 0;
-    }
+        /**
+         * @brief Initializes a d-q first-order LADRC controller.
+         * @details Feedforward and circular limiting default to disabled. Rectangular
+         * limiting defaults to enabled with +/-1 limits on both axes.
+         * @param[in] b0_d Nominal axis plant gain.
+         * @param[in] fc_d Axis controller bandwidth in Hz.
+         * @param[in] fo_d Axis observer bandwidth in Hz.
+         * @param[in] b0_q Nominal axis plant gain.
+         * @param[in] fc_q Axis controller bandwidth in Hz.
+         * @param[in] fo_q Axis observer bandwidth in Hz.
+         * @param[in] fs Control update rate in Hz.
+         */
+        void init(parameter_gt b0_d,
+            parameter_gt fc_d,
+            parameter_gt fo_d,
+            parameter_gt b0_q,
+            parameter_gt fc_q,
+            parameter_gt fo_q,
+            parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            this->axis[0].init(b0_d, fc_d, fo_d, fs);
+            this->axis[1].init(b0_q, fc_q, fo_q, fs);
+            this->circle_limit_sq = CtlScalar(1.0);
+            this->rect_limit_max.dat[0] = CtlScalar(1.0);
+            this->rect_limit_max.dat[1] = CtlScalar(1.0);
+            this->rect_limit_min.dat[0] = (-CtlScalar(1.0));
+            this->rect_limit_min.dat[1] = (-CtlScalar(1.0));
+            this->flag_enable_feedforward = {};
+            this->flag_enable_circle_limit = {};
+            this->flag_enable_rect_limit = 1;
+            this->clear();
+        }
+    };
 
-    /**
-     * @brief Initializes a d-q first-order LADRC controller.
-     * @details Feedforward and circular limiting default to disabled. Rectangular
-     * limiting defaults to enabled with +/-1 limits on both axes.
-     * @param[out] dq DQ LADRC1 instance.
-     * @param[in] b0_d Nominal axis plant gain.
-     * @param[in] fc_d Axis controller bandwidth in Hz.
-     * @param[in] fo_d Axis observer bandwidth in Hz.
-     * @param[in] b0_q Nominal axis plant gain.
-     * @param[in] fc_q Axis controller bandwidth in Hz.
-     * @param[in] fo_q Axis observer bandwidth in Hz.
-     * @param[in] fs Control update rate in Hz.
-     */
-    static inline void ctl_init_dq_ladrc1(ctl_dq_ladrc1_t* dq,
-        parameter_gt b0_d,
-        parameter_gt fc_d,
-        parameter_gt fo_d,
-        parameter_gt b0_q,
-        parameter_gt fc_q,
-        parameter_gt fo_q,
-        parameter_gt fs)
-    {
-        assert(dq);
-        assert(fs > 0.0f);
-        ladrc1<CtlScalar>::ctl_init_ladrc1(&dq->axis[0], b0_d, fc_d, fo_d, fs);
-        ladrc1<CtlScalar>::ctl_init_ladrc1(&dq->axis[1], b0_q, fc_q, fo_q, fs);
-        dq->circle_limit_sq = ((ctrl_gt)((CtlScalar)(1.0)));
-        dq->rect_limit_max.dat[0] = ((ctrl_gt)((CtlScalar)(1.0)));
-        dq->rect_limit_max.dat[1] = ((ctrl_gt)((CtlScalar)(1.0)));
-        dq->rect_limit_min.dat[0] = (-((ctrl_gt)((CtlScalar)(1.0))));
-        dq->rect_limit_min.dat[1] = (-((ctrl_gt)((CtlScalar)(1.0))));
-        dq->flag_enable_feedforward = 0;
-        dq->flag_enable_circle_limit = 0;
-        dq->flag_enable_rect_limit = 1;
-        ctl_clear_dq_ladrc1(dq);
-    }
+    using state = ctl_dq_ladrc1_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

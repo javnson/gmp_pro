@@ -2,13 +2,14 @@
 /**
  * @file mech_consultant.hpp
  * @brief Implements the Mechanical System physical models (1-Mass and 2-Mass).
- * @details C++17 floating-point control API derived from ctl/component/motor_control/consultant/mech_consultant.h.
+ * @details C++17 control API derived from ctl/component/motor_control/consultant/mech_consultant.h.
  */
 // Implementation: ctl/component/motor_control/consultant/src/ctl_mc_mech_consultant.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,19 +17,18 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Mechanical System physical models (1-Mass and 2-Mass).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct mech_consultant
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
 
     /**
      * @brief Structure for a 1-Mass rigid mechanical system.
      */
-    typedef struct _tag_consultant_mech1
+    struct ctl_consultant_mech1_t
     {
         /**
          * @brief Total system inertia (Motor + Load) [kg*m^2].
@@ -42,12 +42,45 @@ template <typename CtlScalar = float> struct mech_consultant
          * @brief Mechanical time constant (J / B) [seconds].
          */
         parameter_gt tau_m;
-    } ctl_consultant_mech1_t;
+
+        /**
+         * @brief Calculates the acceleration feedforward torque for a 1-Mass system.
+         * @details T_ff = J * alpha + B * omega
+         * @param[in] target_vel Target velocity (rad/s).
+         * @param[in] target_acc Target acceleration (rad/s^2).
+         * @return parameter_gt Feedforward torque (Nm).
+         */
+        parameter_gt calc_ff_torque(parameter_gt target_vel, parameter_gt target_acc) const
+        {
+            return this->J_total * target_acc + this->B_viscous * target_vel;
+        }
+
+        /**
+         * @brief Initializes the 1-Mass mechanical model.
+         * @param[in] j_tot Total inertia (kg*m^2).
+         * @param[in] b_vis Viscous friction (Nm/(rad/s)).
+         */
+        void init(parameter_gt j_tot, parameter_gt b_vis)
+        {
+            assert(j_tot > 0.0f);
+            assert(b_vis >= 0.0f);
+            this->J_total = j_tot;
+            this->B_viscous = b_vis;
+            if (b_vis > 1e-6f)
+            {
+                this->tau_m = j_tot / b_vis;
+            }
+            else
+            {
+                this->tau_m = 1e6f;
+            }
+        }
+    };
 
     /**
      * @brief Structure for a 2-Mass flexible mechanical system.
      */
-    typedef struct _tag_consultant_mech2
+    struct ctl_consultant_mech2_t
     {
         /**
          * @brief Motor side inertia [kg*m^2].
@@ -85,73 +118,33 @@ template <typename CtlScalar = float> struct mech_consultant
          * @brief Anti-resonance frequency [Hz].
          */
         parameter_gt f_ares_hz;
-    } ctl_consultant_mech2_t;
 
-    /**
-     * @brief Calculates the acceleration feedforward torque for a 1-Mass system.
-     * @details T_ff = J * alpha + B * omega
-     * @param[in] mech Pointer to the 1-Mass consultant instance.
-     * @param[in] target_vel Target velocity (rad/s).
-     * @param[in] target_acc Target acceleration (rad/s^2).
-     * @return parameter_gt Feedforward torque (Nm).
-     */
-    static inline parameter_gt ctl_consultant_mech1_calc_ff_torque(const ctl_consultant_mech1_t* mech,
-        parameter_gt target_vel,
-        parameter_gt target_acc)
-    {
-        return mech->J_total * target_acc + mech->B_viscous * target_vel;
-    }
-
-    /**
-     * @brief Initializes the 1-Mass mechanical model.
-     * @param[out] mech Pointer to the 1-Mass consultant instance.
-     * @param[in] j_tot Total inertia (kg*m^2).
-     * @param[in] b_vis Viscous friction (Nm/(rad/s)).
-     */
-    static inline void ctl_consultant_mech1_init(ctl_consultant_mech1_t* mech, parameter_gt j_tot, parameter_gt b_vis)
-    {
-        assert(j_tot > 0.0f);
-        assert(b_vis >= 0.0f);
-        mech->J_total = j_tot;
-        mech->B_viscous = b_vis;
-        if (b_vis > 1e-6f)
+        /**
+         * @brief Initializes the 2-Mass mechanical model and derives resonant frequencies.
+         * @param[in] j_m Motor inertia (kg*m^2).
+         * @param[in] j_l Load inertia (kg*m^2).
+         * @param[in] k_s Shaft stiffness (Nm/rad).
+         * @param[in] c_d Shaft damping (Nm/(rad/s)).
+         */
+        void init(parameter_gt j_m, parameter_gt j_l, parameter_gt k_s, parameter_gt c_d)
         {
-            mech->tau_m = j_tot / b_vis;
+            assert(j_m > 0.0f);
+            assert(j_l >= 0.0f);
+            assert(k_s > 0.0f);
+            assert(c_d >= 0.0f);
+            this->J_motor = j_m;
+            this->J_load = j_l;
+            this->K_stiff = k_s;
+            this->C_damp = c_d;
+            this->J_total = j_m + j_l;
+            parameter_gt jl_safe = (j_l > 1e-6f) ? j_l : 1e-6f;
+            this->w_ares_rads = CtlScalar(std::sqrt(CtlScalar(k_s / jl_safe)));
+            this->f_ares_hz = this->w_ares_rads / CtlScalar(6.283185307179586476925286766559);
+            this->w_res_rads = CtlScalar(std::sqrt(CtlScalar(k_s * (1.0f / j_m + 1.0f / jl_safe))));
+            this->f_res_hz = this->w_res_rads / CtlScalar(6.283185307179586476925286766559);
         }
-        else
-        {
-            mech->tau_m = 1e6f;
-        }
-    }
+    };
 
-    /**
-     * @brief Initializes the 2-Mass mechanical model and derives resonant frequencies.
-     * @param[out] mech Pointer to the 2-Mass consultant instance.
-     * @param[in] j_m Motor inertia (kg*m^2).
-     * @param[in] j_l Load inertia (kg*m^2).
-     * @param[in] k_s Shaft stiffness (Nm/rad).
-     * @param[in] c_d Shaft damping (Nm/(rad/s)).
-     */
-    static inline void ctl_consultant_mech2_init(ctl_consultant_mech2_t* mech,
-        parameter_gt j_m,
-        parameter_gt j_l,
-        parameter_gt k_s,
-        parameter_gt c_d)
-    {
-        assert(j_m > 0.0f);
-        assert(j_l >= 0.0f);
-        assert(k_s > 0.0f);
-        assert(c_d >= 0.0f);
-        mech->J_motor = j_m;
-        mech->J_load = j_l;
-        mech->K_stiff = k_s;
-        mech->C_damp = c_d;
-        mech->J_total = j_m + j_l;
-        parameter_gt jl_safe = (j_l > 1e-6f) ? j_l : 1e-6f;
-        mech->w_ares_rads = ((parameter_gt)std::sqrt((CtlScalar)(k_s / jl_safe)));
-        mech->f_ares_hz = mech->w_ares_rads / ((parameter_gt)(6.283185307179586476925286766559));
-        mech->w_res_rads = ((parameter_gt)std::sqrt((CtlScalar)(k_s * (1.0f / j_m + 1.0f / jl_safe))));
-        mech->f_res_hz = mech->w_res_rads / ((parameter_gt)(6.283185307179586476925286766559));
-    }
+    using state = ctl_consultant_mech1_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

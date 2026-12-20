@@ -2,13 +2,14 @@
 /**
  * @file pmsm_consultant.hpp
  * @brief Implements the Permanent Magnet Synchronous Motor (PMSM) physical model.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/consultant/pmsm_consultant.h.
+ * @details C++17 control API derived from ctl/component/motor_control/consultant/pmsm_consultant.h.
  */
 // Implementation: ctl/component/motor_control/consultant/src/ctl_mc_pmsm_consultant.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Permanent Magnet Synchronous Motor (PMSM) physical model.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_consultant
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct pmsm_consultant
     /**
      * @brief Standardized structure for PMSM physical parameters.
      */
-    typedef struct _tag_consultant_pmsm
+    struct ctl_consultant_pmsm_t
     {
         /**
          * @brief Number of pole pairs (p).
@@ -63,99 +63,121 @@ template <typename CtlScalar = float> struct pmsm_consultant
          * @brief Flag: 1 if Interior PM (Lq > Ld), 0 if Surface PM (Lq == Ld).
          */
         fast_gt is_ipm;
-    } ctl_consultant_pmsm_t;
 
-    /**
-     * @brief Calculates the actual electromagnetic torque based on physical currents.
-     * @details Te = 1.5 * p * (Flux * Iq + (Ld - Lq) * Id * Iq)
-     * @param[in] motor Pointer to the PMSM consultant instance.
-     * @param[in] id D-axis current (A).
-     * @param[in] iq Q-axis current (A).
-     * @return parameter_gt Electromagnetic torque (Nm).
-     */
-    static inline parameter_gt ctl_consultant_pmsm_calc_torque(const ctl_consultant_pmsm_t* motor,
-        parameter_gt id,
-        parameter_gt iq)
-    {
-        parameter_gt reluctance_term = (motor->Ld - motor->Lq) * id * iq;
-        parameter_gt magnet_term = motor->flux_linkage * iq;
-        return 1.5f * (parameter_gt)motor->pole_pairs * (magnet_term + reluctance_term);
-    }
+        /**
+         * @brief Calculates the actual electromagnetic torque based on physical currents.
+         * @details Te = 1.5 * p * (Flux * Iq + (Ld - Lq) * Id * Iq)
+         * @param[in] id D-axis current (A).
+         * @param[in] iq Q-axis current (A).
+         * @return parameter_gt Electromagnetic torque (Nm).
+         */
+        parameter_gt calc_torque(parameter_gt id, parameter_gt iq) const
+        {
+            parameter_gt reluctance_term = (this->Ld - this->Lq) * id * iq;
+            parameter_gt magnet_term = this->flux_linkage * iq;
+            return 1.5f * CtlScalar(this->pole_pairs) * (magnet_term + reluctance_term);
+        }
 
-    /**
-     * @brief Calculates the magnitude of the stator flux linkage vector.
-     * @details |Psi_s| = sqrt( (Flux + Ld*Id)^2 + (Lq*Iq)^2 )
-     * Useful for voltage limit predictions and DTC monitoring.
-     * @param[in] motor Pointer to the PMSM consultant instance.
-     * @param[in] id D-axis current (A).
-     * @param[in] iq Q-axis current (A).
-     * @return parameter_gt Stator flux magnitude (Wb).
-     */
-    static inline parameter_gt ctl_consultant_pmsm_calc_flux_mag(const ctl_consultant_pmsm_t* motor,
-        parameter_gt id,
-        parameter_gt iq)
-    {
-        parameter_gt psi_d = motor->flux_linkage + motor->Ld * id;
-        parameter_gt psi_q = motor->Lq * iq;
-        return ((parameter_gt)std::sqrt((CtlScalar)(psi_d * psi_d + psi_q * psi_q)));
-    }
+        /**
+         * @brief Calculates the magnitude of the stator flux linkage vector.
+         * @details |Psi_s| = sqrt( (Flux + Ld*Id)^2 + (Lq*Iq)^2 )
+         * Useful for voltage limit predictions and DTC monitoring.
+         * @param[in] id D-axis current (A).
+         * @param[in] iq Q-axis current (A).
+         * @return parameter_gt Stator flux magnitude (Wb).
+         */
+        parameter_gt calc_flux_mag(parameter_gt id, parameter_gt iq) const
+        {
+            parameter_gt psi_d = this->flux_linkage + this->Ld * id;
+            parameter_gt psi_q = this->Lq * iq;
+            return CtlScalar(std::sqrt(CtlScalar(psi_d * psi_d + psi_q * psi_q)));
+        }
 
-    /**
-     * @brief Calculates the D-axis electrical time constant.
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @return parameter_gt Tau_d in seconds.
-     */
-    static inline parameter_gt ctl_consultant_pmsm_tau_d(const ctl_consultant_pmsm_t* motor)
-    {
-        return motor->Ld / motor->Rs;
-    }
+        /**
+         * @brief Calculates the D-axis electrical time constant.
+         * @return parameter_gt Tau_d in seconds.
+         */
+        parameter_gt tau_d() const
+        {
+            return this->Ld / this->Rs;
+        }
 
-    /**
-     * @brief Calculates the Q-axis electrical time constant.
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @return parameter_gt Tau_q in seconds.
-     */
-    static inline parameter_gt ctl_consultant_pmsm_tau_q(const ctl_consultant_pmsm_t* motor)
-    {
-        return motor->Lq / motor->Rs;
-    }
+        /**
+         * @brief Calculates the Q-axis electrical time constant.
+         * @return parameter_gt Tau_q in seconds.
+         */
+        parameter_gt tau_q() const
+        {
+            return this->Lq / this->Rs;
+        }
 
-    /**
-     * @brief Calculates the nominal Torque Constant (Kt) in SI units (Nm / A_peak).
-     * @details Represents the torque produced per unit of peak Q-axis current,
-     * assuming Id = 0 (Standard for SPM, or nominal for IPM without reluctance torque).
-     * Formula: Kt = 1.5 * p * Flux
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @return Torque constant in N m/A.
-     */
-    static inline parameter_gt ctl_consultant_pmsm_calc_Kt_SI(const ctl_consultant_pmsm_t* motor)
-    {
-        return 1.5f * (parameter_gt)motor->pole_pairs * motor->flux_linkage;
-    }
+        /**
+         * @brief Calculates the nominal Torque Constant (Kt) in SI units (Nm / A_peak).
+         * @details Represents the torque produced per unit of peak Q-axis current,
+         * assuming Id = 0 (Standard for SPM, or nominal for IPM without reluctance torque).
+         * Formula: Kt = 1.5 * p * Flux
+         * @return Torque constant in N m/A.
+         */
+        parameter_gt calc_Kt_SI() const
+        {
+            return 1.5f * CtlScalar(this->pole_pairs) * this->flux_linkage;
+        }
 
-    /**
-     * @brief Calculates the Back-EMF Constant (Ke) in strict SI units.
-     * @details Unit: V_peak(phase-neutral) / (rad/s_mech).
-     * Formula: Ke_SI = p * Flux
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @return Back EMF constant in V per rad/s.
-     */
-    static inline parameter_gt ctl_consultant_pmsm_calc_Ke_SI(const ctl_consultant_pmsm_t* motor)
-    {
-        return (parameter_gt)motor->pole_pairs * motor->flux_linkage;
-    }
+        /**
+         * @brief Calculates the Back-EMF Constant (Ke) in strict SI units.
+         * @details Unit: V_peak(phase-neutral) / (rad/s_mech).
+         * Formula: Ke_SI = p * Flux
+         * @return Back EMF constant in V per rad/s.
+         */
+        parameter_gt calc_Ke_SI() const
+        {
+            return CtlScalar(this->pole_pairs) * this->flux_linkage;
+        }
 
-    /**
-     * @brief Calculates the Back-EMF Constant (Ke) in common engineering units.
-     * @details Unit: V_rms(Line-to-Line) / krpm.
-     * Formula: Ke_Vrms_krpm = sqrt(3/2) * p * Flux * (1000 * 2PI / 60)
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @return Back EMF constant in RMS volts per 1000 rpm.
-     */
-    static inline parameter_gt ctl_consultant_pmsm_calc_Ke_Vrms_krpm(const ctl_consultant_pmsm_t* motor)
-    {
-        return 1.22474487f * (parameter_gt)motor->pole_pairs * motor->flux_linkage * 104.719755f;
-    }
+        /**
+         * @brief Calculates the Back-EMF Constant (Ke) in common engineering units.
+         * @details Unit: V_rms(Line-to-Line) / krpm.
+         * Formula: Ke_Vrms_krpm = sqrt(3/2) * p * Flux * (1000 * 2PI / 60)
+         * @return Back EMF constant in RMS volts per 1000 rpm.
+         */
+        parameter_gt calc_Ke_Vrms_krpm() const
+        {
+            return 1.22474487f * CtlScalar(this->pole_pairs) * this->flux_linkage * 104.719755f;
+        }
+
+        /**
+         * @brief Initializes the PMSM model and validates all physical parameters.
+         * @param[in] pp Pole pairs.
+         * @param[in] rs Stator resistance (Ohm).
+         * @param[in] ld D-axis inductance (H).
+         * @param[in] lq Q-axis inductance (H).
+         * @param[in] flux PM flux linkage (Wb).
+         */
+        void init(uint32_t pp, parameter_gt rs, parameter_gt ld, parameter_gt lq, parameter_gt flux)
+        {
+            assert(pp > 0);
+            assert(rs > 0.0f);
+            assert(ld > 0.0f);
+            assert(lq > 0.0f);
+            assert(flux > 0.0f);
+            this->pole_pairs = pp;
+            this->Rs = rs;
+            this->Ld = ld;
+            this->Lq = lq;
+            this->flux_linkage = flux;
+            this->saliency_ratio = lq / ld;
+            if ((lq - ld) > 1e-7f)
+            {
+                this->is_ipm = 1;
+                this->char_current = flux / (lq - ld);
+            }
+            else
+            {
+                this->is_ipm = {};
+                this->char_current = 1e6f;
+            }
+        }
+    };
 
     /**
      * @brief Estimates Permanent Magnet Flux Linkage from a Datasheet Ke value.
@@ -167,7 +189,7 @@ template <typename CtlScalar = float> struct pmsm_consultant
      */
     static inline parameter_gt ctl_consultant_pmsm_flux_from_Ke(uint32_t pole_pairs, parameter_gt ke_vrms_krpm)
     {
-        parameter_gt pp_safe = (pole_pairs > 0) ? (parameter_gt)pole_pairs : 1.0f;
+        parameter_gt pp_safe = (pole_pairs > 0) ? CtlScalar(pole_pairs) : 1.0f;
         return ke_vrms_krpm / (1.22474487f * pp_safe * 104.719755f);
     }
 
@@ -180,47 +202,10 @@ template <typename CtlScalar = float> struct pmsm_consultant
      */
     static inline parameter_gt ctl_consultant_pmsm_flux_from_Kt_Arms(uint32_t pole_pairs, parameter_gt kt_nm_arms)
     {
-        parameter_gt pp_safe = (pole_pairs > 0) ? (parameter_gt)pole_pairs : 1.0f;
+        parameter_gt pp_safe = (pole_pairs > 0) ? CtlScalar(pole_pairs) : 1.0f;
         return kt_nm_arms / (2.12132034f * pp_safe);
     }
 
-    /**
-     * @brief Initializes the PMSM model and validates all physical parameters.
-     * @param[out] motor Pointer to the PMSM consultant instance.
-     * @param[in] pp Pole pairs.
-     * @param[in] rs Stator resistance (Ohm).
-     * @param[in] ld D-axis inductance (H).
-     * @param[in] lq Q-axis inductance (H).
-     * @param[in] flux PM flux linkage (Wb).
-     */
-    static inline void ctl_consultant_pmsm_init(ctl_consultant_pmsm_t* motor,
-        uint32_t pp,
-        parameter_gt rs,
-        parameter_gt ld,
-        parameter_gt lq,
-        parameter_gt flux)
-    {
-        assert(pp > 0);
-        assert(rs > 0.0f);
-        assert(ld > 0.0f);
-        assert(lq > 0.0f);
-        assert(flux > 0.0f);
-        motor->pole_pairs = pp;
-        motor->Rs = rs;
-        motor->Ld = ld;
-        motor->Lq = lq;
-        motor->flux_linkage = flux;
-        motor->saliency_ratio = lq / ld;
-        if ((lq - ld) > 1e-7f)
-        {
-            motor->is_ipm = 1;
-            motor->char_current = flux / (lq - ld);
-        }
-        else
-        {
-            motor->is_ipm = 0;
-            motor->char_current = 1e6f;
-        }
-    }
+    using state = ctl_consultant_pmsm_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,13 +2,14 @@
 /**
  * @file itoc_protection.hpp
  * @brief Provides a three-stage inverse-time trip protector (circuit breaker model).
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/protection/itoc_protection.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/protection/itoc_protection.h.
  */
 // Implementation: ctl/component/intrinsic/protection/src/ctl_itoc_protection.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a three-stage inverse-time trip protector (circuit breaker model).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct itoc_protection
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -52,7 +52,7 @@ template <typename CtlScalar = float> struct itoc_protection
     /**
      * @brief Data structure for the three-stage trip protector.
      */
-    typedef struct _tag_trip_protector_t
+    struct ctl_trip_protector_t
     {
         /**
          * @brief Pointer to the variable to be monitored (e.g., current).
@@ -90,93 +90,91 @@ template <typename CtlScalar = float> struct itoc_protection
          * @brief The current latched fault status.
          */
         ctl_trip_status_t fault_status;
-    } ctl_trip_protector_t;
 
-    /**
-     * @brief Clears the internal states and any latched fault.
-     * @param[out] prot Pointer to the trip protector instance.
-     */
-    static inline void ctl_clear_trip_protector_fault(ctl_trip_protector_t* prot)
-    {
-        prot->ltd_counter = 0;
-        prot->std_counter = 0;
-        prot->fault_status = TRIP_STATUS_OK;
-    }
+        /**
+         * @brief Clears the internal states and any latched fault.
+         */
+        void clear_fault()
+        {
+            this->ltd_counter = {};
+            this->std_counter = {};
+            this->fault_status = TRIP_STATUS_OK;
+        }
 
-    /**
-     * @brief Executes one step of the trip protection logic.
-     * @details Checks the source value against the three trip levels in order of priority:
-     * INST -> STD -> LTD. A fault, once triggered, is latched.
-     * @param[in,out] prot Pointer to the trip protector instance.
-     * @return ctl_trip_status_t The current fault status.
-     */
-    static inline ctl_trip_status_t ctl_step_trip_protector(ctl_trip_protector_t* prot)
-    {
-        if (prot->fault_status != TRIP_STATUS_OK)
+        /**
+         * @brief Executes one step of the trip protection logic.
+         * @details Checks the source value against the three trip levels in order of priority:
+         * INST -> STD -> LTD. A fault, once triggered, is latched.
+         * @return ctl_trip_status_t The current fault status.
+         */
+        ctl_trip_status_t step()
         {
-            return prot->fault_status;
-        }
-        ctrl_gt current_abs = control_math<CtlScalar>::abs_static_inline(*prot->source);
-        if (current_abs >= prot->level_inst)
-        {
-            prot->fault_status = TRIP_STATUS_INST_TRIP;
-            return prot->fault_status;
-        }
-        if (current_abs >= prot->level_std)
-        {
-            prot->std_counter++;
-            if (prot->std_counter >= prot->delay_std_samples)
+            if (this->fault_status != TRIP_STATUS_OK)
             {
-                prot->fault_status = TRIP_STATUS_STD_TRIP;
+                return this->fault_status;
             }
-        }
-        else
-        {
-            prot->std_counter = 0;
-        }
-        if (current_abs >= prot->level_ltd)
-        {
-            prot->ltd_counter++;
-            if (prot->ltd_counter >= prot->delay_ltd_samples)
+            ctrl_gt current_abs = control_math<CtlScalar>::abs_static_inline(*this->source);
+            if (current_abs >= this->level_inst)
             {
-                prot->fault_status = TRIP_STATUS_LTD_TRIP;
+                this->fault_status = TRIP_STATUS_INST_TRIP;
+                return this->fault_status;
             }
+            if (current_abs >= this->level_std)
+            {
+                this->std_counter++;
+                if (this->std_counter >= this->delay_std_samples)
+                {
+                    this->fault_status = TRIP_STATUS_STD_TRIP;
+                }
+            }
+            else
+            {
+                this->std_counter = {};
+            }
+            if (current_abs >= this->level_ltd)
+            {
+                this->ltd_counter++;
+                if (this->ltd_counter >= this->delay_ltd_samples)
+                {
+                    this->fault_status = TRIP_STATUS_LTD_TRIP;
+                }
+            }
+            else
+            {
+                this->ltd_counter = {};
+            }
+            return this->fault_status;
         }
-        else
-        {
-            prot->ltd_counter = 0;
-        }
-        return prot->fault_status;
-    }
 
-    /**
-     * @brief Initializes the three-stage trip protector.
-     * @param[out] prot Pointer to the trip protector instance.
-     * @param[in] source Pointer to the variable to monitor.
-     * @param[in] level_ltd The current level for LTD trip.
-     * @param[in] delay_ltd_ms The trip delay for LTD in milliseconds.
-     * @param[in] level_std The current level for STD trip.
-     * @param[in] delay_std_ms The trip delay for STD in milliseconds.
-     * @param[in] level_inst The current level for instantaneous trip.
-     * @param[in] fs The sampling frequency in Hz.
-     */
-    static inline void ctl_init_trip_protector(ctl_trip_protector_t* prot,
-        const ctrl_gt* source,
-        parameter_gt level_ltd,
-        parameter_gt delay_ltd_ms,
-        parameter_gt level_std,
-        parameter_gt delay_std_ms,
-        parameter_gt level_inst,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        prot->source = source;
-        prot->level_ltd = ((ctrl_gt)((CtlScalar)(level_ltd)));
-        prot->level_std = ((ctrl_gt)((CtlScalar)(level_std)));
-        prot->level_inst = ((ctrl_gt)((CtlScalar)(level_inst)));
-        prot->delay_ltd_samples = (uint32_t)(delay_ltd_ms * fs / 1000.0f);
-        prot->delay_std_samples = (uint32_t)(delay_std_ms * fs / 1000.0f);
-        ctl_clear_trip_protector_fault(prot);
-    }
+        /**
+         * @brief Initializes the three-stage trip protector.
+         * @param[in] source_arg Pointer to the variable to monitor.
+         * @param[in] level_ltd_arg The current level for LTD trip.
+         * @param[in] delay_ltd_ms The trip delay for LTD in milliseconds.
+         * @param[in] level_std_arg The current level for STD trip.
+         * @param[in] delay_std_ms The trip delay for STD in milliseconds.
+         * @param[in] level_inst_arg The current level for instantaneous trip.
+         * @param[in] fs The sampling frequency in Hz.
+         */
+        void init(const ctrl_gt* source_arg,
+            parameter_gt level_ltd_arg,
+            parameter_gt delay_ltd_ms,
+            parameter_gt level_std_arg,
+            parameter_gt delay_std_ms,
+            parameter_gt level_inst_arg,
+            parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            this->source = source_arg;
+            this->level_ltd = CtlScalar(level_ltd_arg);
+            this->level_std = CtlScalar(level_std_arg);
+            this->level_inst = CtlScalar(level_inst_arg);
+            this->delay_ltd_samples = (uint32_t)(delay_ltd_ms * fs / 1000.0f);
+            this->delay_std_samples = (uint32_t)(delay_std_ms * fs / 1000.0f);
+            this->clear_fault();
+        }
+    };
+
+    using state = ctl_trip_protector_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -410,8 +410,8 @@ inline void vsm_step(State& s, ctl_vector2_t& h, ctl_vector2_t& i)
 inline void update_voltage_integral(State& s, Real a, Real gain, Real ed, Real eq, Real rd, Real rq)
 {
     const Real leak = (Real(1) - a) * two_pi * s.p.fx;
-    s.zvd = DqPi::ctl_step_dq_pi_axis_integral(s.zvd, ed, rd, s.p.kv, gain, leak, dt);
-    s.zvq = DqPi::ctl_step_dq_pi_axis_integral(s.zvq, eq, rq, s.p.kv, gain, leak, dt);
+    s.zvd = DqPi::advance(s.zvd, ed, rd, s.p.kv, gain, leak, dt);
+    s.zvq = DqPi::advance(s.zvq, eq, rq, s.p.kv, gain, leak, dt);
 }
 
 /**
@@ -427,8 +427,8 @@ inline void update_voltage_integral(State& s, Real a, Real gain, Real ed, Real e
  */
 inline void update_current_integral(State& s, Real ed, Real eq, Real rd, Real rq)
 {
-    s.zd = DqPi::ctl_step_dq_pi_axis_integral(s.zd, ed, rd, s.kp, s.ki_dt, Real(0), Real(1));
-    s.zq = DqPi::ctl_step_dq_pi_axis_integral(s.zq, eq, rq, s.kp, s.ki_dt, Real(0), Real(1));
+    s.zd = DqPi::advance(s.zd, ed, rd, s.kp, s.ki_dt, Real(0), Real(1));
+    s.zq = DqPi::advance(s.zq, eq, rq, s.kp, s.ki_dt, Real(0), Real(1));
 }
 
 /**
@@ -459,8 +459,8 @@ inline void dual_reference(State& s,
     const Real xv = p.xv * (p.dual == 1 ? Real(5.) - Real(4.) * a : Real(1.));
     const Real ed = s.emf - (vd - p.bc_rc * vq) - p.rv * id + xv * iq;
     const Real eq = -(vq + p.bc_rc * vd) - p.rv * iq - xv * id;
-    o.rd = p.i0 + a * DqPi::ctl_dq_pi_axis_command(p.kv, ed, s.zvd, Real(0));
-    o.rq = a * DqPi::ctl_dq_pi_axis_command(p.kv, eq, s.zvq, Real(0));
+    o.rd = p.i0 + a * DqPi::command(p.kv, ed, s.zvd, Real(0));
+    o.rq = a * DqPi::command(p.kv, eq, s.zvq, Real(0));
 
     // Back-calculate the outer PI against its own circular current limit.
     // Actual limiting, supplementary damping and inner-loop anti-windup are
@@ -495,8 +495,8 @@ inline void low_current(State& s, const NativeInput& x, Real a, const ctl_vector
         // Virtual impedance acts on i - I0*n, preserving both equilibria.
         const Real vd = s.emf * ph.dat[1] - s.hd - p.rv * (x.id - bd) + p.xv * (x.iq - bq);
         const Real vq = s.emf * ph.dat[0] - s.hq - p.rv * (x.iq - bq) - p.xv * (x.id - bd);
-        const Real rd = bd + a * DqPi::ctl_dq_pi_axis_command(p.kv, vd, s.zvd, Real(0));
-        const Real rq = bq + a * DqPi::ctl_dq_pi_axis_command(p.kv, vq, s.zvq, Real(0));
+        const Real rd = bd + a * DqPi::command(p.kv, vd, s.zvd, Real(0));
+        const Real rq = bq + a * DqPi::command(p.kv, vq, s.zvq, Real(0));
         o.rd = rd;
         o.rq = rq;
         if (limit_vector(o.rd, o.rq, p.imax))
@@ -511,8 +511,8 @@ inline void low_current(State& s, const NativeInput& x, Real a, const ctl_vector
 
     const Real ed = o.rd - x.id;
     const Real eq = o.rq - x.iq;
-    const Real ud = DqPi::ctl_dq_pi_axis_command(s.kp, ed, s.zd, s.hd - p.x * x.iq);
-    const Real uq = DqPi::ctl_dq_pi_axis_command(s.kp, eq, s.zq, s.hq + p.x * x.id);
+    const Real ud = DqPi::command(s.kp, ed, s.zd, s.hd - p.x * x.iq);
+    const Real uq = DqPi::command(s.kp, eq, s.zq, s.hq + p.x * x.id);
     o.ud = ud;
     o.uq = uq;
     if (limit_vector(o.ud, o.uq, p.vmax))
@@ -608,8 +608,8 @@ template <bool storage> inline Output step(State& s, const Input& sample) noexce
 
         const Real ed = o.rd - iloc.dat[0];
         const Real eq = o.rq - iloc.dat[1];
-        const ctl_vector2_t pi_output{{DqPi::ctl_dq_pi_axis_command(s.kp, ed, s.zd, Real(0)),
-            DqPi::ctl_dq_pi_axis_command(s.kp, eq, s.zq, Real(0))}};
+        const ctl_vector2_t pi_output{{DqPi::command(s.kp, ed, s.zd, Real(0)),
+            DqPi::command(s.kp, eq, s.zq, Real(0))}};
         ctl_vector2_t corr{};
         ctl_ct_ipark2(&pi_output, &ph, &corr);
         const Real ud = s.hd - p.x * x.iq + corr.dat[0];

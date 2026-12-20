@@ -2,13 +2,14 @@
 /**
  * @file protection_slot.hpp
  * @brief Specialized Power Electronics Protection Library.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/protection/protection_slot.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/protection/protection_slot.h.
  */
 // Implementation: ctl/component/intrinsic/protection/src/ctl_protection.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Specialized Power Electronics Protection Library.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct protection_slot
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;             ///< Shared type from control_math.
@@ -31,7 +31,7 @@ template <typename CtlScalar = float> struct protection_slot
     /**
      * @brief Protection node for single-variable, single-threshold monitoring.
      */
-    typedef struct _tag_prot_single_t
+    struct ctl_prot_single_t
     {
         /**
          * @brief Master enable flag.
@@ -57,104 +57,117 @@ template <typename CtlScalar = float> struct protection_slot
          * @brief Recorded snapshot/peak value.
          */
         ctrl_gt fault_record_val;
-    } ctl_prot_single_t;
 
-    /**
-     * @brief Step: High Limit Protection (Peak Mode).
-     * @param[in,out] node Prot single instance.
-     * @param[in] value Signal value in the interface domain.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_single_high_peak(ctl_prot_single_t* node, ctrl_gt value)
-    {
-        if (!node->is_enabled)
-            return 0;
-        if (value > node->threshold)
+        /**
+         * @brief Step: High Limit Protection (Peak Mode).
+         * @param[in] value Signal value in the interface domain.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_high_peak(ctrl_gt value)
         {
-            if (node->current_count < node->trip_limit_count)
-                node->current_count++;
-            if (node->current_count >= node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            if (value > this->threshold)
             {
-                if (control_math<CtlScalar>::abs_static_inline(value) >
-                    control_math<CtlScalar>::abs_static_inline(node->fault_record_val))
+                if (this->current_count < this->trip_limit_count)
+                    this->current_count++;
+                if (this->current_count >= this->trip_limit_count)
                 {
-                    node->fault_record_val = value;
+                    if (control_math<CtlScalar>::abs_static_inline(value) >
+                        control_math<CtlScalar>::abs_static_inline(this->fault_record_val))
+                    {
+                        this->fault_record_val = value;
+                    }
+                    return this->status_bit;
                 }
-                return node->status_bit;
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
-        {
-            node->current_count = 0;
-        }
-        return 0;
-    }
 
-    /**
-     * @brief Step: Low Limit Protection (Snapshot Mode).
-     * @param[in,out] node Prot single instance.
-     * @param[in] value Signal value in the interface domain.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_single_low_snap(ctl_prot_single_t* node, ctrl_gt value)
-    {
-        if (!node->is_enabled)
-            return 0;
-        if (value < node->threshold)
+        /**
+         * @brief Step: Low Limit Protection (Snapshot Mode).
+         * @param[in] value Signal value in the interface domain.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_low_snap(ctrl_gt value)
         {
-            if (node->current_count < node->trip_limit_count)
-                node->current_count++;
-            if (node->current_count >= node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            if (value < this->threshold)
             {
-                if (node->fault_record_val == ((ctrl_gt)((CtlScalar)(0.0))))
+                if (this->current_count < this->trip_limit_count)
+                    this->current_count++;
+                if (this->current_count >= this->trip_limit_count)
                 {
-                    node->fault_record_val = value;
+                    if (this->fault_record_val == CtlScalar(0.0))
+                    {
+                        this->fault_record_val = value;
+                    }
+                    return this->status_bit;
                 }
-                return node->status_bit;
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
-        {
-            node->current_count = 0;
-        }
-        return 0;
-    }
 
-    /**
-     * @brief Step: Symmetric Absolute Limit Protection (Peak Mode).
-     * @param[in,out] node Prot single instance.
-     * @param[in] value Signal value in the interface domain.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_single_sym_peak(ctl_prot_single_t* node, ctrl_gt value)
-    {
-        if (!node->is_enabled)
-            return 0;
-        if (control_math<CtlScalar>::abs_static_inline(value) > node->threshold)
+        /**
+         * @brief Step: Symmetric Absolute Limit Protection (Peak Mode).
+         * @param[in] value Signal value in the interface domain.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_sym_peak(ctrl_gt value)
         {
-            if (node->current_count < node->trip_limit_count)
-                node->current_count++;
-            if (node->current_count >= node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            if (control_math<CtlScalar>::abs_static_inline(value) > this->threshold)
             {
-                if (control_math<CtlScalar>::abs_static_inline(value) >
-                    control_math<CtlScalar>::abs_static_inline(node->fault_record_val))
+                if (this->current_count < this->trip_limit_count)
+                    this->current_count++;
+                if (this->current_count >= this->trip_limit_count)
                 {
-                    node->fault_record_val = value;
+                    if (control_math<CtlScalar>::abs_static_inline(value) >
+                        control_math<CtlScalar>::abs_static_inline(this->fault_record_val))
+                    {
+                        this->fault_record_val = value;
+                    }
+                    return this->status_bit;
                 }
-                return node->status_bit;
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
+
+        /**
+         * @brief Initializes a single-threshold protection node.
+         * @param[in] status_bit_arg Protection status bit being tested or updated.
+         * @param[in] threshold_arg Trip level in the monitored signal units.
+         * @param[in] trip_limit Number of fault samples required to trip.
+         */
+        void init(uint32_t status_bit_arg, parameter_gt threshold_arg, uint16_t trip_limit)
         {
-            node->current_count = 0;
+            this->is_enabled = {};
+            this->threshold = CtlScalar(threshold_arg);
+            this->trip_limit_count = trip_limit;
+            this->current_count = {};
+            this->status_bit = status_bit_arg;
+            this->fault_record_val = CtlScalar(0.0);
         }
-        return 0;
-    }
+    };
 
     /**
      * @brief Protection node for windowed monitoring [inf, sup].
      */
-    typedef struct _tag_prot_window_t
+    struct ctl_prot_window_t
     {
         /**
          * @brief Is enabled.
@@ -184,43 +197,60 @@ template <typename CtlScalar = float> struct protection_slot
          * @brief Fault record value.
          */
         ctrl_gt fault_record_val;
-    } ctl_prot_window_t;
 
-    /**
-     * @brief Step: Window Protection (Snapshot Mode).
-     * @details Trips if the value wanders outside the [inf, sup] boundary.
-     * @param[in,out] node Prot window instance.
-     * @param[in] value Signal value in the interface domain.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_window_snap(ctl_prot_window_t* node, ctrl_gt value)
-    {
-        if (!node->is_enabled)
-            return 0;
-        if ((value > node->sup) || (value < node->inf))
+        /**
+         * @brief Step: Window Protection (Snapshot Mode).
+         * @details Trips if the value wanders outside the [inf, sup] boundary.
+         * @param[in] value Signal value in the interface domain.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_snap(ctrl_gt value)
         {
-            if (node->current_count < node->trip_limit_count)
-                node->current_count++;
-            if (node->current_count >= node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            if ((value > this->sup) || (value < this->inf))
             {
-                if (node->fault_record_val == ((ctrl_gt)((CtlScalar)(0.0))))
+                if (this->current_count < this->trip_limit_count)
+                    this->current_count++;
+                if (this->current_count >= this->trip_limit_count)
                 {
-                    node->fault_record_val = value;
+                    if (this->fault_record_val == CtlScalar(0.0))
+                    {
+                        this->fault_record_val = value;
+                    }
+                    return this->status_bit;
                 }
-                return node->status_bit;
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
+
+        /**
+         * @brief Initializes a window protection node.
+         * @param[in] status_bit_arg Protection status bit being tested or updated.
+         * @param[in] sup_arg Upper boundary of the permitted interval.
+         * @param[in] inf_arg Lower boundary of the permitted interval.
+         * @param[in] trip_limit Number of fault samples required to trip.
+         */
+        void init(uint32_t status_bit_arg, parameter_gt sup_arg, parameter_gt inf_arg, uint16_t trip_limit)
         {
-            node->current_count = 0;
+            this->is_enabled = {};
+            this->sup = CtlScalar(sup_arg);
+            this->inf = CtlScalar(inf_arg);
+            this->trip_limit_count = trip_limit;
+            this->current_count = {};
+            this->status_bit = status_bit_arg;
+            this->fault_record_val = CtlScalar(0.0);
         }
-        return 0;
-    }
+    };
 
     /**
      * @brief Protection node for 2D vectors.
      */
-    typedef struct _tag_prot_vector_t
+    struct ctl_prot_vector_t
     {
         /**
          * @brief Is enabled.
@@ -250,79 +280,93 @@ template <typename CtlScalar = float> struct protection_slot
          * @brief Records the vector that triggered the fault.
          */
         ctl_vector2_t fault_record_val;
-    } ctl_prot_vector_t;
 
-    /**
-     * @brief Step: Circular Limit Protection (Magnitude).
-     * @details Evaluates x^2 + y^2 > r^2. Avoids expensive sqrt() calculation.
-     * @param[in,out] node Prot vector instance.
-     * @param[in] vector Vector2 interface for vector.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_vector_circle(ctl_prot_vector_t* node, const ctl_vector2_t* vector)
-    {
-        if (!node->is_enabled)
-            return 0;
-        ctrl_gt sq_sum = control_math<CtlScalar>::scalar_mul((vector->dat[0]), (vector->dat[0])) +
-                         control_math<CtlScalar>::scalar_mul((vector->dat[1]), (vector->dat[1]));
-        if (sq_sum > node->threshold_sq)
+        /**
+         * @brief Step: Circular Limit Protection (Magnitude).
+         * @details Evaluates x^2 + y^2 > r^2. Avoids expensive sqrt() calculation.
+         * @param[in] vector Vector2 interface for vector.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_circle(const ctl_vector2_t* vector)
         {
-            if (node->current_count < node->trip_limit_count)
-                node->current_count++;
-            if (node->current_count >= node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            ctrl_gt sq_sum = (vector->dat[0] * vector->dat[0]) + (vector->dat[1] * vector->dat[1]);
+            if (sq_sum > this->threshold_sq)
             {
-                if (node->fault_record_val.dat[0] == ((ctrl_gt)((CtlScalar)(0.0))) &&
-                    node->fault_record_val.dat[1] == ((ctrl_gt)((CtlScalar)(0.0))))
+                if (this->current_count < this->trip_limit_count)
+                    this->current_count++;
+                if (this->current_count >= this->trip_limit_count)
                 {
-                    node->fault_record_val = *vector;
+                    if (this->fault_record_val.dat[0] == CtlScalar(0.0) &&
+                        this->fault_record_val.dat[1] == CtlScalar(0.0))
+                    {
+                        this->fault_record_val = *vector;
+                    }
+                    return this->status_bit;
                 }
-                return node->status_bit;
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
-        {
-            node->current_count = 0;
-        }
-        return 0;
-    }
 
-    /**
-     * @brief Step: Square/Box Limit Protection.
-     * @details Evaluates |x| > threshold OR |y| > threshold.
-     * @param[in,out] node Prot vector instance.
-     * @param[in] vector Vector2 interface for vector.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_vector_box(ctl_prot_vector_t* node, const ctl_vector2_t* vector)
-    {
-        if (!node->is_enabled)
-            return 0;
-        if ((control_math<CtlScalar>::abs_static_inline(vector->dat[0]) > node->threshold) ||
-            (control_math<CtlScalar>::abs_static_inline(vector->dat[1]) > node->threshold))
+        /**
+         * @brief Step: Square/Box Limit Protection.
+         * @details Evaluates |x| > threshold OR |y| > threshold.
+         * @param[in] vector Vector2 interface for vector.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_box(const ctl_vector2_t* vector)
         {
-            if (node->current_count < node->trip_limit_count)
-                node->current_count++;
-            if (node->current_count >= node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            if ((control_math<CtlScalar>::abs_static_inline(vector->dat[0]) > this->threshold) ||
+                (control_math<CtlScalar>::abs_static_inline(vector->dat[1]) > this->threshold))
             {
-                if (node->fault_record_val.dat[0] == ((ctrl_gt)((CtlScalar)(0.0))) &&
-                    node->fault_record_val.dat[1] == ((ctrl_gt)((CtlScalar)(0.0))))
+                if (this->current_count < this->trip_limit_count)
+                    this->current_count++;
+                if (this->current_count >= this->trip_limit_count)
                 {
-                    node->fault_record_val = *vector;
+                    if (this->fault_record_val.dat[0] == CtlScalar(0.0) &&
+                        this->fault_record_val.dat[1] == CtlScalar(0.0))
+                    {
+                        this->fault_record_val = *vector;
+                    }
+                    return this->status_bit;
                 }
-                return node->status_bit;
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
+
+        /**
+         * @brief Initializes a vector protection node.
+         * @param[in] status_bit_arg Protection status bit being tested or updated.
+         * @param[in] threshold_arg Trip level in the monitored signal units.
+         * @param[in] trip_limit Number of fault samples required to trip.
+         */
+        void init(uint32_t status_bit_arg, parameter_gt threshold_arg, uint16_t trip_limit)
         {
-            node->current_count = 0;
+            this->is_enabled = {};
+            this->threshold = CtlScalar(threshold_arg);
+            this->threshold_sq = (this->threshold * this->threshold);
+            this->trip_limit_count = trip_limit;
+            this->current_count = {};
+            this->status_bit = status_bit_arg;
+            this->fault_record_val = {};
         }
-        return 0;
-    }
+    };
 
     /**
      * @brief Protection node for inverse-time accumulations.
      */
-    typedef struct _tag_prot_thermal_t
+    struct ctl_prot_thermal_t
     {
         /**
          * @brief Is enabled.
@@ -348,151 +392,83 @@ template <typename CtlScalar = float> struct protection_slot
          * @brief Peak physical value that pushed it over the edge.
          */
         ctrl_gt fault_record_val;
-    } ctl_prot_thermal_t;
 
-    /**
-     * @brief Step: Thermal Protection (I^2 * t).
-     * @details Integrates the Joule heating equivalent: (I^2 - I_rated^2).
-     * @param[in,out] node Prot thermal instance.
-     * @param[in] current Instantaneous current on the same base as the rated current.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_thermal_i2t(ctl_prot_thermal_t* node, ctrl_gt current)
-    {
-        if (!node->is_enabled)
-            return 0;
-        ctrl_gt i_sq = control_math<CtlScalar>::scalar_mul((current), (current));
-        ctrl_gt rated_sq = control_math<CtlScalar>::scalar_mul((node->rated_value), (node->rated_value));
-        ctrl_gt stress = i_sq - rated_sq;
-        node->thermal_acc += stress;
-        if (node->thermal_acc < ((ctrl_gt)((CtlScalar)(0.0))))
+        /**
+         * @brief Step: Thermal Protection (I^2 * t).
+         * @details Integrates the Joule heating equivalent: (I^2 - I_rated^2).
+         * @param[in] current Instantaneous current on the same base as the rated current.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_i2t(ctrl_gt current)
         {
-            node->thermal_acc = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        if (node->thermal_acc > node->thermal_limit)
-        {
-            if (control_math<CtlScalar>::abs_static_inline(current) >
-                control_math<CtlScalar>::abs_static_inline(node->fault_record_val))
+            if (!this->is_enabled)
+                return 0;
+            ctrl_gt i_sq = (current * current);
+            ctrl_gt rated_sq = (this->rated_value * this->rated_value);
+            ctrl_gt stress = i_sq - rated_sq;
+            this->thermal_acc += stress;
+            if (this->thermal_acc < CtlScalar(0.0))
             {
-                node->fault_record_val = current;
+                this->thermal_acc = CtlScalar(0.0);
             }
-            return node->status_bit;
-        }
-        return 0;
-    }
-
-    /**
-     * @brief Step: Linear Stress Protection (I * t).
-     * @details Integrates the absolute overload: (|I| - I_rated).
-     * @param[in,out] node Prot thermal instance.
-     * @param[in] current Instantaneous current on the same base as the rated current.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_stress_it(ctl_prot_thermal_t* node, ctrl_gt current)
-    {
-        if (!node->is_enabled)
-            return 0;
-        ctrl_gt stress = control_math<CtlScalar>::abs_static_inline(current) - node->rated_value;
-        node->thermal_acc += stress;
-        if (node->thermal_acc < ((ctrl_gt)((CtlScalar)(0.0))))
-        {
-            node->thermal_acc = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        if (node->thermal_acc > node->thermal_limit)
-        {
-            if (control_math<CtlScalar>::abs_static_inline(current) >
-                control_math<CtlScalar>::abs_static_inline(node->fault_record_val))
+            if (this->thermal_acc > this->thermal_limit)
             {
-                node->fault_record_val = current;
+                if (control_math<CtlScalar>::abs_static_inline(current) >
+                    control_math<CtlScalar>::abs_static_inline(this->fault_record_val))
+                {
+                    this->fault_record_val = current;
+                }
+                return this->status_bit;
             }
-            return node->status_bit;
+            return 0;
         }
-        return 0;
-    }
 
-    /**
-     * @brief Initializes a single-threshold protection node.
-     * @param[out] node Prot single instance.
-     * @param[in] status_bit Protection status bit being tested or updated.
-     * @param[in] threshold Trip level in the monitored signal units.
-     * @param[in] trip_limit Number of fault samples required to trip.
-     */
-    static inline void ctl_init_prot_single(ctl_prot_single_t* node,
-        uint32_t status_bit,
-        parameter_gt threshold,
-        uint16_t trip_limit)
-    {
-        node->is_enabled = 0;
-        node->threshold = ((ctrl_gt)((CtlScalar)(threshold)));
-        node->trip_limit_count = trip_limit;
-        node->current_count = 0;
-        node->status_bit = status_bit;
-        node->fault_record_val = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Step: Linear Stress Protection (I * t).
+         * @details Integrates the absolute overload: (|I| - I_rated).
+         * @param[in] current Instantaneous current on the same base as the rated current.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step_prot_stress_it(ctrl_gt current)
+        {
+            if (!this->is_enabled)
+                return 0;
+            ctrl_gt stress = control_math<CtlScalar>::abs_static_inline(current) - this->rated_value;
+            this->thermal_acc += stress;
+            if (this->thermal_acc < CtlScalar(0.0))
+            {
+                this->thermal_acc = CtlScalar(0.0);
+            }
+            if (this->thermal_acc > this->thermal_limit)
+            {
+                if (control_math<CtlScalar>::abs_static_inline(current) >
+                    control_math<CtlScalar>::abs_static_inline(this->fault_record_val))
+                {
+                    this->fault_record_val = current;
+                }
+                return this->status_bit;
+            }
+            return 0;
+        }
 
-    /**
-     * @brief Initializes a window protection node.
-     * @param[out] node Prot window instance.
-     * @param[in] status_bit Protection status bit being tested or updated.
-     * @param[in] sup Upper boundary of the permitted interval.
-     * @param[in] inf Lower boundary of the permitted interval.
-     * @param[in] trip_limit Number of fault samples required to trip.
-     */
-    static inline void ctl_init_prot_window(ctl_prot_window_t* node,
-        uint32_t status_bit,
-        parameter_gt sup,
-        parameter_gt inf,
-        uint16_t trip_limit)
-    {
-        node->is_enabled = 0;
-        node->sup = ((ctrl_gt)((CtlScalar)(sup)));
-        node->inf = ((ctrl_gt)((CtlScalar)(inf)));
-        node->trip_limit_count = trip_limit;
-        node->current_count = 0;
-        node->status_bit = status_bit;
-        node->fault_record_val = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Initializes a thermal/stress protection node.
+         * @note No trip_limit_count is used here, as the time aspect is embedded in the integral.
+         * @param[in] status_bit_arg Protection status bit being tested or updated.
+         * @param[in] rated_value_arg Rated current on the same base as the instantaneous samples.
+         * @param[in] thermal_limit_arg Trip threshold for the accumulated stress at the selected sampling rate.
+         */
+        void init(uint32_t status_bit_arg, parameter_gt rated_value_arg, parameter_gt thermal_limit_arg)
+        {
+            this->is_enabled = {};
+            this->rated_value = CtlScalar(rated_value_arg);
+            this->thermal_limit = CtlScalar(thermal_limit_arg);
+            this->thermal_acc = CtlScalar(0.0);
+            this->status_bit = status_bit_arg;
+            this->fault_record_val = CtlScalar(0.0);
+        }
+    };
 
-    /**
-     * @brief Initializes a vector protection node.
-     * @param[out] node Prot vector instance.
-     * @param[in] status_bit Protection status bit being tested or updated.
-     * @param[in] threshold Trip level in the monitored signal units.
-     * @param[in] trip_limit Number of fault samples required to trip.
-     */
-    static inline void ctl_init_prot_vector(ctl_prot_vector_t* node,
-        uint32_t status_bit,
-        parameter_gt threshold,
-        uint16_t trip_limit)
-    {
-        node->is_enabled = 0;
-        node->threshold = ((ctrl_gt)((CtlScalar)(threshold)));
-        node->threshold_sq = control_math<CtlScalar>::scalar_mul((node->threshold), (node->threshold));
-        node->trip_limit_count = trip_limit;
-        node->current_count = 0;
-        node->status_bit = status_bit;
-        control_math<CtlScalar>::ctl_vector2_clear(&node->fault_record_val);
-    }
-
-    /**
-     * @brief Initializes a thermal/stress protection node.
-     * @note No trip_limit_count is used here, as the time aspect is embedded in the integral.
-     * @param[out] node Prot thermal instance.
-     * @param[in] status_bit Protection status bit being tested or updated.
-     * @param[in] rated_value Rated current on the same base as the instantaneous samples.
-     * @param[in] thermal_limit Trip threshold for the accumulated stress at the selected sampling rate.
-     */
-    static inline void ctl_init_prot_thermal(ctl_prot_thermal_t* node,
-        uint32_t status_bit,
-        parameter_gt rated_value,
-        parameter_gt thermal_limit)
-    {
-        node->is_enabled = 0;
-        node->rated_value = ((ctrl_gt)((CtlScalar)(rated_value)));
-        node->thermal_limit = ((ctrl_gt)((CtlScalar)(thermal_limit)));
-        node->thermal_acc = ((ctrl_gt)((CtlScalar)(0.0)));
-        node->status_bit = status_bit;
-        node->fault_record_val = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+    using state = ctl_prot_single_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

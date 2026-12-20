@@ -2,7 +2,7 @@
 /**
  * @file dsa_scope.hpp
  * @brief Digital Signal Analysis Oscilloscope with high-performance multi-channel recording.
- * @details C++17 floating-point control API derived from ctl/component/dsa/dsa_scope.h.
+ * @details C++17 control API derived from ctl/component/dsa/dsa_scope.h.
  */
 // Implementation: ctl/component/dsa/src/dsa_scope.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Digital Signal Analysis Oscilloscope with high-performance multi-channel recording.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dsa_scope
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                           ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t;        ///< Shared type from divider.
     using ctl_mem_view_t = typename control_math<CtlScalar>::ctl_mem_view_t; ///< Shared type from control_math.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct dsa_scope
     /**
      * @brief DSA scope data and operating state.
      */
-    typedef struct _tag_ctl_dsa_scope
+    struct ctl_dsa_scope_t
     {
         /**
          * @brief Underlying memory view manager.
@@ -63,138 +63,302 @@ template <typename CtlScalar = float> struct dsa_scope
          * @brief Internal write pointer.
          */
         uint32_t current_idx;
-    } ctl_dsa_scope_t;
 
-    /**
-     * @brief Resets the write pointer to start a new recording, keeping existing configuration.
-     * @param[in,out] scope Channel-major recorder and write position.
-     */
-    static inline void ctl_reset_dsa_scope_tracker(ctl_dsa_scope_t* scope)
-    {
-        scope->current_idx = 0;
-        divider<CtlScalar>::ctl_clear_divider(&scope->divider);
-    }
-
-    /**
-     * @brief HARD WIPE: Overwrites the entire underlying memory pool with zero/null values.
-     * @details Useful for ensuring no residual data corrupts visualization or debugging.
-     * @param[in,out] scope Pointer to the scope instance.
-     */
-    static inline void ctl_wipe_dsa_scope_memory(ctl_dsa_scope_t* scope)
-    {
-        uint32_t i;
-        for (i = 0; i < scope->mem.capacity; i++)
+        /**
+         * @brief Resets the write pointer to start a new recording, keeping existing configuration.
+         */
+        void reset_tracker()
         {
-            scope->mem.buffer[i] = ((ctrl_gt)((CtlScalar)(0.0)));
+            this->current_idx = {};
+            this->divider.clear();
         }
-        ctl_reset_dsa_scope_tracker(scope);
-    }
 
-    /**
-     * @brief Records 1 Channel of data. Highly optimized, avoids VA_ARGS double promotion.
-     * @param[in,out] scope Channel-major recorder and write position.
-     * @param[in] ch0 Synchronous sample for channel 0.
-     * @return One if the current sample was recorded, zero if skipped or the buffer is full.
-     */
-    static inline fast_gt ctl_step_dsa_scope_1ch(ctl_dsa_scope_t* scope, ctrl_gt ch0)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&scope->divider))
+        /**
+         * @brief HARD WIPE: Overwrites the entire underlying memory pool with zero/null values.
+         * @details Useful for ensuring no residual data corrupts visualization or debugging.
+         */
+        void wipe_memory()
         {
-            if (scope->current_idx < scope->depth)
+            uint32_t i;
+            for (i = 0; i < this->mem.capacity; i++)
             {
-                if (scope->dims > 0)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 0, scope->current_idx, scope->depth, ch0);
-                scope->current_idx++;
-                return 1;
+                this->mem.buffer[i] = CtlScalar(0.0);
+            }
+            this->reset_tracker();
+        }
+
+        /**
+         * @brief Records 1 Channel of data. Highly optimized, avoids VA_ARGS double promotion.
+         * @param[in] ch0 Synchronous sample for channel 0.
+         * @return One if the current sample was recorded, zero if skipped or the buffer is full.
+         */
+        fast_gt step_1ch(ctrl_gt ch0)
+        {
+            if (this->divider.step())
+            {
+                if (this->current_idx < this->depth)
+                {
+                    if (this->dims > 0)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 0, this->current_idx, this->depth, ch0);
+                    this->current_idx++;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+
+        /**
+         * @brief Records 2 Channels of data (e.g., Speed, Torque).
+         * @param[in] ch0 Synchronous sample for channel 0.
+         * @param[in] ch1 Synchronous sample for channel 1.
+         * @return One if the current sample was recorded, zero if skipped or the buffer is full.
+         */
+        fast_gt step_2ch(ctrl_gt ch0, ctrl_gt ch1)
+        {
+            if (this->divider.step())
+            {
+                if (this->current_idx < this->depth)
+                {
+                    if (this->dims > 0)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 0, this->current_idx, this->depth, ch0);
+                    if (this->dims > 1)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 1, this->current_idx, this->depth, ch1);
+                    this->current_idx++;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+
+        /**
+         * @brief Records 3 Channels of data (e.g., Id, Iq, Speed).
+         * @param[in] ch0 Synchronous sample for channel 0.
+         * @param[in] ch1 Synchronous sample for channel 1.
+         * @param[in] ch2 Synchronous sample for channel 2.
+         * @return One if the current sample was recorded, zero if skipped or the buffer is full.
+         */
+        fast_gt step_3ch(ctrl_gt ch0, ctrl_gt ch1, ctrl_gt ch2)
+        {
+            if (this->divider.step())
+            {
+                if (this->current_idx < this->depth)
+                {
+                    if (this->dims > 0)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 0, this->current_idx, this->depth, ch0);
+                    if (this->dims > 1)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 1, this->current_idx, this->depth, ch1);
+                    if (this->dims > 2)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 2, this->current_idx, this->depth, ch2);
+                    this->current_idx++;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+
+        /**
+         * @brief Records 4 Channels of data (e.g., Vd, Vq, Id, Iq).
+         * @param[in] ch0 Synchronous sample for channel 0.
+         * @param[in] ch1 Synchronous sample for channel 1.
+         * @param[in] ch2 Synchronous sample for channel 2.
+         * @param[in] ch3 Synchronous sample for channel 3.
+         * @return One if the current sample was recorded, zero if skipped or the buffer is full.
+         */
+        fast_gt step_4ch(ctrl_gt ch0, ctrl_gt ch1, ctrl_gt ch2, ctrl_gt ch3)
+        {
+            if (this->divider.step())
+            {
+                if (this->current_idx < this->depth)
+                {
+                    if (this->dims > 0)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 0, this->current_idx, this->depth, ch0);
+                    if (this->dims > 1)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 1, this->current_idx, this->depth, ch1);
+                    if (this->dims > 2)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 2, this->current_idx, this->depth, ch2);
+                    if (this->dims > 3)
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->mem, 3, this->current_idx, this->depth, ch3);
+                    this->current_idx++;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+
+        /**
+         * @brief Initializes the DSA Scope globally (Called once during system boot).
+         * @param[in,out] mem_pool Caller-owned storage for recorded samples.
+         * @param[in] capacity Total number of ctrl_gt elements across all channels.
+         * @param[in] isr_freq Input sampling frequency in Hz before decimation.
+         */
+        void init(ctrl_gt* mem_pool, uint32_t capacity, parameter_gt isr_freq)
+        {
+            control_math<CtlScalar>::ctl_init_mem_view(&this->mem, mem_pool, capacity);
+            this->isr_freq_hz = isr_freq;
+            this->dims = {};
+            this->depth = {};
+            this->current_idx = {};
+        }
+
+        /**
+         * @brief Configures the Scope for a specific test stage (Dynamic Slicing).
+         * @param[in] dims_arg Positive channel count. Each channel gets capacity / dims samples.
+         * @param[in] div Positive input ticks per sample. The sample interval is div / isr_freq seconds.
+         */
+        void config(uint16_t dims_arg, uint32_t div)
+        {
+            if (dims_arg == 0)
+                return;
+            this->dims = dims_arg;
+            this->depth = this->mem.capacity / dims_arg;
+            this->divider.init(div);
+            this->current_idx = {};
+            if (this->isr_freq_hz > 0.0f)
+            {
+                this->effective_dt_sec = CtlScalar(div) / this->isr_freq_hz;
             }
         }
-        return 0;
-    }
 
-    /**
-     * @brief Records 2 Channels of data (e.g., Speed, Torque).
-     * @param[in,out] scope Channel-major recorder and write position.
-     * @param[in] ch0 Synchronous sample for channel 0.
-     * @param[in] ch1 Synchronous sample for channel 1.
-     * @return One if the current sample was recorded, zero if skipped or the buffer is full.
-     */
-    static inline fast_gt ctl_step_dsa_scope_2ch(ctl_dsa_scope_t* scope, ctrl_gt ch0, ctrl_gt ch1)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&scope->divider))
+        /**
+         * @brief Performs a linear regression of a specific dimension AGAINST TIME.
+         * @details Solves the equation: Y = slope * t + intercept.
+         * To maintain high floating-point precision, time is treated as relative (t = 0 at start_idx).
+         * Therefore, the 'intercept' represents the calculated value of Y exactly at 'start_idx'.
+         * @param[in] dim_y The dimension index to use as the dependent variable (Y).
+         * @param[in] start_idx The starting depth index of the data segment.
+         * @param[in] end_idx The ending depth index of the data segment (inclusive).
+         * @param[out] slope Pointer to store the calculated slope (e.g., Acceleration in rad/s^2).
+         * @param[out] intercept Pointer to store the calculated intercept (Value at start_idx).
+         * @return fast_gt       Returns 1 if fitting is successful, 0 if data length is invalid or matrix is singular.
+         */
+        fast_gt dsa_fit_vs_time(uint16_t dim_y,
+            uint32_t start_idx,
+            uint32_t end_idx,
+            parameter_gt* slope,
+            parameter_gt* intercept)
         {
-            if (scope->current_idx < scope->depth)
+            uint32_t i;
+            if (start_idx >= end_idx || end_idx >= this->depth || dim_y >= this->dims)
             {
-                if (scope->dims > 0)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 0, scope->current_idx, scope->depth, ch0);
-                if (scope->dims > 1)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 1, scope->current_idx, scope->depth, ch1);
-                scope->current_idx++;
-                return 1;
+                return 0;
             }
+            uint32_t n = end_idx - start_idx + 1;
+            parameter_gt sum_x = 0.0f, sum_y = 0.0f, sum_xy = 0.0f, sum_xx = 0.0f;
+            for (i = 0; i < n; i++)
+            {
+                parameter_gt x = CtlScalar(i) * this->effective_dt_sec;
+                parameter_gt y = CtlScalar(
+                    control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->mem, dim_y, start_idx + i, this->depth));
+                sum_x += x;
+                sum_y += y;
+                sum_xy += x * y;
+                sum_xx += x * x;
+            }
+            parameter_gt denominator = (n * sum_xx) - (sum_x * sum_x);
+            if (CtlScalar(std::fabs(CtlScalar(denominator))) < CtlScalar(1.0e-12))
+            {
+                return 0;
+            }
+            *slope = ((n * sum_xy) - (sum_x * sum_y)) / denominator;
+            *intercept = (sum_y - (*slope * sum_x)) / n;
+            return 1;
         }
-        return 0;
-    }
 
-    /**
-     * @brief Records 3 Channels of data (e.g., Id, Iq, Speed).
-     * @param[in,out] scope Channel-major recorder and write position.
-     * @param[in] ch0 Synchronous sample for channel 0.
-     * @param[in] ch1 Synchronous sample for channel 1.
-     * @param[in] ch2 Synchronous sample for channel 2.
-     * @return One if the current sample was recorded, zero if skipped or the buffer is full.
-     */
-    static inline fast_gt ctl_step_dsa_scope_3ch(ctl_dsa_scope_t* scope, ctrl_gt ch0, ctrl_gt ch1, ctrl_gt ch2)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&scope->divider))
+        /**
+         * @brief Performs a linear regression of ONE DIMENSION AGAINST ANOTHER.
+         * @details Solves the equation: Y = slope * X + intercept.
+         * Extremely useful for determining system parameters like Resistance (U vs I) or Flux (|E| vs W).
+         * @param[in] dim_x The dimension index to use as the independent variable (X).
+         * @param[in] dim_y The dimension index to use as the dependent variable (Y).
+         * @param[in] start_idx The starting depth index of the data segment.
+         * @param[in] end_idx The ending depth index of the data segment (inclusive).
+         * @param[out] slope Pointer to store the calculated slope (e.g., Rs, Ld, Psi_m).
+         * @param[out] intercept Pointer to store the calculated intercept (e.g., Dead-time voltage).
+         * @return fast_gt       Returns 1 if successful, 0 if invalid or singular.
+         */
+        fast_gt dsa_fit_vs_dim(uint16_t dim_x,
+            uint16_t dim_y,
+            uint32_t start_idx,
+            uint32_t end_idx,
+            parameter_gt* slope,
+            parameter_gt* intercept)
         {
-            if (scope->current_idx < scope->depth)
+            uint32_t i;
+            if (start_idx >= end_idx || end_idx >= this->depth || dim_x >= this->dims || dim_y >= this->dims)
             {
-                if (scope->dims > 0)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 0, scope->current_idx, scope->depth, ch0);
-                if (scope->dims > 1)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 1, scope->current_idx, scope->depth, ch1);
-                if (scope->dims > 2)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 2, scope->current_idx, scope->depth, ch2);
-                scope->current_idx++;
-                return 1;
+                return 0;
             }
+            uint32_t n = end_idx - start_idx + 1;
+            parameter_gt sum_x = 0.0f, sum_y = 0.0f, sum_xy = 0.0f, sum_xx = 0.0f;
+            for (i = start_idx; i <= end_idx; i++)
+            {
+                parameter_gt x =
+                    CtlScalar(control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->mem, dim_x, i, this->depth));
+                parameter_gt y =
+                    CtlScalar(control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->mem, dim_y, i, this->depth));
+                sum_x += x;
+                sum_y += y;
+                sum_xy += x * y;
+                sum_xx += x * x;
+            }
+            parameter_gt denominator = (n * sum_xx) - (sum_x * sum_x);
+            if (CtlScalar(std::fabs(CtlScalar(denominator))) < CtlScalar(1.0e-12))
+            {
+                return 0;
+            }
+            *slope = ((n * sum_xy) - (sum_x * sum_y)) / denominator;
+            *intercept = (sum_y - (*slope * sum_x)) / n;
+            return 1;
         }
-        return 0;
-    }
 
-    /**
-     * @brief Records 4 Channels of data (e.g., Vd, Vq, Id, Iq).
-     * @param[in,out] scope Channel-major recorder and write position.
-     * @param[in] ch0 Synchronous sample for channel 0.
-     * @param[in] ch1 Synchronous sample for channel 1.
-     * @param[in] ch2 Synchronous sample for channel 2.
-     * @param[in] ch3 Synchronous sample for channel 3.
-     * @return One if the current sample was recorded, zero if skipped or the buffer is full.
-     */
-    static inline fast_gt ctl_step_dsa_scope_4ch(ctl_dsa_scope_t* scope,
-        ctrl_gt ch0,
-        ctrl_gt ch1,
-        ctrl_gt ch2,
-        ctrl_gt ch3)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&scope->divider))
+        /**
+         * @brief Performs an integral-based parameter estimation for a first-order step response.
+         * @details Solves the generic first-order system equation: tau * y' + y = y_inf.
+         * By integrating both sides, it avoids noisy derivatives and directly computes the time constant.
+         * Extremely resilient to ADC noise and quantization errors.
+         * @param[in] dim_y The dimension index of the recorded response variable (e.g., Current, Speed).
+         * @param[in] start_idx Starting depth index of the data segment.
+         * @param[in] end_idx Ending depth index of the data segment (inclusive).
+         * @param[in] baseline_y The initial steady-state value y(0) before the step was applied.
+         * @param[in] target_delta_y The theoretical steady-state change (delta y_inf = K * delta u).
+         * @param[out] out_tau Pointer to store the calculated time constant (tau) in seconds.
+         * @return fast_gt            1 if successful, 0 if data bounds are invalid.
+         */
+        fast_gt dsa_fit_first_order_tau(uint16_t dim_y,
+            uint32_t start_idx,
+            uint32_t end_idx,
+            parameter_gt baseline_y,
+            parameter_gt target_delta_y,
+            parameter_gt* out_tau)
         {
-            if (scope->current_idx < scope->depth)
+            uint32_t i;
+            if (start_idx >= end_idx || end_idx >= this->depth || dim_y >= this->dims)
             {
-                if (scope->dims > 0)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 0, scope->current_idx, scope->depth, ch0);
-                if (scope->dims > 1)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 1, scope->current_idx, scope->depth, ch1);
-                if (scope->dims > 2)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 2, scope->current_idx, scope->depth, ch2);
-                if (scope->dims > 3)
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, 3, scope->current_idx, scope->depth, ch3);
-                scope->current_idx++;
-                return 1;
+                return 0;
             }
+            uint32_t N = end_idx - start_idx + 1;
+            parameter_gt Ts = this->effective_dt_sec;
+            parameter_gt sum_delta_y = 0.0f;
+            parameter_gt delta_y_end = 0.0f;
+            for (i = start_idx; i <= end_idx; i++)
+            {
+                parameter_gt y_k =
+                    CtlScalar(control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->mem, dim_y, i, this->depth));
+                parameter_gt delta_y = y_k - baseline_y;
+                sum_delta_y += delta_y;
+                if (i == end_idx)
+                {
+                    delta_y_end = delta_y;
+                }
+            }
+            if (CtlScalar(std::fabs(CtlScalar(delta_y_end))) < CtlScalar(1.0e-12))
+            {
+                delta_y_end = (delta_y_end >= 0.0f) ? CtlScalar(1.0e-12) : -CtlScalar(1.0e-12);
+            }
+            *out_tau = ((target_delta_y * CtlScalar(N)) - sum_delta_y) * Ts / delta_y_end;
+            return 1;
         }
-        return 0;
-    }
+    };
 
     /**
      * @brief Records N Channels using Variadic Arguments.
@@ -209,7 +373,7 @@ template <typename CtlScalar = float> struct dsa_scope
     static inline fast_gt ctl_step_dsa_scope_varargs(ctl_dsa_scope_t* scope, unsigned int arg_count, ...)
     {
         uint16_t i;
-        if (divider<CtlScalar>::ctl_step_divider(&scope->divider))
+        if (scope->divider.step())
         {
             if (scope->current_idx < scope->depth)
             {
@@ -218,7 +382,7 @@ template <typename CtlScalar = float> struct dsa_scope
                 uint16_t write_dims = (arg_count < (unsigned int)scope->dims) ? (uint16_t)arg_count : scope->dims;
                 for (i = 0; i < write_dims; i++)
                 {
-                    ctrl_gt val = (ctrl_gt)va_arg(args, double);
+                    ctrl_gt val = CtlScalar(va_arg(args, double));
                     control_math<CtlScalar>::ctl_mem_set_2d_soa(&scope->mem, i, scope->current_idx, scope->depth, val);
                 }
                 va_end(args);
@@ -249,7 +413,7 @@ template <typename CtlScalar = float> struct dsa_scope
         if (depth == 0)
             return 1;
         parameter_gt total_ticks_needed = target_time_s * isr_freq_hz;
-        uint32_t min_divider = (uint32_t)(total_ticks_needed / (parameter_gt)depth) + 1;
+        uint32_t min_divider = (uint32_t)(total_ticks_needed / CtlScalar(depth)) + 1;
         return (min_divider > 0) ? min_divider : 1;
     }
 
@@ -272,189 +436,6 @@ template <typename CtlScalar = float> struct dsa_scope
         return (parameter_gt)(depth * divider) / isr_freq_hz;
     }
 
-    /**
-     * @brief Initializes the DSA Scope globally (Called once during system boot).
-     * @param[out] scope Channel-major recorder and write position.
-     * @param[in,out] mem_pool Caller-owned storage for recorded samples.
-     * @param[in] capacity Total number of ctrl_gt elements across all channels.
-     * @param[in] isr_freq Input sampling frequency in Hz before decimation.
-     */
-    static inline void ctl_init_dsa_scope(ctl_dsa_scope_t* scope,
-        ctrl_gt* mem_pool,
-        uint32_t capacity,
-        parameter_gt isr_freq)
-    {
-        control_math<CtlScalar>::ctl_init_mem_view(&scope->mem, mem_pool, capacity);
-        scope->isr_freq_hz = isr_freq;
-        scope->dims = 0;
-        scope->depth = 0;
-        scope->current_idx = 0;
-    }
-
-    /**
-     * @brief Configures the Scope for a specific test stage (Dynamic Slicing).
-     * @param[in,out] scope Channel-major recorder and write position.
-     * @param[in] dims Positive channel count. Each channel gets capacity / dims samples.
-     * @param[in] div Positive input ticks per sample. The sample interval is div / isr_freq seconds.
-     */
-    static inline void ctl_config_dsa_scope(ctl_dsa_scope_t* scope, uint16_t dims, uint32_t div)
-    {
-        if (dims == 0)
-            return;
-        scope->dims = dims;
-        scope->depth = scope->mem.capacity / dims;
-        divider<CtlScalar>::ctl_init_divider(&scope->divider, div);
-        scope->current_idx = 0;
-        if (scope->isr_freq_hz > 0.0f)
-        {
-            scope->effective_dt_sec = (parameter_gt)div / scope->isr_freq_hz;
-        }
-    }
-
-    /**
-     * @brief Performs a linear regression of a specific dimension AGAINST TIME.
-     * @details Solves the equation: Y = slope * t + intercept.
-     * To maintain high floating-point precision, time is treated as relative (t = 0 at start_idx).
-     * Therefore, the 'intercept' represents the calculated value of Y exactly at 'start_idx'.
-     * @param[in] scope Pointer to the scope instance.
-     * @param[in] dim_y The dimension index to use as the dependent variable (Y).
-     * @param[in] start_idx The starting depth index of the data segment.
-     * @param[in] end_idx The ending depth index of the data segment (inclusive).
-     * @param[out] slope Pointer to store the calculated slope (e.g., Acceleration in rad/s^2).
-     * @param[out] intercept Pointer to store the calculated intercept (Value at start_idx).
-     * @return fast_gt       Returns 1 if fitting is successful, 0 if data length is invalid or matrix is singular.
-     */
-    static inline fast_gt ctl_dsa_fit_vs_time(ctl_dsa_scope_t* scope,
-        uint16_t dim_y,
-        uint32_t start_idx,
-        uint32_t end_idx,
-        parameter_gt* slope,
-        parameter_gt* intercept)
-    {
-        uint32_t i;
-        if (start_idx >= end_idx || end_idx >= scope->depth || dim_y >= scope->dims)
-        {
-            return 0;
-        }
-        uint32_t n = end_idx - start_idx + 1;
-        parameter_gt sum_x = 0.0f, sum_y = 0.0f, sum_xy = 0.0f, sum_xx = 0.0f;
-        for (i = 0; i < n; i++)
-        {
-            parameter_gt x = (parameter_gt)i * scope->effective_dt_sec;
-            parameter_gt y = (parameter_gt)
-                control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, dim_y, start_idx + i, scope->depth);
-            sum_x += x;
-            sum_y += y;
-            sum_xy += x * y;
-            sum_xx += x * x;
-        }
-        parameter_gt denominator = (n * sum_xx) - (sum_x * sum_x);
-        if (((parameter_gt)std::fabs((CtlScalar)(denominator))) < ((parameter_gt)(1.0e-12)))
-        {
-            return 0;
-        }
-        *slope = ((n * sum_xy) - (sum_x * sum_y)) / denominator;
-        *intercept = (sum_y - (*slope * sum_x)) / n;
-        return 1;
-    }
-
-    /**
-     * @brief Performs a linear regression of ONE DIMENSION AGAINST ANOTHER.
-     * @details Solves the equation: Y = slope * X + intercept.
-     * Extremely useful for determining system parameters like Resistance (U vs I) or Flux (|E| vs W).
-     * @param[in] scope Pointer to the scope instance.
-     * @param[in] dim_x The dimension index to use as the independent variable (X).
-     * @param[in] dim_y The dimension index to use as the dependent variable (Y).
-     * @param[in] start_idx The starting depth index of the data segment.
-     * @param[in] end_idx The ending depth index of the data segment (inclusive).
-     * @param[out] slope Pointer to store the calculated slope (e.g., Rs, Ld, Psi_m).
-     * @param[out] intercept Pointer to store the calculated intercept (e.g., Dead-time voltage).
-     * @return fast_gt       Returns 1 if successful, 0 if invalid or singular.
-     */
-    static inline fast_gt ctl_dsa_fit_vs_dim(ctl_dsa_scope_t* scope,
-        uint16_t dim_x,
-        uint16_t dim_y,
-        uint32_t start_idx,
-        uint32_t end_idx,
-        parameter_gt* slope,
-        parameter_gt* intercept)
-    {
-        uint32_t i;
-        if (start_idx >= end_idx || end_idx >= scope->depth || dim_x >= scope->dims || dim_y >= scope->dims)
-        {
-            return 0;
-        }
-        uint32_t n = end_idx - start_idx + 1;
-        parameter_gt sum_x = 0.0f, sum_y = 0.0f, sum_xy = 0.0f, sum_xx = 0.0f;
-        for (i = start_idx; i <= end_idx; i++)
-        {
-            parameter_gt x =
-                (parameter_gt)control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, dim_x, i, scope->depth);
-            parameter_gt y =
-                (parameter_gt)control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, dim_y, i, scope->depth);
-            sum_x += x;
-            sum_y += y;
-            sum_xy += x * y;
-            sum_xx += x * x;
-        }
-        parameter_gt denominator = (n * sum_xx) - (sum_x * sum_x);
-        if (((parameter_gt)std::fabs((CtlScalar)(denominator))) < ((parameter_gt)(1.0e-12)))
-        {
-            return 0;
-        }
-        *slope = ((n * sum_xy) - (sum_x * sum_y)) / denominator;
-        *intercept = (sum_y - (*slope * sum_x)) / n;
-        return 1;
-    }
-
-    /**
-     * @brief Performs an integral-based parameter estimation for a first-order step response.
-     * @details Solves the generic first-order system equation: tau * y' + y = y_inf.
-     * By integrating both sides, it avoids noisy derivatives and directly computes the time constant.
-     * Extremely resilient to ADC noise and quantization errors.
-     * @param[in] scope Pointer to the Channel-major recorder and write position.
-     * @param[in] dim_y The dimension index of the recorded response variable (e.g., Current, Speed).
-     * @param[in] start_idx Starting depth index of the data segment.
-     * @param[in] end_idx Ending depth index of the data segment (inclusive).
-     * @param[in] baseline_y The initial steady-state value y(0) before the step was applied.
-     * @param[in] target_delta_y The theoretical steady-state change (delta y_inf = K * delta u).
-     * @param[out] out_tau Pointer to store the calculated time constant (tau) in seconds.
-     * @return fast_gt            1 if successful, 0 if data bounds are invalid.
-     */
-    static inline fast_gt ctl_dsa_fit_first_order_tau(ctl_dsa_scope_t* scope,
-        uint16_t dim_y,
-        uint32_t start_idx,
-        uint32_t end_idx,
-        parameter_gt baseline_y,
-        parameter_gt target_delta_y,
-        parameter_gt* out_tau)
-    {
-        uint32_t i;
-        if (start_idx >= end_idx || end_idx >= scope->depth || dim_y >= scope->dims)
-        {
-            return 0;
-        }
-        uint32_t N = end_idx - start_idx + 1;
-        parameter_gt Ts = scope->effective_dt_sec;
-        parameter_gt sum_delta_y = 0.0f;
-        parameter_gt delta_y_end = 0.0f;
-        for (i = start_idx; i <= end_idx; i++)
-        {
-            parameter_gt y_k =
-                (parameter_gt)control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, dim_y, i, scope->depth);
-            parameter_gt delta_y = y_k - baseline_y;
-            sum_delta_y += delta_y;
-            if (i == end_idx)
-            {
-                delta_y_end = delta_y;
-            }
-        }
-        if (((parameter_gt)std::fabs((CtlScalar)(delta_y_end))) < ((parameter_gt)(1.0e-12)))
-        {
-            delta_y_end = (delta_y_end >= 0.0f) ? ((parameter_gt)(1.0e-12)) : -((parameter_gt)(1.0e-12));
-        }
-        *out_tau = ((target_delta_y * (parameter_gt)N) - sum_delta_y) * Ts / delta_y_end;
-        return 1;
-    }
+    using state = ctl_dsa_scope_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

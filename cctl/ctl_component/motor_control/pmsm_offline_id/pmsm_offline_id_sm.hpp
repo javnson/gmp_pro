@@ -2,7 +2,7 @@
 /**
  * @file pmsm_offline_id_sm.hpp
  * @brief PMSM offline id sm control interface.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/pmsm_offline_id/pmsm_offline_id_sm.h.
+ * @details C++17 control API derived from ctl/component/motor_control/pmsm_offline_id/pmsm_offline_id_sm.h.
  */
 // Implementation: ctl/component/motor_control/pmsm_offline_id/src/ctl_mc_pmsm_offline_id_sensored.c
 // Implementation: ctl/component/motor_control/pmsm_offline_id/src/ctl_mc_pmsm_offline_id_sm.c
@@ -18,6 +18,7 @@
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
 #include <cctl/ctl_component/motor_control/interface/encoder_switcher.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -25,12 +26,11 @@
 namespace cctl::ctl_component
 {
 /** @brief PMSM offline id sm control interface.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_offline_id_sm
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_angle_switcher_t =
         typename encoder_switcher<CtlScalar>::ctl_angle_switcher_t; ///< Shared type from encoder_switcher.
@@ -125,7 +125,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
     /**
      * @brief Configuration for Stator Resistance (Rs) & Dead-Time (DT) Identification.
      */
-    typedef struct _tag_pmsm_oid_cfg_rs_dt
+    struct pmsm_oid_cfg_rs_dt_t
     {
         /**
          * @brief Maximum DC current to inject (e.g., 0.8pu).
@@ -151,12 +151,12 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Number of sampling points to average per step during MEASURE state.
          */
         uint16_t measure_points;
-    } pmsm_oid_cfg_rs_dt_t;
+    };
 
     /**
      * @brief Sub-process context for Resistance and Dead-time identification.
      */
-    typedef struct _tag_pmsm_offline_id_rs_dt
+    struct pmsm_offline_id_rs_dt_t
     {
         /**
          * @brief Sub-SM: Current state of Rs & DT identification.
@@ -234,7 +234,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Vcomp var.
          */
         parameter_gt vcomp_var;
-    } pmsm_offline_id_rs_dt_t;
+    };
 
     /**
      * @brief Sub-state machine for d-axis and q-axis Inductance (Ld, Lq) identification.
@@ -283,7 +283,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
     /**
      * @brief Configuration for Inductance (Ld, Lq) Identification.
      */
-    typedef struct _tag_pmsm_oid_cfg_ld_lq
+    struct pmsm_oid_cfg_ld_lq_t
     {
         /**
          * @brief Voltage magnitude for the high-frequency pulse (e.g., 0.3pu).
@@ -313,12 +313,12 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Time to wait for flux to reset between pulses (e.g., 0.1s).
          */
         parameter_gt cooldown_time_s;
-    } pmsm_oid_cfg_ld_lq_t;
+    };
 
     /**
      * @brief Sub-process context for Inductance (Ld, Lq) identification.
      */
-    typedef struct _tag_pmsm_offline_id_ldq
+    struct pmsm_offline_id_ldq_t
     {
         /**
          * @brief Sub-SM: Current state of Ld/Lq identification.
@@ -388,7 +388,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Identified Lq (PU) for each bias step.
          */
         parameter_gt lq_array[16];
-    } pmsm_offline_id_ldq_t;
+    };
 
     /**
      * @brief State enumeration for the PM Flux Linkage (Psi_m) sub-state machine.
@@ -454,7 +454,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
     /**
      * @brief Configuration for Flux Linkage (Psi_m) Identification.
      */
-    typedef struct _tag_pmsm_oid_cfg_flux
+    struct pmsm_oid_cfg_flux_t
     {
         /**
          * @brief Minimum speed for measurement (e.g., 0.15pu).
@@ -480,12 +480,12 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Number of sampling points to average per step.
          */
         uint16_t measure_points;
-    } pmsm_oid_cfg_flux_t;
+    };
 
     /**
      * @brief Sub-process context for Flux Linkage (Psi_m) identification.
      */
-    typedef struct _tag_pmsm_offline_id_flux
+    struct pmsm_offline_id_flux_t
     {
         /**
          * @brief Sub-SM: Current state of Flux identification.
@@ -535,7 +535,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Speed accumulator.
          */
         ctrl_gt sum_w;
-    } pmsm_offline_id_flux_t;
+    };
 
     /**
      * @brief Encoder calibration sub-state machine.
@@ -618,7 +618,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
     /**
      * @brief User settings for sensored encoder calibration.
      */
-    typedef struct _tag_pmsm_oid_cfg_encoder
+    struct pmsm_oid_cfg_encoder_t
     {
         /**
          * @brief Closed-loop Id used to lock the rotor to phase A.
@@ -664,12 +664,12 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Search limit and safety bound for detected pole pairs.
          */
         uint16_t max_pole_pairs;
-    } pmsm_oid_cfg_encoder_t;
+    };
 
     /**
      * @brief Runtime and result storage for sensored encoder calibration.
      */
-    typedef struct _tag_pmsm_offline_id_encoder
+    struct pmsm_offline_id_encoder_t
     {
         /**
          * @brief Sm.
@@ -759,7 +759,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Identified pole pairs.
          */
         uint16_t identified_pole_pairs;
-    } pmsm_offline_id_encoder_t;
+    };
 
     /**
      * @brief State enumeration for the Mechanical Parameters (J, B) sub-state machine.
@@ -814,7 +814,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
     /**
      * @brief Configuration for Mechanical Parameters (Inertia J, Damping B) Identification.
      */
-    typedef struct _tag_pmsm_oid_cfg_mech
+    struct pmsm_oid_cfg_mech_t
     {
         /**
          * @brief User-selected target mechanical speed in PU.
@@ -852,12 +852,12 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Minimum samples required in each curve.
          */
         uint32_t min_fit_samples;
-    } pmsm_oid_cfg_mech_t;
+    };
 
     /**
      * @brief Sub-process context for Mechanical (J, B) identification.
      */
-    typedef struct _tag_pmsm_offline_id_mech
+    struct pmsm_offline_id_mech_t
     {
         /**
          * @brief Sub-SM: Current state of Mechanical identification.
@@ -923,7 +923,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Load torque Nm.
          */
         parameter_gt load_torque_Nm;
-    } pmsm_offline_id_mech_t;
+    };
 
     /**
      * @brief State machine for PMSM offline parameter identification.
@@ -980,7 +980,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
     /**
      * @brief Basic configuration and feature flags for the identification process.
      */
-    typedef struct _tag_pmsm_oid_cfg_basic
+    struct pmsm_oid_cfg_basic_t
     {
         /**
          * @brief Execution frequency of the control loop (Hz).
@@ -1018,13 +1018,13 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Flag: 1 if no physical encoder is present.
          */
         fast_gt is_sensorless;
-    } pmsm_oid_cfg_basic_t;
+    };
 
     /**
      * @brief Master Initialization Structure for PMSM Offline Identification.
      * @details This is the "Medical Checkup Form" that the user fills out before starting the process.
      */
-    typedef struct _tag_ctl_pmsm_offline_id_init
+    struct ctl_pmsm_offline_id_init_t
     {
         /**
          * @brief Base Phase Voltage Peak (V).
@@ -1062,12 +1062,12 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Config: Mechanical parameters.
          */
         pmsm_oid_cfg_mech_t cfg_mech;
-    } ctl_pmsm_offline_id_init_t;
+    };
 
     /**
      * @brief Master context structure for the PMSM Offline Identification mechanism.
      */
-    typedef struct _tag_ctl_pmsm_offline_id
+    struct ctl_pmsm_offline_id_t
     {
         /**
          * @brief V/F slope frequency generator for I/F mode.
@@ -1137,7 +1137,1401 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          * @brief Identified deadband Voltage
          */
         parameter_gt V_comp_volts;
-    } ctl_pmsm_offline_id_t;
+
+        /**
+         * @brief Sets a fixed electrical angle for static tests (Rs, DT, Ld/Lq).
+         * @note Automatically routes the FOC angle to the static source.
+         * @param[in] angle_pu The fixed electrical angle in per-unit [0.0, 1.0).
+         */
+        void id_set_static_angle(ctrl_gt angle_pu)
+        {
+            ctl_id_route_foc_angle(this, PMSM_ID_ANGLE_SRC_STATIC);
+            this->static_angle.elec_position = angle_pu;
+        }
+
+        /**
+         * @brief Sets the target speed for the V/F slope generator.
+         * @param[in] target_speed_pu The target electrical speed in PU.
+         */
+        void id_set_vf_target_speed(ctrl_gt target_speed_pu)
+        {
+            this->vf_gen.target_freq_pu = target_speed_pu;
+        }
+
+        /**
+         * @brief Helper function to navigate to the next enabled state based on configuration.
+         * @param[in] current_state The state that just finished executing.
+         * @return pmsm_offline_id_sm_t The next state to transition to.
+         */
+        pmsm_offline_id_sm_t oid_get_next_state(pmsm_offline_id_sm_t current_state)
+        {
+            switch (current_state)
+            {
+            case PMSM_OFFLINE_ID_READY:
+                if (this->cfg_basic.flag_enable_prepare)
+                    return PMSM_OFFLINE_ID_PREPARE;
+            case PMSM_OFFLINE_ID_PREPARE:
+                if (this->cfg_basic.flag_enable_encoder_calibration && !this->cfg_basic.is_sensorless)
+                    return PMSM_OFFLINE_ID_ENCODER_CALIB;
+            case PMSM_OFFLINE_ID_ENCODER_CALIB:
+                if (this->cfg_basic.flag_enable_rs_dt)
+                    return PMSM_OFFLINE_ID_RS_DT;
+            case PMSM_OFFLINE_ID_RS_DT:
+                if (this->cfg_basic.flag_enable_ldq)
+                    return PMSM_OFFLINE_ID_LD_LQ;
+            case PMSM_OFFLINE_ID_LD_LQ:
+                if (this->cfg_basic.flag_enable_flux)
+                    return PMSM_OFFLINE_ID_FLUX;
+            case PMSM_OFFLINE_ID_FLUX:
+                if (this->cfg_basic.flag_enable_mech_id)
+                    return PMSM_OFFLINE_ID_MECH;
+            case PMSM_OFFLINE_ID_MECH:
+                return PMSM_OFFLINE_ID_COMPLETE;
+            default:
+                return PMSM_OFFLINE_ID_COMPLETE;
+            }
+        }
+
+        /**
+         * @brief Helper function to initialize the target state sub-machines.
+         */
+        void oid_init_target_state()
+        {
+            switch (this->sm)
+            {
+            case PMSM_OFFLINE_ID_PREPARE:
+                break;
+            case PMSM_OFFLINE_ID_ENCODER_CALIB:
+                this->init_oid_encoder();
+                break;
+            case PMSM_OFFLINE_ID_RS_DT:
+                this->init_oid_rs_dt();
+                break;
+            case PMSM_OFFLINE_ID_LD_LQ:
+                this->init_oid_ldq();
+                break;
+            case PMSM_OFFLINE_ID_FLUX:
+                this->init_oid_flux();
+                break;
+            case PMSM_OFFLINE_ID_MECH:
+                this->init_oid_mech();
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief Enables the Offline Identification process.
+         * @details Commands the state machine to transition from READY to the first
+         * active test stage (PREPARE or otherwise). If the system is not in READY, this is ignored.
+         */
+        void enable()
+        {
+            if (this->sm == PMSM_OFFLINE_ID_READY)
+            {
+                this->sm = this->oid_get_next_state(PMSM_OFFLINE_ID_READY);
+                this->oid_init_target_state();
+            }
+        }
+
+        /**
+         * @brief Clears the operational state and faults of the Offline Identification module.
+         * @details Safely stops the motor, wipes the data analyzer memory, resets protection faults,
+         * clears FOC internal integrals, and puts the state machine back into the READY state.
+         */
+        void clear()
+        {
+            this->analyzer.wipe_memory();
+            this->vf_gen.clear_slope_f_pu();
+            this->sub_rs_dt.sm = PMSM_ID_RSDT_DISABLED;
+            this->sub_ldq.sm = PMSM_ID_LDQ_DISABLED;
+            this->sub_flux.sm = PMSM_ID_FLUX_DISABLED;
+            this->sub_encoder.sm = PMSM_ID_ENCODER_DISABLED;
+            this->sub_mech.sm = PMSM_ID_MECH_DISABLED;
+            this->sm = PMSM_OFFLINE_ID_READY;
+        }
+
+        /**
+         * @brief Oid encoder fault.
+         * @param[in] fault Fault.
+         */
+        void oid_encoder_fault(pmsm_offline_id_encoder_fault_t fault)
+        {
+            this->sub_encoder.fault = fault;
+            this->sub_encoder.sm = PMSM_ID_ENCODER_FAULT;
+            ctl_id_disable_output(this);
+            ctl_id_set_pwm_output(this, 0);
+        }
+
+        /**
+         * @brief Initialize the encoder identification state for the offline motor identification sequence.
+         */
+        void init_oid_encoder()
+        {
+            pmsm_offline_id_encoder_t* sub = &this->sub_encoder;
+            uint32_t i;
+            sub->sm = PMSM_ID_ENCODER_INIT;
+            sub->fault = PMSM_ID_ENCODER_FAULT_NONE;
+            sub->cycle_count = 0U;
+            sub->sweep_tick = 0U;
+            sub->cycle_ready = {};
+            sub->identified_pole_pairs = 0U;
+            sub->encoder_offset_pu = 0.0f;
+            sub->cycle_net_motion_pu = CtlScalar(0.0);
+            sub->command_angle_pu = CtlScalar(0.0);
+            sub->align_current_pu_ctrl = ((ctrl_gt)(CtlScalar((parameter_gt)(sub->cfg.align_current_pu))));
+            sub->max_sample_jump_pu_ctrl = ((ctrl_gt)(CtlScalar((parameter_gt)(sub->cfg.max_sample_jump_pu))));
+            sub->sweep_step_pu =
+                ((ctrl_gt)(CtlScalar((parameter_gt)(sub->cfg.sweep_elec_hz / this->cfg_basic.isr_freq_hz))));
+            for (i = 0U; i < (32U); ++i)
+                sub->cycle_motion_pu[i] = 0.0f;
+            this->seq.clear(0U);
+        }
+
+        /**
+         * @brief Advance the oid encoder isr once per update.
+         */
+        void step_oid_encoder_isr()
+        {
+            pmsm_offline_id_encoder_t* sub = &this->sub_encoder;
+            ctrl_gt current_position;
+            ctrl_gt delta;
+            (void)this->seq.step();
+            if (sub->sm == PMSM_ID_ENCODER_DISABLED || sub->sm == PMSM_ID_ENCODER_INIT ||
+                sub->sm == PMSM_ID_ENCODER_CALCULATE || sub->sm == PMSM_ID_ENCODER_COMPLETE ||
+                sub->sm == PMSM_ID_ENCODER_FAULT || this->enc == NULL)
+                return;
+            current_position = this->enc->get_encoder_position();
+            delta = ctl_oid_wrap_delta_ctrl(current_position - sub->last_position_pu);
+            sub->last_position_pu = current_position;
+            if (control_math<CtlScalar>::abs_static_inline(delta) > sub->max_sample_jump_pu_ctrl)
+            {
+                this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_RANDOM_JUMP);
+                return;
+            }
+            if (sub->sm == PMSM_ID_ENCODER_NOISE_CHECK)
+            {
+                ctrl_gt unwrapped = sub->cycle_net_motion_pu + delta;
+                sub->cycle_net_motion_pu = unwrapped;
+                if (unwrapped < sub->stationary_min_pu)
+                    sub->stationary_min_pu = unwrapped;
+                if (unwrapped > sub->stationary_max_pu)
+                    sub->stationary_max_pu = unwrapped;
+                return;
+            }
+            if (sub->sm == PMSM_ID_ENCODER_ALIGN_ZERO || sub->sm == PMSM_ID_ENCODER_ANCHOR_SETTLE)
+            {
+                this->id_set_static_angle((ctrl_gt)(CtlScalar(0.0)));
+                ctl_id_apply_dc_current(this, sub->align_current_pu_ctrl, CtlScalar(0.0));
+                if (sub->sm == PMSM_ID_ENCODER_ANCHOR_SETTLE)
+                    sub->cycle_net_motion_pu += delta;
+                return;
+            }
+            if (sub->sm == PMSM_ID_ENCODER_SWEEP)
+            {
+                ctrl_gt command = sub->command_angle_pu;
+                sub->cycle_net_motion_pu += delta;
+                if (!sub->cycle_ready)
+                {
+                    command += sub->sweep_step_pu;
+                    sub->sweep_tick++;
+                    if (command >= CtlScalar(1.0))
+                    {
+                        command = CtlScalar(0.0);
+                        sub->cycle_ready = 1;
+                    }
+                    else if (sub->sweep_tick >= sub->sweep_timeout_ticks)
+                    {
+                        this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_TIMEOUT);
+                        return;
+                    }
+                    sub->command_angle_pu = command;
+                }
+                this->id_set_static_angle(sub->command_angle_pu);
+                ctl_id_apply_dc_current(this, sub->align_current_pu_ctrl, CtlScalar(0.0));
+            }
+        }
+
+        /**
+         * @brief Loop oid encoder.
+         */
+        void loop_oid_encoder()
+        {
+            pmsm_offline_id_encoder_t* sub = &this->sub_encoder;
+            pmsm_oid_cfg_encoder_t* cfg = &sub->cfg;
+            ctl_state_seq_e phase = this->seq.loop();
+            parameter_gt current_position =
+                (this->enc != NULL) ? ((parameter_gt)(CtlScalar(this->enc->get_encoder_position()))) : 0.0f;
+            switch (sub->sm)
+            {
+            case PMSM_ID_ENCODER_INIT:
+                if (phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    if (this->enc == NULL || this->cfg_basic.is_sensorless || cfg->align_current_pu <= 0.0f ||
+                        cfg->sweep_elec_hz <= 0.0f || cfg->max_sample_jump_pu <= 0.0f || cfg->max_pole_pairs == 0U ||
+                        cfg->max_pole_pairs >= (32U))
+                    {
+                        this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_INVALID_CONFIG);
+                        break;
+                    }
+                    sub->noise_ticks = ((uint32_t)((cfg->noise_check_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->align_ticks = ((uint32_t)((cfg->align_settle_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->anchor_ticks = ((uint32_t)((cfg->anchor_settle_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->sweep_timeout_ticks = (uint32_t)(2.0f * this->cfg_basic.isr_freq_hz / cfg->sweep_elec_hz) + 1U;
+                    sub->last_position_pu = CtlScalar(current_position);
+                    sub->cycle_net_motion_pu = CtlScalar(0.0);
+                    sub->stationary_min_pu = CtlScalar(0.0);
+                    sub->stationary_max_pu = CtlScalar(0.0);
+                    ctl_id_disable_output(this);
+                    ctl_id_set_pwm_output(this, 0);
+                    sub->sm = PMSM_ID_ENCODER_NOISE_CHECK;
+                    this->seq.clear(sub->noise_ticks);
+                }
+                break;
+            case PMSM_ID_ENCODER_NOISE_CHECK:
+                if (phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    parameter_gt span = CtlScalar(sub->stationary_max_pu - sub->stationary_min_pu);
+                    if (span > cfg->max_stationary_span_pu)
+                    {
+                        this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_RANDOM_JUMP);
+                        break;
+                    }
+                    ctl_id_set_pwm_output(this, 1);
+                    ctl_id_set_foc_state(this, PMSM_ID_CURRENT_CLOSELOOP);
+                    ctl_id_route_foc_angle(this, PMSM_ID_ANGLE_SRC_STATIC);
+                    this->id_set_static_angle((ctrl_gt)(CtlScalar(0.0)));
+                    sub->last_position_pu = CtlScalar(current_position);
+                    sub->sm = PMSM_ID_ENCODER_ALIGN_ZERO;
+                    this->seq.clear(sub->align_ticks);
+                }
+                break;
+            case PMSM_ID_ENCODER_ALIGN_ZERO:
+                if (phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    sub->first_anchor_pu = CtlScalar(current_position);
+                    sub->encoder_offset_pu = current_position;
+                    sub->last_position_pu = CtlScalar(current_position);
+                    sub->cycle_net_motion_pu = CtlScalar(0.0);
+                    sub->command_angle_pu = CtlScalar(0.0);
+                    sub->sweep_tick = 0U;
+                    sub->cycle_ready = {};
+                    sub->sm = PMSM_ID_ENCODER_SWEEP;
+                    this->seq.clear(UINT32_MAX);
+                }
+                break;
+            case PMSM_ID_ENCODER_SWEEP:
+                if (sub->cycle_ready)
+                {
+                    sub->sm = PMSM_ID_ENCODER_ANCHOR_SETTLE;
+                    this->seq.clear(sub->anchor_ticks);
+                }
+                break;
+            case PMSM_ID_ENCODER_ANCHOR_SETTLE:
+                if (phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    parameter_gt motion = CtlScalar(sub->cycle_net_motion_pu);
+                    parameter_gt return_error =
+                        ctl_oid_abs(ctl_oid_wrap_delta(current_position - CtlScalar(sub->first_anchor_pu)));
+                    if (ctl_oid_abs(motion) < cfg->min_cycle_motion_pu)
+                    {
+                        this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_NO_MOTION);
+                        break;
+                    }
+                    sub->cycle_motion_pu[sub->cycle_count] = motion;
+                    sub->cycle_count++;
+                    if (return_error <= cfg->zero_return_tolerance_pu)
+                    {
+                        sub->sm = PMSM_ID_ENCODER_CALCULATE;
+                        this->seq.clear(0U);
+                    }
+                    else if (sub->cycle_count >= cfg->max_pole_pairs)
+                    {
+                        this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_ZERO_RETURN);
+                    }
+                    else
+                    {
+                        sub->last_position_pu = CtlScalar(current_position);
+                        sub->cycle_net_motion_pu = CtlScalar(0.0);
+                        sub->command_angle_pu = CtlScalar(0.0);
+                        sub->sweep_tick = 0U;
+                        sub->cycle_ready = {};
+                        sub->sm = PMSM_ID_ENCODER_SWEEP;
+                        this->seq.clear(UINT32_MAX);
+                    }
+                }
+                break;
+            case PMSM_ID_ENCODER_CALCULATE:
+                if (phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    parameter_gt mean = 0.0f;
+                    uint32_t i;
+                    for (i = 0U; i < sub->cycle_count; ++i)
+                        mean += sub->cycle_motion_pu[i];
+                    mean /= CtlScalar(sub->cycle_count);
+                    for (i = 0U; i < sub->cycle_count; ++i)
+                    {
+                        if (ctl_oid_abs(sub->cycle_motion_pu[i] - mean) > cfg->max_cycle_deviation_pu)
+                        {
+                            this->oid_encoder_fault(PMSM_ID_ENCODER_FAULT_NONUNIFORM);
+                            return;
+                        }
+                    }
+                    sub->identified_pole_pairs = (uint16_t)sub->cycle_count;
+                    this->cfg_basic.pole_pairs = CtlScalar(sub->identified_pole_pairs);
+                    this->pmsm_param.pole_pairs = sub->identified_pole_pairs;
+                    ctl_id_commit_encoder_calibration(this,
+                        sub->identified_pole_pairs,
+                        CtlScalar(sub->encoder_offset_pu));
+                    ctl_id_disable_output(this);
+                    sub->sm = PMSM_ID_ENCODER_COMPLETE;
+                    this->seq.clear(0U);
+                }
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief Initializes the Mechanical Parameters identification sub-task.
+         */
+        void init_oid_mech()
+        {
+            pmsm_offline_id_mech_t* sub = &this->sub_mech;
+            sub->sm = PMSM_ID_MECH_INIT;
+            sub->elapsed_ticks = 0U;
+            sub->load_torque_Nm = 0.0f;
+            this->seq.clear(0U);
+        }
+
+        /**
+         * @brief ISR step function for Mechanical Parameters identification.
+         * @details Highly optimized state machine managing V/F start, closed-loop handover,
+         * localized speed control, and dual-curve high-speed recording via DSA Scope.
+         */
+        void step_oid_mech_isr()
+        {
+            pmsm_offline_id_mech_t* sub = &this->sub_mech;
+            if (sub->sm == PMSM_ID_MECH_DISABLED || sub->sm == PMSM_ID_MECH_INIT || sub->sm == PMSM_ID_MECH_CALCULATE ||
+                sub->sm == PMSM_ID_MECH_COMPLETE || sub->sm == PMSM_ID_MECH_FAULT)
+                return;
+            sub->elapsed_ticks++;
+            if (sub->elapsed_ticks >= sub->timeout_ticks)
+            {
+                sub->sm = PMSM_ID_MECH_FAULT;
+                ctl_id_disable_output(this);
+                ctl_id_set_pwm_output(this, 0);
+                return;
+            }
+            if (sub->sm == PMSM_ID_MECH_ACCEL_TO_WINDOW || sub->sm == PMSM_ID_MECH_ACCEL_RECORD ||
+                sub->sm == PMSM_ID_MECH_ACCEL_TO_PWM_OFF)
+                ctl_id_apply_dc_current(this, CtlScalar(0.0), CtlScalar(sub->cfg.accel_iq_pu));
+            if (sub->sm == PMSM_ID_MECH_ACCEL_RECORD || sub->sm == PMSM_ID_MECH_COAST_RECORD)
+                this->analyzer.step_2ch(ctl_id_get_speed(this), ctl_id_get_idq(this, control_math<CtlScalar>::phase_q));
+        }
+
+        /**
+         * @brief Background loop function for Mechanical Parameters identification.
+         * @details Safely executes pre-calculations and dual-curve linear regressions.
+         * MUST be called from a low-priority task or main loop.
+         */
+        void loop_oid_mech()
+        {
+            pmsm_offline_id_mech_t* sub = &this->sub_mech;
+            pmsm_oid_cfg_mech_t* cfg = &sub->cfg;
+            parameter_gt speed = ((parameter_gt)(CtlScalar(ctl_id_get_speed(this))));
+            parameter_gt low = cfg->target_speed_pu * cfg->fit_low_ratio;
+            parameter_gt high = cfg->target_speed_pu * cfg->fit_high_ratio;
+            parameter_gt pwm_off = cfg->target_speed_pu * cfg->pwm_off_ratio;
+            switch (sub->sm)
+            {
+            case PMSM_ID_MECH_INIT:
+                if (this->enc == NULL || this->cfg_basic.is_sensorless || cfg->target_speed_pu <= 0.0f ||
+                    cfg->accel_iq_pu <= 0.0f || cfg->fit_low_ratio <= 0.0f ||
+                    cfg->fit_low_ratio >= cfg->fit_high_ratio || cfg->fit_high_ratio >= cfg->pwm_off_ratio ||
+                    cfg->pwm_off_ratio > 1.0f || this->pmsm_param.flux_linkage <= 0.0f)
+                {
+                    sub->sm = PMSM_ID_MECH_FAULT;
+                    break;
+                }
+                sub->timeout_ticks = ((uint32_t)((cfg->max_test_time_s) * (this->cfg_basic.isr_freq_hz)));
+                sub->elapsed_ticks = 0U;
+                this->analyzer.wipe_memory();
+                this->analyzer.config(2U,
+                    dsa_scope<CtlScalar>::ctl_dsa_calc_min_divider(this->analyzer.mem.capacity,
+                        2U,
+                        cfg->record_time_s,
+                        this->cfg_basic.isr_freq_hz));
+                ctl_id_route_foc_angle(this, PMSM_ID_ANGLE_SRC_REAL_ENC);
+                ctl_id_set_foc_state(this, PMSM_ID_CURRENT_CLOSELOOP);
+                ctl_id_set_pwm_output(this, 1);
+                ctl_id_apply_dc_current(this, CtlScalar(0.0), ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->accel_iq_pu)))));
+                sub->sm = PMSM_ID_MECH_ACCEL_TO_WINDOW;
+                break;
+            case PMSM_ID_MECH_ACCEL_TO_WINDOW:
+                if (speed >= low)
+                {
+                    sub->da_idx_accel_start = this->analyzer.current_idx;
+                    sub->sm = PMSM_ID_MECH_ACCEL_RECORD;
+                }
+                break;
+            case PMSM_ID_MECH_ACCEL_RECORD:
+                if (this->analyzer.current_idx >= this->analyzer.depth)
+                    sub->sm = PMSM_ID_MECH_FAULT;
+                else if (speed >= high)
+                {
+                    sub->da_idx_accel_end = (this->analyzer.current_idx > 0U) ? this->analyzer.current_idx - 1U : 0U;
+                    sub->sm = PMSM_ID_MECH_ACCEL_TO_PWM_OFF;
+                }
+                break;
+            case PMSM_ID_MECH_ACCEL_TO_PWM_OFF:
+                if (speed >= pwm_off)
+                {
+                    ctl_id_disable_output(this);
+                    ctl_id_set_pwm_output(this, 0);
+                    sub->sm = PMSM_ID_MECH_COAST_TO_WINDOW;
+                }
+                break;
+            case PMSM_ID_MECH_COAST_TO_WINDOW:
+                if (speed <= high)
+                {
+                    sub->da_idx_decel_start = this->analyzer.current_idx;
+                    sub->sm = PMSM_ID_MECH_COAST_RECORD;
+                }
+                break;
+            case PMSM_ID_MECH_COAST_RECORD:
+                if (this->analyzer.current_idx >= this->analyzer.depth)
+                    sub->sm = PMSM_ID_MECH_FAULT;
+                else if (speed <= low)
+                {
+                    sub->da_idx_decel_end = (this->analyzer.current_idx > 0U) ? this->analyzer.current_idx - 1U : 0U;
+                    sub->sm = PMSM_ID_MECH_CALCULATE;
+                    this->seq.clear(0U);
+                }
+                break;
+            case PMSM_ID_MECH_CALCULATE: {
+                parameter_gt mech_speed_base =
+                    CtlScalar(this->identified_pu.W_base) / CtlScalar(this->pmsm_param.pole_pairs);
+                parameter_gt iq_sum = 0.0f;
+                parameter_gt iq_count;
+                parameter_gt torque;
+                parameter_gt common_slope;
+                parameter_gt intercept_delta;
+                uint32_t i;
+                fast_gt accel_ok = ctl_oid_fit_alpha_vs_speed(&this->analyzer,
+                    sub->da_idx_accel_start,
+                    sub->da_idx_accel_end,
+                    mech_speed_base,
+                    cfg->min_fit_samples,
+                    &sub->accel_slope,
+                    &sub->accel_intercept,
+                    &sub->accel_r2);
+                fast_gt coast_ok = ctl_oid_fit_alpha_vs_speed(&this->analyzer,
+                    sub->da_idx_decel_start,
+                    sub->da_idx_decel_end,
+                    mech_speed_base,
+                    cfg->min_fit_samples,
+                    &sub->coast_slope,
+                    &sub->coast_intercept,
+                    &sub->coast_r2);
+                if (!accel_ok || !coast_ok || sub->accel_r2 < cfg->min_fit_r2 || sub->coast_r2 < cfg->min_fit_r2)
+                {
+                    sub->sm = PMSM_ID_MECH_FAULT;
+                    break;
+                }
+                for (i = sub->da_idx_accel_start; i <= sub->da_idx_accel_end; ++i)
+                    iq_sum += ((parameter_gt)(CtlScalar(control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->analyzer.mem,
+                        1U,
+                        i,
+                        this->analyzer.depth))));
+                iq_count = (parameter_gt)(sub->da_idx_accel_end - sub->da_idx_accel_start + 1U);
+                sub->average_accel_iq_pu = iq_sum / iq_count;
+                torque = 1.5f * CtlScalar(this->pmsm_param.pole_pairs) * this->pmsm_param.flux_linkage *
+                         sub->average_accel_iq_pu * CtlScalar(this->identified_pu.I_base);
+                intercept_delta = sub->accel_intercept - sub->coast_intercept;
+                common_slope = 0.5f * (sub->accel_slope + sub->coast_slope);
+                if (torque <= 0.0f || intercept_delta <= CtlScalar(1.0e-12) || common_slope >= 0.0f)
+                {
+                    sub->sm = PMSM_ID_MECH_FAULT;
+                    break;
+                }
+                this->pmsm_mech_param.J_total = torque / intercept_delta;
+                this->pmsm_mech_param.B_viscous = -common_slope * this->pmsm_mech_param.J_total;
+                this->pmsm_mech_param.tau_m = this->pmsm_mech_param.J_total / this->pmsm_mech_param.B_viscous;
+                sub->load_torque_Nm = -sub->coast_intercept * this->pmsm_mech_param.J_total;
+                this->analyzer.wipe_memory();
+                sub->sm = PMSM_ID_MECH_COMPLETE;
+                break;
+            }
+            case PMSM_ID_MECH_FAULT:
+                ctl_id_disable_output(this);
+                ctl_id_set_pwm_output(this, 0);
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief Initializes the Rs & DT identification sub-task.
+         */
+        void init_oid_rs_dt()
+        {
+            this->sub_rs_dt.sm = PMSM_ID_RSDT_INIT;
+            this->sub_rs_dt.angle_idx = {};
+            this->sub_rs_dt.step_idx = {};
+            this->sub_rs_dt.angle_pu = CtlScalar(0.0);
+            this->sub_rs_dt.current_ref_pu = CtlScalar(0.0);
+            this->seq.clear(0);
+        }
+
+        /**
+         * @brief ISR step function for Rs & DT identification.
+         * @details Executes step-current injection. Leverages DSA Scope to safely log U-I data.
+         */
+        void step_oid_rs_dt_isr()
+        {
+            pmsm_offline_id_rs_dt_t* sub = &this->sub_rs_dt;
+            pmsm_oid_cfg_rs_dt_t* cfg = &sub->cfg;
+            ctl_state_seq_e seq_phase = this->seq.step();
+            ctrl_gt udc_pu;
+            switch (sub->sm)
+            {
+            case PMSM_ID_RSDT_DISABLED:
+            case PMSM_ID_RSDT_INIT:
+            case PMSM_ID_RSDT_STEP_EVALUATE:
+            case PMSM_ID_RSDT_CALCULATE:
+            case PMSM_ID_RSDT_COMPLETE:
+            case PMSM_ID_RSDT_FAULT:
+                break;
+            case PMSM_ID_RSDT_ALIGN_SETTLE:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    if (sub->angle_idx < 6)
+                    {
+                        sub->angle_pu = sub->angle_pu_array[sub->angle_idx];
+                    }
+                    this->id_set_static_angle(sub->angle_pu);
+                    ctl_id_apply_dc_current(this, cfg->max_current_pu, CtlScalar(0.0));
+                    break;
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP:
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            case PMSM_ID_RSDT_STEP_DELAY:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    sub->current_ref_pu += sub->step_size_pu;
+                    ctl_id_apply_dc_current(this, sub->current_ref_pu, CtlScalar(0.0));
+                    break;
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP:
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            case PMSM_ID_RSDT_MEASURE:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    sub->sum_u = CtlScalar(0.0);
+                    sub->sum_i = CtlScalar(0.0);
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP:
+                    udc_pu = ctl_id_get_udc(this);
+                    sub->sum_u += (ctl_id_get_vdq(this, control_math<CtlScalar>::phase_d) * udc_pu);
+                    sub->sum_i += ctl_id_get_idq(this, control_math<CtlScalar>::phase_d);
+                    break;
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            }
+        }
+
+        /**
+         * @brief Background loop function for Rs & DT identification.
+         * @details Executes setup configurations and invokes the DSA Scope for linear regression.
+         */
+        void loop_oid_rs_dt()
+        {
+            pmsm_offline_id_rs_dt_t* sub = &this->sub_rs_dt;
+            pmsm_oid_cfg_rs_dt_t* cfg = &sub->cfg;
+            uint16_t i;
+            if (sub->sm == PMSM_ID_RSDT_CALCULATE || sub->sm == PMSM_ID_RSDT_COMPLETE || sub->sm == PMSM_ID_RSDT_FAULT)
+            {
+                ctl_id_disable_output(this);
+            }
+            ctl_state_seq_e loop_phase = this->seq.loop();
+            switch (sub->sm)
+            {
+            case PMSM_ID_RSDT_INIT:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    sub->align_ticks = ((uint32_t)((cfg->align_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->measure_delay_ticks = ((uint32_t)((cfg->measure_delay_s) * (this->cfg_basic.isr_freq_hz)));
+                    if (cfg->measure_points > 0)
+                        sub->inv_measure_points = (CtlScalar((ctrl_gt)(CtlScalar(1.0))) /
+                                                   (ctrl_gt)(CtlScalar((CtlScalar)cfg->measure_points)));
+                    else
+                        sub->inv_measure_points = CtlScalar(1.0);
+                    if (cfg->steps > 1)
+                        sub->step_size_pu = (CtlScalar((cfg->max_current_pu - cfg->min_current_pu)) /
+                                             (ctrl_gt)(CtlScalar((CtlScalar)(cfg->steps - 1))));
+                    else
+                        sub->step_size_pu = CtlScalar(0.0);
+                    for (i = 0; i < 6; i++)
+                    {
+                        sub->angle_pu_array[i] = ((ctrl_gt)(CtlScalar((CtlScalar)i * 0.1666667f)));
+                    }
+                    sub->current_ref_pu =
+                        ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->min_current_pu)))) - sub->step_size_pu;
+                    ctl_id_route_foc_angle(this, PMSM_ID_ANGLE_SRC_STATIC);
+                    ctl_id_set_foc_state(this, PMSM_ID_CURRENT_CLOSELOOP);
+                    this->analyzer.wipe_memory();
+                    this->analyzer.config(2, 1);
+                    sub->sm = PMSM_ID_RSDT_ALIGN_SETTLE;
+                    this->seq.clear(sub->align_ticks);
+                }
+                break;
+            case PMSM_ID_RSDT_ALIGN_SETTLE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    sub->sm = PMSM_ID_RSDT_STEP_DELAY;
+                    this->seq.clear(sub->measure_delay_ticks);
+                }
+                break;
+            case PMSM_ID_RSDT_STEP_DELAY:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    sub->sm = PMSM_ID_RSDT_MEASURE;
+                    this->seq.clear(cfg->measure_points);
+                }
+                break;
+            case PMSM_ID_RSDT_MEASURE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    ctrl_gt avg_u = (sub->sum_u * sub->inv_measure_points);
+                    ctrl_gt avg_i = (sub->sum_i * sub->inv_measure_points);
+                    this->analyzer.step_2ch(avg_i, avg_u);
+                    sub->sm = PMSM_ID_RSDT_STEP_EVALUATE;
+                    this->seq.clear(0);
+                }
+                break;
+            case PMSM_ID_RSDT_STEP_EVALUATE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    sub->step_idx++;
+                    if (sub->step_idx >= cfg->steps)
+                    {
+                        sub->step_idx = {};
+                        sub->angle_idx++;
+                        if (sub->angle_idx >= 6)
+                        {
+                            sub->sm = PMSM_ID_RSDT_CALCULATE;
+                            this->seq.clear(0);
+                        }
+                        else
+                        {
+                            sub->current_ref_pu =
+                                ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->min_current_pu)))) - sub->step_size_pu;
+                            sub->sm = PMSM_ID_RSDT_ALIGN_SETTLE;
+                            this->seq.clear(sub->align_ticks);
+                        }
+                    }
+                    else
+                    {
+                        sub->sm = PMSM_ID_RSDT_STEP_DELAY;
+                        this->seq.clear(sub->measure_delay_ticks);
+                    }
+                }
+                break;
+            case PMSM_ID_RSDT_CALCULATE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    parameter_gt rs_sum = 0.0f, vcomp_sum = 0.0f;
+                    for (i = 0; i < 6; i++)
+                    {
+                        uint32_t start_idx = i * cfg->steps;
+                        uint32_t end_idx = start_idx + cfg->steps - 1;
+                        parameter_gt slope = 0.0f, intercept = 0.0f;
+                        fast_gt fit_ok = this->analyzer.dsa_fit_vs_dim(0, 1, start_idx, end_idx, &slope, &intercept);
+                        if (fit_ok)
+                        {
+                            sub->rs_array[i] = slope;
+                            sub->vcomp_array[i] = intercept;
+                        }
+                        else
+                        {
+                            sub->sm = PMSM_ID_RSDT_FAULT;
+                            return;
+                        }
+                        rs_sum += sub->rs_array[i];
+                        vcomp_sum += sub->vcomp_array[i];
+                    }
+                    sub->rs_mean = rs_sum / 6.0f;
+                    sub->vcomp_mean = vcomp_sum / 6.0f;
+                    parameter_gt rs_var_sum = 0.0f, vcomp_var_sum = 0.0f;
+                    for (i = 0; i < 6; i++)
+                    {
+                        parameter_gt d_rs = sub->rs_array[i] - sub->rs_mean;
+                        parameter_gt d_vc = sub->vcomp_array[i] - sub->vcomp_mean;
+                        rs_var_sum += (d_rs * d_rs);
+                        vcomp_var_sum += (d_vc * d_vc);
+                    }
+                    sub->rs_var = rs_var_sum / 6.0f;
+                    sub->vcomp_var = vcomp_var_sum / 6.0f;
+                    parameter_gt Z_base = this->identified_pu.V_base / this->identified_pu.I_base;
+                    this->pmsm_param.Rs = (sub->rs_mean * Z_base) / 2.0f;
+                    this->V_comp_volts = sub->vcomp_mean * this->identified_pu.V_base;
+                    this->analyzer.wipe_memory();
+                    sub->sm = PMSM_ID_RSDT_COMPLETE;
+                    this->seq.clear(0);
+                }
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief Initializes the Inductance (Ld, Lq) identification sub-task.
+         */
+        void init_oid_ldq()
+        {
+            this->sub_ldq.sm = PMSM_ID_LDQ_INIT;
+            this->sub_ldq.bias_step_idx = {};
+            this->sub_ldq.is_measuring_q_axis = {};
+            this->sub_ldq.bias_curr_ref_pu = CtlScalar(0.0);
+            this->seq.clear(0);
+        }
+
+        /**
+         * @brief ISR step function for Ld & Lq identification.
+         * @details Executes DC bias settling, PI freezing, pulse injection, and DA recording.
+         */
+        void step_oid_ldq_isr()
+        {
+            pmsm_offline_id_ldq_t* sub = &this->sub_ldq;
+            pmsm_oid_cfg_ld_lq_t* cfg = &sub->cfg;
+            ctl_state_seq_e seq_phase = this->seq.step();
+            switch (sub->sm)
+            {
+            case PMSM_ID_LDQ_DISABLED:
+            case PMSM_ID_LDQ_INIT:
+            case PMSM_ID_LDQ_STEP_EVALUATE:
+            case PMSM_ID_LDQ_CALCULATE:
+            case PMSM_ID_LDQ_COMPLETE:
+            case PMSM_ID_LDQ_FAULT:
+                break;
+            case PMSM_ID_LDQ_BIAS_SETTLE:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    if (sub->is_measuring_q_axis == 0)
+                    {
+                        ctl_id_apply_dc_current(this, sub->bias_curr_ref_pu, CtlScalar(0.0));
+                    }
+                    else
+                    {
+                        ctl_id_apply_dc_current(this,
+                            ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->align_current_pu)))),
+                            sub->bias_curr_ref_pu);
+                    }
+                    break;
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP:
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            case PMSM_ID_LDQ_PULSE_MEASURE:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    sub->frozen_vd_pu = ctl_id_get_vdq(this, 0);
+                    sub->frozen_vq_pu = ctl_id_get_vdq(this, 1);
+                    sub->frozen_id_pu = ctl_id_get_idq(this, 0);
+                    sub->frozen_iq_pu = ctl_id_get_idq(this, 1);
+                    sub->frozen_udc_pu = ctl_id_get_udc(this);
+                    if (sub->is_measuring_q_axis == 0)
+                    {
+                        ctl_id_apply_voltage_pulse(this,
+                            sub->frozen_vd_pu + ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->pulse_voltage_pu)))),
+                            sub->frozen_vq_pu);
+                    }
+                    else
+                    {
+                        ctl_id_apply_voltage_pulse(this,
+                            sub->frozen_vd_pu,
+                            sub->frozen_vq_pu + ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->pulse_voltage_pu)))));
+                    }
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP: {
+                    ctrl_gt active_i =
+                        (sub->is_measuring_q_axis == 0) ? ctl_id_get_idq(this, 0) : ctl_id_get_idq(this, 1);
+                    this->analyzer.step_1ch(active_i);
+                    break;
+                }
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            case PMSM_ID_LDQ_COOLDOWN:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    ctl_id_apply_voltage_pulse(this, sub->frozen_vd_pu, sub->frozen_vq_pu);
+                    break;
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP:
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            }
+        }
+
+        /**
+         * @brief Background loop function for Ld & Lq identification.
+         * @details Computes pre-requisites and performs the di/dt linear regression using the DA.
+         * MUST be called from a low-priority task or main loop.
+         */
+        void loop_oid_ldq()
+        {
+            pmsm_offline_id_ldq_t* sub = &this->sub_ldq;
+            pmsm_oid_cfg_ld_lq_t* cfg = &sub->cfg;
+            if (sub->sm == PMSM_ID_LDQ_CALCULATE || sub->sm == PMSM_ID_LDQ_COMPLETE || sub->sm == PMSM_ID_LDQ_FAULT)
+            {
+                ctl_id_disable_output(this);
+            }
+            ctl_state_seq_e loop_phase = this->seq.loop();
+            switch (sub->sm)
+            {
+            case PMSM_ID_LDQ_INIT:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    sub->settle_ticks = ((uint32_t)((cfg->settle_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->pulse_ticks = ((uint32_t)((cfg->pulse_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->cooldown_ticks = ((uint32_t)((cfg->cooldown_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    sub->dt_sec = 1.0f / this->cfg_basic.isr_freq_hz;
+                    if (cfg->bias_steps > 1)
+                    {
+                        sub->step_size_pu = ((ctrl_gt)(CtlScalar(
+                            (parameter_gt)(cfg->max_bias_curr_pu / (CtlScalar)(cfg->bias_steps - 1)))));
+                    }
+                    else
+                    {
+                        sub->step_size_pu = CtlScalar(0.0);
+                    }
+                    this->id_set_static_angle((ctrl_gt)(CtlScalar(0.0)));
+                    ctl_id_set_foc_state(this, PMSM_ID_CURRENT_CLOSELOOP);
+                    this->analyzer.wipe_memory();
+                    this->analyzer.config(1, 1);
+                    sub->bias_curr_ref_pu = CtlScalar(0.0);
+                    sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
+                    this->seq.clear(sub->settle_ticks);
+                }
+                break;
+            case PMSM_ID_LDQ_BIAS_SETTLE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    sub->sm = PMSM_ID_LDQ_PULSE_MEASURE;
+                    this->seq.clear(sub->pulse_ticks);
+                }
+                break;
+            case PMSM_ID_LDQ_PULSE_MEASURE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    parameter_gt rs_pu = this->sub_rs_dt.rs_mean;
+                    parameter_gt actual_pulse_v = cfg->pulse_voltage_pu * CtlScalar(sub->frozen_udc_pu);
+                    parameter_gt target_delta_i = actual_pulse_v / rs_pu;
+                    parameter_gt baseline_i =
+                        (sub->is_measuring_q_axis == 0) ? CtlScalar(sub->frozen_id_pu) : CtlScalar(sub->frozen_iq_pu);
+                    parameter_gt tau = 0.0f;
+                    uint32_t end_idx = (this->analyzer.current_idx > 0) ? this->analyzer.current_idx - 1 : 0;
+                    fast_gt fit_ok =
+                        this->analyzer.dsa_fit_first_order_tau(0, 0, end_idx, baseline_i, target_delta_i, &tau);
+                    if (fit_ok)
+                    {
+                        parameter_gt L_pu = tau * rs_pu;
+                        if (sub->is_measuring_q_axis == 0)
+                        {
+                            sub->ld_array[sub->bias_step_idx] = L_pu;
+                        }
+                        else
+                        {
+                            sub->lq_array[sub->bias_step_idx] = L_pu;
+                        }
+                    }
+                    else
+                    {
+                        sub->sm = PMSM_ID_LDQ_FAULT;
+                        return;
+                    }
+                    this->analyzer.wipe_memory();
+                    sub->sm = PMSM_ID_LDQ_COOLDOWN;
+                    this->seq.clear(sub->cooldown_ticks);
+                }
+                break;
+            case PMSM_ID_LDQ_COOLDOWN:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    sub->sm = PMSM_ID_LDQ_STEP_EVALUATE;
+                    this->seq.clear(0);
+                }
+                break;
+            case PMSM_ID_LDQ_STEP_EVALUATE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    sub->bias_step_idx++;
+                    if (sub->bias_step_idx >= cfg->bias_steps)
+                    {
+                        if (sub->is_measuring_q_axis == 0)
+                        {
+                            sub->is_measuring_q_axis = 1;
+                            sub->bias_step_idx = {};
+                            sub->bias_curr_ref_pu = CtlScalar(0.0);
+                            sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
+                            this->seq.clear(sub->settle_ticks);
+                        }
+                        else
+                        {
+                            sub->sm = PMSM_ID_LDQ_CALCULATE;
+                            this->seq.clear(0);
+                        }
+                    }
+                    else
+                    {
+                        sub->bias_curr_ref_pu += sub->step_size_pu;
+                        sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
+                        this->seq.clear(sub->settle_ticks);
+                    }
+                }
+                break;
+            case PMSM_ID_LDQ_CALCULATE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    parameter_gt Z_base = this->identified_pu.V_base / this->identified_pu.I_base;
+                    this->pmsm_param.Ld = sub->ld_array[0] * Z_base / 2.0f;
+                    this->pmsm_param.Lq = sub->lq_array[0] * Z_base / 2.0f;
+                    this->pmsm_param.saliency_ratio = this->pmsm_param.Lq / this->pmsm_param.Ld;
+                    this->pmsm_param.is_ipm = (this->pmsm_param.saliency_ratio > 1.05f) ? 1 : 0;
+                    sub->sm = PMSM_ID_LDQ_COMPLETE;
+                    this->seq.clear(0);
+                }
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief Initializes the Flux Linkage identification sub-task.
+         */
+        void init_oid_flux()
+        {
+            this->sub_flux.sm = PMSM_ID_FLUX_INIT;
+            this->sub_flux.step_idx = {};
+            this->sub_flux.target_w_pu = CtlScalar(0.0);
+            this->seq.clear(0);
+        }
+
+        /**
+         * @brief ISR step function for Flux Linkage identification.
+         * @details Executes V/F ramping, I/F dragging, and pushes averaged data to the DSA Scope.
+         */
+        void step_oid_flux_isr()
+        {
+            pmsm_offline_id_flux_t* sub = &this->sub_flux;
+            pmsm_oid_cfg_flux_t* cfg = &sub->cfg;
+            ctl_state_seq_e seq_phase = this->seq.step();
+            ctrl_gt udc_pu;
+            ctrl_gt real_vd;
+            ctrl_gt real_vq;
+            ctl_id_route_foc_angle(this, PMSM_ID_ANGLE_SRC_VF_GEN);
+            this->vf_gen.step_slope_f_pu();
+            if (sub->sm >= PMSM_ID_FLUX_RAMP_SPEED && sub->sm <= PMSM_ID_FLUX_RAMP_STOP)
+            {
+                ctl_id_apply_dc_current(this,
+                    ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->if_current_pu)))),
+                    CtlScalar(0.0));
+            }
+            switch (sub->sm)
+            {
+            case PMSM_ID_FLUX_DISABLED:
+            case PMSM_ID_FLUX_INIT:
+            case PMSM_ID_FLUX_SETTLE:
+            case PMSM_ID_FLUX_STEP_EVALUATE:
+            case PMSM_ID_FLUX_CALCULATE:
+            case PMSM_ID_FLUX_COMPLETE:
+            case PMSM_ID_FLUX_FAULT:
+                break;
+            case PMSM_ID_FLUX_RAMP_SPEED:
+                if (seq_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    if (sub->step_idx == 0)
+                    {
+                        sub->target_w_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(cfg->min_target_speed_pu))));
+                    }
+                    else
+                    {
+                        sub->target_w_pu += sub->step_size_pu;
+                    }
+                    this->id_set_vf_target_speed(sub->target_w_pu);
+                }
+                break;
+            case PMSM_ID_FLUX_MEASURE:
+                switch (seq_phase)
+                {
+                case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
+                    sub->sum_ud = CtlScalar(0.0);
+                    sub->sum_uq = CtlScalar(0.0);
+                    sub->sum_id = CtlScalar(0.0);
+                    sub->sum_iq = CtlScalar(0.0);
+                    sub->sum_w = CtlScalar(0.0);
+                case state_sequencer<CtlScalar>::CTL_ST_KEEP:
+                    udc_pu = ctl_id_get_udc(this);
+                    real_vd = (ctl_id_get_vdq(this, control_math<CtlScalar>::phase_d) * udc_pu);
+                    real_vq = (ctl_id_get_vdq(this, control_math<CtlScalar>::phase_q) * udc_pu);
+                    sub->sum_ud += real_vd;
+                    sub->sum_uq += real_vq;
+                    sub->sum_id += ctl_id_get_idq(this, control_math<CtlScalar>::phase_d);
+                    sub->sum_iq += ctl_id_get_idq(this, control_math<CtlScalar>::phase_q);
+                    sub->sum_w += this->vf_gen.current_freq_pu;
+                    break;
+                case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
+                    break;
+                }
+                break;
+            case PMSM_ID_FLUX_RAMP_STOP:
+                if (seq_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    this->id_set_vf_target_speed((ctrl_gt)(CtlScalar(0.0)));
+                }
+                break;
+            }
+        }
+
+        /**
+         * @brief Background loop function for Flux Linkage identification.
+         * @details Computes pre-requisites and performs the linear regression (|E| vs W) using the DA.
+         */
+        void loop_oid_flux()
+        {
+            pmsm_offline_id_flux_t* sub = &this->sub_flux;
+            pmsm_oid_cfg_flux_t* cfg = &sub->cfg;
+            uint32_t i;
+            if (sub->sm == PMSM_ID_FLUX_CALCULATE || sub->sm == PMSM_ID_FLUX_COMPLETE || sub->sm == PMSM_ID_FLUX_FAULT)
+            {
+                ctl_id_disable_output(this);
+            }
+            ctl_state_seq_e loop_phase = this->seq.loop();
+            switch (sub->sm)
+            {
+            case PMSM_ID_FLUX_INIT:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    sub->settle_ticks = ((uint32_t)((cfg->settle_time_s) * (this->cfg_basic.isr_freq_hz)));
+                    if (cfg->measure_points > 0)
+                    {
+                        sub->inv_measure_points = (CtlScalar((ctrl_gt)(CtlScalar(1.0))) /
+                                                   (ctrl_gt)(CtlScalar((CtlScalar)cfg->measure_points)));
+                    }
+                    else
+                    {
+                        sub->inv_measure_points = CtlScalar(1.0);
+                    }
+                    if (cfg->steps > 1)
+                    {
+                        sub->step_size_pu = ((ctrl_gt)(CtlScalar(
+                            (cfg->max_target_speed_pu - cfg->min_target_speed_pu) / (CtlScalar)(cfg->steps - 1))));
+                    }
+                    else
+                    {
+                        sub->step_size_pu = CtlScalar(0.0);
+                    }
+                    ctl_id_route_foc_angle(this, PMSM_ID_ANGLE_SRC_VF_GEN);
+                    ctl_id_set_foc_state(this, PMSM_ID_CURRENT_CLOSELOOP);
+                    this->vf_gen.clear_slope_f_pu();
+                    this->analyzer.wipe_memory();
+                    this->analyzer.config(6, 1);
+                    sub->sm = PMSM_ID_FLUX_RAMP_SPEED;
+                    this->seq.clear(UINT32_MAX);
+                }
+                break;
+            case PMSM_ID_FLUX_RAMP_SPEED: {
+                sub->target_w_pu = ((
+                    ctrl_gt)(CtlScalar((parameter_gt)(cfg->min_target_speed_pu + sub->step_idx * sub->step_size_pu))));
+                this->id_set_vf_target_speed(sub->target_w_pu);
+                ctrl_gt err = sub->target_w_pu - this->vf_gen.current_freq_pu;
+                if (err < CtlScalar(0.001f) && err > CtlScalar(-0.001f))
+                {
+                    sub->sm = PMSM_ID_FLUX_SETTLE;
+                    this->seq.clear(sub->settle_ticks);
+                }
+            }
+            break;
+            case PMSM_ID_FLUX_SETTLE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    sub->sm = PMSM_ID_FLUX_MEASURE;
+                    this->seq.clear(cfg->measure_points);
+                }
+                break;
+            case PMSM_ID_FLUX_MEASURE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
+                {
+                    ctrl_gt avg_ud = (sub->sum_ud * sub->inv_measure_points);
+                    ctrl_gt avg_uq = (sub->sum_uq * sub->inv_measure_points);
+                    ctrl_gt avg_id = (sub->sum_id * sub->inv_measure_points);
+                    ctrl_gt avg_iq = (sub->sum_iq * sub->inv_measure_points);
+                    ctrl_gt avg_w = (sub->sum_w * sub->inv_measure_points);
+                    uint32_t idx = this->analyzer.current_idx;
+                    uint32_t depth = this->analyzer.depth;
+                    if (idx < depth)
+                    {
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->analyzer.mem, 0, idx, depth, avg_ud);
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->analyzer.mem, 1, idx, depth, avg_uq);
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->analyzer.mem, 2, idx, depth, avg_id);
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->analyzer.mem, 3, idx, depth, avg_iq);
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->analyzer.mem, 4, idx, depth, avg_w);
+                        this->analyzer.current_idx++;
+                    }
+                    sub->sm = PMSM_ID_FLUX_STEP_EVALUATE;
+                    this->seq.clear(0);
+                }
+                break;
+            case PMSM_ID_FLUX_STEP_EVALUATE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    sub->step_idx++;
+                    if (sub->step_idx >= cfg->steps)
+                    {
+                        sub->sm = PMSM_ID_FLUX_RAMP_STOP;
+                        this->seq.clear(UINT32_MAX);
+                    }
+                    else
+                    {
+                        sub->sm = PMSM_ID_FLUX_RAMP_SPEED;
+                        this->seq.clear(UINT32_MAX);
+                    }
+                }
+                break;
+            case PMSM_ID_FLUX_RAMP_STOP:
+                if (this->vf_gen.current_freq_pu <= CtlScalar(0.005f))
+                {
+                    sub->sm = PMSM_ID_FLUX_CALCULATE;
+                    this->seq.clear(0);
+                }
+                break;
+            case PMSM_ID_FLUX_CALCULATE:
+                if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
+                {
+                    parameter_gt Z_base = this->identified_pu.V_base / this->identified_pu.I_base;
+                    parameter_gt L_base = Z_base / this->identified_pu.W_base;
+                    parameter_gt rs_pu = this->pmsm_param.Rs / Z_base;
+                    parameter_gt ld_pu = this->pmsm_param.Ld / L_base;
+                    parameter_gt lq_pu = this->pmsm_param.Lq / L_base;
+                    uint32_t depth = this->analyzer.depth;
+                    for (i = 0; i < cfg->steps && i < depth; i++)
+                    {
+                        parameter_gt ud = ((parameter_gt)(CtlScalar(
+                            control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->analyzer.mem, 0, i, depth))));
+                        parameter_gt uq = ((parameter_gt)(CtlScalar(
+                            control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->analyzer.mem, 1, i, depth))));
+                        parameter_gt id = ((parameter_gt)(CtlScalar(
+                            control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->analyzer.mem, 2, i, depth))));
+                        parameter_gt iq = ((parameter_gt)(CtlScalar(
+                            control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->analyzer.mem, 3, i, depth))));
+                        parameter_gt w = ((parameter_gt)(CtlScalar(
+                            control_math<CtlScalar>::ctl_mem_get_2d_soa(&this->analyzer.mem, 4, i, depth))));
+                        parameter_gt i_mag = CtlScalar(std::sqrt(CtlScalar((id * id) + (iq * iq))));
+                        parameter_gt ud_comp = 0.0f;
+                        parameter_gt uq_comp = 0.0f;
+                        if (i_mag > 0.001f)
+                        {
+                            ud_comp = this->sub_rs_dt.vcomp_mean * (id / i_mag);
+                            uq_comp = this->sub_rs_dt.vcomp_mean * (iq / i_mag);
+                        }
+                        parameter_gt ud_real = 0.5f * (ud - ud_comp);
+                        parameter_gt uq_real = 0.5f * (uq - uq_comp);
+                        parameter_gt ed = ud_real - (rs_pu * id) + (w * lq_pu * iq);
+                        parameter_gt eq = uq_real - (rs_pu * iq) - (w * ld_pu * id);
+                        parameter_gt e_mag = CtlScalar(std::sqrt(CtlScalar((ed * ed) + (eq * eq))));
+                        control_math<CtlScalar>::ctl_mem_set_2d_soa(&this->analyzer.mem, 5, i, depth, CtlScalar(e_mag));
+                    }
+                    parameter_gt flux_pu = 0.0f, intercept = 0.0f;
+                    fast_gt fit_ok = this->analyzer.dsa_fit_vs_dim(4, 5, 0, cfg->steps - 1, &flux_pu, &intercept);
+                    if (!fit_ok)
+                    {
+                        sub->sm = PMSM_ID_FLUX_FAULT;
+                        return;
+                    }
+                    parameter_gt flux_base = this->identified_pu.V_base / this->identified_pu.W_base;
+                    this->pmsm_param.flux_linkage = flux_pu * flux_base;
+                    this->identified_pu.Flux_base = CtlScalar(flux_base);
+                    if (this->pmsm_param.is_ipm)
+                    {
+                        parameter_gt delta_l = this->pmsm_param.Lq - this->pmsm_param.Ld;
+                        if (delta_l > 0.0001f)
+                        {
+                            this->pmsm_param.char_current = this->pmsm_param.flux_linkage / delta_l;
+                        }
+                    }
+                    else
+                    {
+                        this->pmsm_param.char_current = 9999.0f;
+                    }
+                    this->analyzer.wipe_memory();
+                    sub->sm = PMSM_ID_FLUX_COMPLETE;
+                    this->seq.clear(0);
+                }
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief High-frequency ISR step function for PMSM Offline Identification.
+         * @details Routes execution to the active sub-task's ISR, steps angle switcher, and executes FOC.
+         */
+        void step()
+        {
+            if (this->sm == PMSM_OFFLINE_ID_DISABLED || this->sm == PMSM_OFFLINE_ID_FAULT ||
+                this->sm == PMSM_OFFLINE_ID_READY || this->sm == PMSM_OFFLINE_ID_COMPLETE)
+            {
+                return;
+            }
+            switch (this->sm)
+            {
+            case PMSM_OFFLINE_ID_PREPARE:
+                break;
+            case PMSM_OFFLINE_ID_RS_DT:
+                this->step_oid_rs_dt_isr();
+                if (this->sub_rs_dt.sm == PMSM_ID_RSDT_FAULT)
+                    this->sm = PMSM_OFFLINE_ID_FAULT;
+                break;
+            case PMSM_OFFLINE_ID_LD_LQ:
+                this->step_oid_ldq_isr();
+                if (this->sub_ldq.sm == PMSM_ID_LDQ_FAULT)
+                    this->sm = PMSM_OFFLINE_ID_FAULT;
+                break;
+            case PMSM_OFFLINE_ID_FLUX:
+                this->step_oid_flux_isr();
+                if (this->sub_flux.sm == PMSM_ID_FLUX_FAULT)
+                    this->sm = PMSM_OFFLINE_ID_FAULT;
+                break;
+            case PMSM_OFFLINE_ID_MECH:
+                this->step_oid_mech_isr();
+                if (this->sub_mech.sm == PMSM_ID_MECH_FAULT)
+                    this->sm = PMSM_OFFLINE_ID_FAULT;
+                break;
+            default:
+                break;
+            }
+            this->angle_switcher.step();
+        }
+
+        /**
+         * @brief Background loop function for PMSM Offline Identification.
+         * @details Manages heavy calculations, timeout checking, and state transitions using the Move Next router.
+         */
+        void loop()
+        {
+            switch (this->sm)
+            {
+            case PMSM_OFFLINE_ID_DISABLED:
+            case PMSM_OFFLINE_ID_READY:
+            case PMSM_OFFLINE_ID_PREPARE:
+                break;
+            case PMSM_OFFLINE_ID_RS_DT:
+                this->loop_oid_rs_dt();
+                if (this->sub_rs_dt.sm == PMSM_ID_RSDT_COMPLETE)
+                {
+                    this->sm = this->oid_get_next_state(PMSM_OFFLINE_ID_RS_DT);
+                    this->oid_init_target_state();
+                }
+                break;
+            case PMSM_OFFLINE_ID_LD_LQ:
+                this->loop_oid_ldq();
+                if (this->sub_ldq.sm == PMSM_ID_LDQ_COMPLETE)
+                {
+                    this->sm = this->oid_get_next_state(PMSM_OFFLINE_ID_LD_LQ);
+                    this->oid_init_target_state();
+                }
+                break;
+            case PMSM_OFFLINE_ID_FLUX:
+                this->loop_oid_flux();
+                if (this->sub_flux.sm == PMSM_ID_FLUX_COMPLETE)
+                {
+                    this->sm = this->oid_get_next_state(PMSM_OFFLINE_ID_FLUX);
+                    this->oid_init_target_state();
+                }
+                break;
+            case PMSM_OFFLINE_ID_MECH:
+                this->loop_oid_mech();
+                if (this->sub_mech.sm == PMSM_ID_MECH_COMPLETE)
+                {
+                    this->sm = this->oid_get_next_state(PMSM_OFFLINE_ID_MECH);
+                    this->oid_init_target_state();
+                }
+                break;
+            case PMSM_OFFLINE_ID_COMPLETE:
+                ctl_id_disable_output(this);
+                break;
+            case PMSM_OFFLINE_ID_FAULT:
+                ctl_id_disable_output(this);
+                break;
+            default:
+                break;
+            }
+        }
+
+        /**
+         * @brief Initializes the complete PMSM Offline Identification Master State Machine.
+         * @param[in] init_cfg Pointer to the configuration "checkup form".
+         * @param[in] dsa_buffer Pointer to the memory pool for the DSA Scope.
+         * @param[in] dsa_capacity Total capacity of the DSA Scope memory buffer.
+         */
+        void init_sm(const ctl_pmsm_offline_id_init_t* init_cfg, ctrl_gt* dsa_buffer, uint32_t dsa_capacity)
+        {
+            this->cfg_basic = init_cfg->cfg_basic;
+            this->sub_rs_dt.cfg = init_cfg->cfg_rs_dt;
+            this->sub_ldq.cfg = init_cfg->cfg_ld_lq;
+            this->sub_flux.cfg = init_cfg->cfg_flux;
+            this->sub_mech.cfg = init_cfg->cfg_mech;
+            this->sub_encoder.cfg = init_cfg->cfg_encoder;
+            this->identified_pu.init(init_cfg->v_base,
+                init_cfg->i_base,
+                init_cfg->w_base,
+                (uint32_t)init_cfg->cfg_basic.pole_pairs);
+            this->vf_gen.init_const(20.0f,
+                20.0f,
+                init_cfg->w_base * 60.0f / 6.28f / init_cfg->cfg_basic.pole_pairs / 1000.0f,
+                init_cfg->cfg_basic.pole_pairs,
+                this->cfg_basic.isr_freq_hz);
+            this->vf_gen.clear_slope_f_pu();
+            this->angle_switcher.init(0.5f, this->cfg_basic.isr_freq_hz);
+            this->analyzer.init(dsa_buffer, dsa_capacity, this->cfg_basic.isr_freq_hz);
+            this->seq.clear(0);
+            this->sub_rs_dt.sm = PMSM_ID_RSDT_DISABLED;
+            this->sub_ldq.sm = PMSM_ID_LDQ_DISABLED;
+            this->sub_flux.sm = PMSM_ID_FLUX_DISABLED;
+            this->sub_mech.sm = PMSM_ID_MECH_DISABLED;
+            this->pmsm_param.Rs = 0.0f;
+            this->pmsm_param.Ld = 0.0f;
+            this->pmsm_param.Lq = 0.0f;
+            this->pmsm_param.flux_linkage = 0.0f;
+            this->pmsm_param.pole_pairs = (uint32_t)init_cfg->cfg_basic.pole_pairs;
+            this->pmsm_param.is_ipm = {};
+            this->pmsm_mech_param.J_total = 0.0f;
+            this->pmsm_mech_param.B_viscous = 0.0f;
+            this->enc = NULL;
+            this->sm = PMSM_OFFLINE_ID_READY;
+        }
+    };
 
     /**
      * @brief Angle source routing options for the offline identification context.
@@ -1176,127 +2570,6 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
          */
         PMSM_ID_CURRENT_CLOSELOOP = 1
     } pmsm_id_foc_state_e;
-
-    /**
-     * @brief Sets a fixed electrical angle for static tests (Rs, DT, Ld/Lq).
-     * @note Automatically routes the FOC angle to the static source.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     * @param[in] angle_pu The fixed electrical angle in per-unit [0.0, 1.0).
-     */
-    static inline void ctl_id_set_static_angle(ctl_pmsm_offline_id_t* ctx, ctrl_gt angle_pu)
-    {
-        ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_STATIC);
-        ctx->static_angle.elec_position = angle_pu;
-    }
-
-    /**
-     * @brief Sets the target speed for the V/F slope generator.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     * @param[in] target_speed_pu The target electrical speed in PU.
-     */
-    static inline void ctl_id_set_vf_target_speed(ctl_pmsm_offline_id_t* ctx, ctrl_gt target_speed_pu)
-    {
-        ctx->vf_gen.target_freq_pu = target_speed_pu;
-    }
-
-    /**
-     * @brief Helper function to navigate to the next enabled state based on configuration.
-     * @param[in] ctx Pointer to the master offline ID context.
-     * @param[in] current_state The state that just finished executing.
-     * @return pmsm_offline_id_sm_t The next state to transition to.
-     */
-    static inline pmsm_offline_id_sm_t ctl_oid_get_next_state(ctl_pmsm_offline_id_t* ctx,
-        pmsm_offline_id_sm_t current_state)
-    {
-        switch (current_state)
-        {
-        case PMSM_OFFLINE_ID_READY:
-            if (ctx->cfg_basic.flag_enable_prepare)
-                return PMSM_OFFLINE_ID_PREPARE;
-        case PMSM_OFFLINE_ID_PREPARE:
-            if (ctx->cfg_basic.flag_enable_encoder_calibration && !ctx->cfg_basic.is_sensorless)
-                return PMSM_OFFLINE_ID_ENCODER_CALIB;
-        case PMSM_OFFLINE_ID_ENCODER_CALIB:
-            if (ctx->cfg_basic.flag_enable_rs_dt)
-                return PMSM_OFFLINE_ID_RS_DT;
-        case PMSM_OFFLINE_ID_RS_DT:
-            if (ctx->cfg_basic.flag_enable_ldq)
-                return PMSM_OFFLINE_ID_LD_LQ;
-        case PMSM_OFFLINE_ID_LD_LQ:
-            if (ctx->cfg_basic.flag_enable_flux)
-                return PMSM_OFFLINE_ID_FLUX;
-        case PMSM_OFFLINE_ID_FLUX:
-            if (ctx->cfg_basic.flag_enable_mech_id)
-                return PMSM_OFFLINE_ID_MECH;
-        case PMSM_OFFLINE_ID_MECH:
-            return PMSM_OFFLINE_ID_COMPLETE;
-        default:
-            return PMSM_OFFLINE_ID_COMPLETE;
-        }
-    }
-
-    /**
-     * @brief Helper function to initialize the target state sub-machines.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_oid_init_target_state(ctl_pmsm_offline_id_t* ctx)
-    {
-        switch (ctx->sm)
-        {
-        case PMSM_OFFLINE_ID_PREPARE:
-            break;
-        case PMSM_OFFLINE_ID_ENCODER_CALIB:
-            ctl_init_oid_encoder(ctx);
-            break;
-        case PMSM_OFFLINE_ID_RS_DT:
-            ctl_init_oid_rs_dt(ctx);
-            break;
-        case PMSM_OFFLINE_ID_LD_LQ:
-            ctl_init_oid_ldq(ctx);
-            break;
-        case PMSM_OFFLINE_ID_FLUX:
-            ctl_init_oid_flux(ctx);
-            break;
-        case PMSM_OFFLINE_ID_MECH:
-            ctl_init_oid_mech(ctx);
-            break;
-        default:
-            break;
-        }
-    }
-
-    /**
-     * @brief Enables the Offline Identification process.
-     * @details Commands the state machine to transition from READY to the first
-     * active test stage (PREPARE or otherwise). If the system is not in READY, this is ignored.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_enable_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
-    {
-        if (ctx->sm == PMSM_OFFLINE_ID_READY)
-        {
-            ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_READY);
-            ctl_oid_init_target_state(ctx);
-        }
-    }
-
-    /**
-     * @brief Clears the operational state and faults of the Offline Identification module.
-     * @details Safely stops the motor, wipes the data analyzer memory, resets protection faults,
-     * clears FOC internal integrals, and puts the state machine back into the READY state.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_clear_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
-    {
-        dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-        vf_generator<CtlScalar>::ctl_clear_slope_f_pu(&ctx->vf_gen);
-        ctx->sub_rs_dt.sm = PMSM_ID_RSDT_DISABLED;
-        ctx->sub_ldq.sm = PMSM_ID_LDQ_DISABLED;
-        ctx->sub_flux.sm = PMSM_ID_FLUX_DISABLED;
-        ctx->sub_encoder.sm = PMSM_ID_ENCODER_DISABLED;
-        ctx->sub_mech.sm = PMSM_ID_MECH_DISABLED;
-        ctx->sm = PMSM_OFFLINE_ID_READY;
-    }
 
     /**
      * @brief Convert a time interval into whole interrupt ticks.
@@ -1340,260 +2613,11 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
      */
     static inline ctrl_gt ctl_oid_wrap_delta_ctrl(ctrl_gt delta)
     {
-        if (delta > ((ctrl_gt)((CtlScalar)(0.5))))
-            delta -= ((ctrl_gt)((CtlScalar)(1.0)));
-        else if (delta < -((ctrl_gt)((CtlScalar)(0.5))))
-            delta += ((ctrl_gt)((CtlScalar)(1.0)));
+        if (delta > CtlScalar(0.5))
+            delta -= CtlScalar(1.0);
+        else if (delta < -CtlScalar(0.5))
+            delta += CtlScalar(1.0);
         return delta;
-    }
-
-    /**
-     * @brief Oid encoder fault.
-     * @param[in,out] ctx PMSM offline id instance.
-     * @param[in] fault Fault.
-     */
-    static inline void ctl_oid_encoder_fault(ctl_pmsm_offline_id_t* ctx, pmsm_offline_id_encoder_fault_t fault)
-    {
-        ctx->sub_encoder.fault = fault;
-        ctx->sub_encoder.sm = PMSM_ID_ENCODER_FAULT;
-        ctl_id_disable_output(ctx);
-        ctl_id_set_pwm_output(ctx, 0);
-    }
-
-    /**
-     * @brief Initialize the encoder identification state for the offline motor identification sequence.
-     * @param[out] ctx PMSM offline id instance.
-     */
-    static inline void ctl_init_oid_encoder(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_encoder_t* sub = &ctx->sub_encoder;
-        uint32_t i;
-        sub->sm = PMSM_ID_ENCODER_INIT;
-        sub->fault = PMSM_ID_ENCODER_FAULT_NONE;
-        sub->cycle_count = 0U;
-        sub->sweep_tick = 0U;
-        sub->cycle_ready = 0;
-        sub->identified_pole_pairs = 0U;
-        sub->encoder_offset_pu = 0.0f;
-        sub->cycle_net_motion_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        sub->command_angle_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        sub->align_current_pu_ctrl = ((ctrl_gt)((CtlScalar)((parameter_gt)(sub->cfg.align_current_pu))));
-        sub->max_sample_jump_pu_ctrl = ((ctrl_gt)((CtlScalar)((parameter_gt)(sub->cfg.max_sample_jump_pu))));
-        sub->sweep_step_pu =
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(sub->cfg.sweep_elec_hz / ctx->cfg_basic.isr_freq_hz))));
-        for (i = 0U; i < (32U); ++i)
-            sub->cycle_motion_pu[i] = 0.0f;
-        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0U);
-    }
-
-    /**
-     * @brief Advance the oid encoder isr once per update.
-     * @param[in,out] ctx PMSM offline id instance.
-     */
-    static inline void ctl_step_oid_encoder_isr(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_encoder_t* sub = &ctx->sub_encoder;
-        ctrl_gt current_position;
-        ctrl_gt delta;
-        (void)state_sequencer<CtlScalar>::ctl_step_state_seq(&ctx->seq);
-        if (sub->sm == PMSM_ID_ENCODER_DISABLED || sub->sm == PMSM_ID_ENCODER_INIT ||
-            sub->sm == PMSM_ID_ENCODER_CALCULATE || sub->sm == PMSM_ID_ENCODER_COMPLETE ||
-            sub->sm == PMSM_ID_ENCODER_FAULT || ctx->enc == NULL)
-            return;
-        current_position = motor_universal_interface<CtlScalar>::ctl_get_encoder_position(ctx->enc);
-        delta = ctl_oid_wrap_delta_ctrl(current_position - sub->last_position_pu);
-        sub->last_position_pu = current_position;
-        if (control_math<CtlScalar>::abs_static_inline(delta) > sub->max_sample_jump_pu_ctrl)
-        {
-            ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_RANDOM_JUMP);
-            return;
-        }
-        if (sub->sm == PMSM_ID_ENCODER_NOISE_CHECK)
-        {
-            ctrl_gt unwrapped = sub->cycle_net_motion_pu + delta;
-            sub->cycle_net_motion_pu = unwrapped;
-            if (unwrapped < sub->stationary_min_pu)
-                sub->stationary_min_pu = unwrapped;
-            if (unwrapped > sub->stationary_max_pu)
-                sub->stationary_max_pu = unwrapped;
-            return;
-        }
-        if (sub->sm == PMSM_ID_ENCODER_ALIGN_ZERO || sub->sm == PMSM_ID_ENCODER_ANCHOR_SETTLE)
-        {
-            ctl_id_set_static_angle(ctx, ((ctrl_gt)((CtlScalar)(0.0))));
-            ctl_id_apply_dc_current(ctx, sub->align_current_pu_ctrl, ((ctrl_gt)((CtlScalar)(0.0))));
-            if (sub->sm == PMSM_ID_ENCODER_ANCHOR_SETTLE)
-                sub->cycle_net_motion_pu += delta;
-            return;
-        }
-        if (sub->sm == PMSM_ID_ENCODER_SWEEP)
-        {
-            ctrl_gt command = sub->command_angle_pu;
-            sub->cycle_net_motion_pu += delta;
-            if (!sub->cycle_ready)
-            {
-                command += sub->sweep_step_pu;
-                sub->sweep_tick++;
-                if (command >= ((ctrl_gt)((CtlScalar)(1.0))))
-                {
-                    command = ((ctrl_gt)((CtlScalar)(0.0)));
-                    sub->cycle_ready = 1;
-                }
-                else if (sub->sweep_tick >= sub->sweep_timeout_ticks)
-                {
-                    ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_TIMEOUT);
-                    return;
-                }
-                sub->command_angle_pu = command;
-            }
-            ctl_id_set_static_angle(ctx, sub->command_angle_pu);
-            ctl_id_apply_dc_current(ctx, sub->align_current_pu_ctrl, ((ctrl_gt)((CtlScalar)(0.0))));
-        }
-    }
-
-    /**
-     * @brief Loop oid encoder.
-     * @param[in,out] ctx PMSM offline id instance.
-     */
-    static inline void ctl_loop_oid_encoder(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_encoder_t* sub = &ctx->sub_encoder;
-        pmsm_oid_cfg_encoder_t* cfg = &sub->cfg;
-        ctl_state_seq_e phase = state_sequencer<CtlScalar>::ctl_loop_state_seq(&ctx->seq);
-        parameter_gt current_position =
-            (ctx->enc != NULL)
-                ? ((parameter_gt)((
-                      CtlScalar)(motor_universal_interface<CtlScalar>::ctl_get_encoder_position(ctx->enc))))
-                : 0.0f;
-        switch (sub->sm)
-        {
-        case PMSM_ID_ENCODER_INIT:
-            if (phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                if (ctx->enc == NULL || ctx->cfg_basic.is_sensorless || cfg->align_current_pu <= 0.0f ||
-                    cfg->sweep_elec_hz <= 0.0f || cfg->max_sample_jump_pu <= 0.0f || cfg->max_pole_pairs == 0U ||
-                    cfg->max_pole_pairs >= (32U))
-                {
-                    ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_INVALID_CONFIG);
-                    break;
-                }
-                sub->noise_ticks = ((uint32_t)((cfg->noise_check_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->align_ticks = ((uint32_t)((cfg->align_settle_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->anchor_ticks = ((uint32_t)((cfg->anchor_settle_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->sweep_timeout_ticks = (uint32_t)(2.0f * ctx->cfg_basic.isr_freq_hz / cfg->sweep_elec_hz) + 1U;
-                sub->last_position_pu = ((ctrl_gt)((CtlScalar)(current_position)));
-                sub->cycle_net_motion_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->stationary_min_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->stationary_max_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                ctl_id_disable_output(ctx);
-                ctl_id_set_pwm_output(ctx, 0);
-                sub->sm = PMSM_ID_ENCODER_NOISE_CHECK;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->noise_ticks);
-            }
-            break;
-        case PMSM_ID_ENCODER_NOISE_CHECK:
-            if (phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                parameter_gt span = ((parameter_gt)((CtlScalar)(sub->stationary_max_pu - sub->stationary_min_pu)));
-                if (span > cfg->max_stationary_span_pu)
-                {
-                    ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_RANDOM_JUMP);
-                    break;
-                }
-                ctl_id_set_pwm_output(ctx, 1);
-                ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
-                ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_STATIC);
-                ctl_id_set_static_angle(ctx, ((ctrl_gt)((CtlScalar)(0.0))));
-                sub->last_position_pu = ((ctrl_gt)((CtlScalar)(current_position)));
-                sub->sm = PMSM_ID_ENCODER_ALIGN_ZERO;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->align_ticks);
-            }
-            break;
-        case PMSM_ID_ENCODER_ALIGN_ZERO:
-            if (phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                sub->first_anchor_pu = ((ctrl_gt)((CtlScalar)(current_position)));
-                sub->encoder_offset_pu = current_position;
-                sub->last_position_pu = ((ctrl_gt)((CtlScalar)(current_position)));
-                sub->cycle_net_motion_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->command_angle_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sweep_tick = 0U;
-                sub->cycle_ready = 0;
-                sub->sm = PMSM_ID_ENCODER_SWEEP;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
-            }
-            break;
-        case PMSM_ID_ENCODER_SWEEP:
-            if (sub->cycle_ready)
-            {
-                sub->sm = PMSM_ID_ENCODER_ANCHOR_SETTLE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->anchor_ticks);
-            }
-            break;
-        case PMSM_ID_ENCODER_ANCHOR_SETTLE:
-            if (phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                parameter_gt motion = ((parameter_gt)((CtlScalar)(sub->cycle_net_motion_pu)));
-                parameter_gt return_error = ctl_oid_abs(
-                    ctl_oid_wrap_delta(current_position - ((parameter_gt)((CtlScalar)(sub->first_anchor_pu)))));
-                if (ctl_oid_abs(motion) < cfg->min_cycle_motion_pu)
-                {
-                    ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_NO_MOTION);
-                    break;
-                }
-                sub->cycle_motion_pu[sub->cycle_count] = motion;
-                sub->cycle_count++;
-                if (return_error <= cfg->zero_return_tolerance_pu)
-                {
-                    sub->sm = PMSM_ID_ENCODER_CALCULATE;
-                    state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0U);
-                }
-                else if (sub->cycle_count >= cfg->max_pole_pairs)
-                {
-                    ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_ZERO_RETURN);
-                }
-                else
-                {
-                    sub->last_position_pu = ((ctrl_gt)((CtlScalar)(current_position)));
-                    sub->cycle_net_motion_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                    sub->command_angle_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                    sub->sweep_tick = 0U;
-                    sub->cycle_ready = 0;
-                    sub->sm = PMSM_ID_ENCODER_SWEEP;
-                    state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
-                }
-            }
-            break;
-        case PMSM_ID_ENCODER_CALCULATE:
-            if (phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                parameter_gt mean = 0.0f;
-                uint32_t i;
-                for (i = 0U; i < sub->cycle_count; ++i)
-                    mean += sub->cycle_motion_pu[i];
-                mean /= (parameter_gt)sub->cycle_count;
-                for (i = 0U; i < sub->cycle_count; ++i)
-                {
-                    if (ctl_oid_abs(sub->cycle_motion_pu[i] - mean) > cfg->max_cycle_deviation_pu)
-                    {
-                        ctl_oid_encoder_fault(ctx, PMSM_ID_ENCODER_FAULT_NONUNIFORM);
-                        return;
-                    }
-                }
-                sub->identified_pole_pairs = (uint16_t)sub->cycle_count;
-                ctx->cfg_basic.pole_pairs = (parameter_gt)sub->identified_pole_pairs;
-                ctx->pmsm_param.pole_pairs = sub->identified_pole_pairs;
-                ctl_id_commit_encoder_calibration(ctx,
-                    sub->identified_pole_pairs,
-                    ((ctrl_gt)((CtlScalar)(sub->encoder_offset_pu))));
-                ctl_id_disable_output(ctx);
-                sub->sm = PMSM_ID_ENCODER_COMPLETE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0U);
-            }
-            break;
-        default:
-            break;
-        }
     }
 
     /**
@@ -1629,17 +2653,15 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
         n = end_idx - start_idx;
         if (n < min_samples)
             return 0;
-        w_initial =
-            ((parameter_gt)((
-                CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, 0U, start_idx, scope->depth)))) *
-            mech_speed_base;
+        w_initial = ((parameter_gt)(CtlScalar(
+                        control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, 0U, start_idx, scope->depth)))) *
+                    mech_speed_base;
         w_prev = w_initial;
         for (i = start_idx + 1U; i <= end_idx; ++i)
         {
-            parameter_gt wm =
-                ((parameter_gt)((
-                    CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, 0U, i, scope->depth)))) *
-                mech_speed_base;
+            parameter_gt wm = ((parameter_gt)(CtlScalar(
+                                  control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, 0U, i, scope->depth)))) *
+                              mech_speed_base;
             parameter_gt time = (parameter_gt)(i - start_idx) * dt;
             parameter_gt y = wm - w_initial;
             integral_w += 0.5f * (w_prev + wm) * dt;
@@ -1653,9 +2675,9 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
         }
         {
             parameter_gt determinant = sum_ii * sum_tt - sum_it * sum_it;
-            parameter_gt mean_y = sum_y / (parameter_gt)n;
+            parameter_gt mean_y = sum_y / CtlScalar(n);
             parameter_gt sse = 0.0f, sst = 0.0f;
-            if (ctl_oid_abs(determinant) < ((parameter_gt)(1.0e-12)))
+            if (ctl_oid_abs(determinant) < CtlScalar(1.0e-12))
                 return 0;
             *slope = (sum_iy * sum_tt - sum_it * sum_ty) / determinant;
             *intercept = (sum_ii * sum_ty - sum_it * sum_iy) / determinant;
@@ -1663,10 +2685,9 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
             w_prev = w_initial;
             for (i = start_idx + 1U; i <= end_idx; ++i)
             {
-                parameter_gt wm =
-                    ((parameter_gt)((
-                        CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, 0U, i, scope->depth)))) *
-                    mech_speed_base;
+                parameter_gt wm = ((parameter_gt)(CtlScalar(
+                                      control_math<CtlScalar>::ctl_mem_get_2d_soa(&scope->mem, 0U, i, scope->depth)))) *
+                                  mech_speed_base;
                 parameter_gt time = (parameter_gt)(i - start_idx) * dt;
                 parameter_gt y = wm - w_initial;
                 parameter_gt residual;
@@ -1676,1099 +2697,11 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
                 sst += (y - mean_y) * (y - mean_y);
                 w_prev = wm;
             }
-            if (sst <= ((parameter_gt)(1.0e-12)))
+            if (sst <= CtlScalar(1.0e-12))
                 return 0;
             *r2 = 1.0f - sse / sst;
         }
         return 1;
-    }
-
-    /**
-     * @brief Initializes the Mechanical Parameters identification sub-task.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_init_oid_mech(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_mech_t* sub = &ctx->sub_mech;
-        sub->sm = PMSM_ID_MECH_INIT;
-        sub->elapsed_ticks = 0U;
-        sub->load_torque_Nm = 0.0f;
-        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0U);
-    }
-
-    /**
-     * @brief ISR step function for Mechanical Parameters identification.
-     * @details Highly optimized state machine managing V/F start, closed-loop handover,
-     * localized speed control, and dual-curve high-speed recording via DSA Scope.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_step_oid_mech_isr(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_mech_t* sub = &ctx->sub_mech;
-        if (sub->sm == PMSM_ID_MECH_DISABLED || sub->sm == PMSM_ID_MECH_INIT || sub->sm == PMSM_ID_MECH_CALCULATE ||
-            sub->sm == PMSM_ID_MECH_COMPLETE || sub->sm == PMSM_ID_MECH_FAULT)
-            return;
-        sub->elapsed_ticks++;
-        if (sub->elapsed_ticks >= sub->timeout_ticks)
-        {
-            sub->sm = PMSM_ID_MECH_FAULT;
-            ctl_id_disable_output(ctx);
-            ctl_id_set_pwm_output(ctx, 0);
-            return;
-        }
-        if (sub->sm == PMSM_ID_MECH_ACCEL_TO_WINDOW || sub->sm == PMSM_ID_MECH_ACCEL_RECORD ||
-            sub->sm == PMSM_ID_MECH_ACCEL_TO_PWM_OFF)
-            ctl_id_apply_dc_current(ctx, ((ctrl_gt)((CtlScalar)(0.0))), ((ctrl_gt)((CtlScalar)(sub->cfg.accel_iq_pu))));
-        if (sub->sm == PMSM_ID_MECH_ACCEL_RECORD || sub->sm == PMSM_ID_MECH_COAST_RECORD)
-            dsa_scope<CtlScalar>::ctl_step_dsa_scope_2ch(&ctx->analyzer,
-                ctl_id_get_speed(ctx),
-                ctl_id_get_idq(ctx, control_math<CtlScalar>::phase_q));
-    }
-
-    /**
-     * @brief Background loop function for Mechanical Parameters identification.
-     * @details Safely executes pre-calculations and dual-curve linear regressions.
-     * MUST be called from a low-priority task or main loop.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_loop_oid_mech(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_mech_t* sub = &ctx->sub_mech;
-        pmsm_oid_cfg_mech_t* cfg = &sub->cfg;
-        parameter_gt speed = ((parameter_gt)((CtlScalar)(ctl_id_get_speed(ctx))));
-        parameter_gt low = cfg->target_speed_pu * cfg->fit_low_ratio;
-        parameter_gt high = cfg->target_speed_pu * cfg->fit_high_ratio;
-        parameter_gt pwm_off = cfg->target_speed_pu * cfg->pwm_off_ratio;
-        switch (sub->sm)
-        {
-        case PMSM_ID_MECH_INIT:
-            if (ctx->enc == NULL || ctx->cfg_basic.is_sensorless || cfg->target_speed_pu <= 0.0f ||
-                cfg->accel_iq_pu <= 0.0f || cfg->fit_low_ratio <= 0.0f || cfg->fit_low_ratio >= cfg->fit_high_ratio ||
-                cfg->fit_high_ratio >= cfg->pwm_off_ratio || cfg->pwm_off_ratio > 1.0f ||
-                ctx->pmsm_param.flux_linkage <= 0.0f)
-            {
-                sub->sm = PMSM_ID_MECH_FAULT;
-                break;
-            }
-            sub->timeout_ticks = ((uint32_t)((cfg->max_test_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-            sub->elapsed_ticks = 0U;
-            dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-            dsa_scope<CtlScalar>::ctl_config_dsa_scope(&ctx->analyzer,
-                2U,
-                dsa_scope<CtlScalar>::ctl_dsa_calc_min_divider(ctx->analyzer.mem.capacity,
-                    2U,
-                    cfg->record_time_s,
-                    ctx->cfg_basic.isr_freq_hz));
-            ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_REAL_ENC);
-            ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
-            ctl_id_set_pwm_output(ctx, 1);
-            ctl_id_apply_dc_current(ctx,
-                ((ctrl_gt)((CtlScalar)(0.0))),
-                ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->accel_iq_pu)))));
-            sub->sm = PMSM_ID_MECH_ACCEL_TO_WINDOW;
-            break;
-        case PMSM_ID_MECH_ACCEL_TO_WINDOW:
-            if (speed >= low)
-            {
-                sub->da_idx_accel_start = ctx->analyzer.current_idx;
-                sub->sm = PMSM_ID_MECH_ACCEL_RECORD;
-            }
-            break;
-        case PMSM_ID_MECH_ACCEL_RECORD:
-            if (ctx->analyzer.current_idx >= ctx->analyzer.depth)
-                sub->sm = PMSM_ID_MECH_FAULT;
-            else if (speed >= high)
-            {
-                sub->da_idx_accel_end = (ctx->analyzer.current_idx > 0U) ? ctx->analyzer.current_idx - 1U : 0U;
-                sub->sm = PMSM_ID_MECH_ACCEL_TO_PWM_OFF;
-            }
-            break;
-        case PMSM_ID_MECH_ACCEL_TO_PWM_OFF:
-            if (speed >= pwm_off)
-            {
-                ctl_id_disable_output(ctx);
-                ctl_id_set_pwm_output(ctx, 0);
-                sub->sm = PMSM_ID_MECH_COAST_TO_WINDOW;
-            }
-            break;
-        case PMSM_ID_MECH_COAST_TO_WINDOW:
-            if (speed <= high)
-            {
-                sub->da_idx_decel_start = ctx->analyzer.current_idx;
-                sub->sm = PMSM_ID_MECH_COAST_RECORD;
-            }
-            break;
-        case PMSM_ID_MECH_COAST_RECORD:
-            if (ctx->analyzer.current_idx >= ctx->analyzer.depth)
-                sub->sm = PMSM_ID_MECH_FAULT;
-            else if (speed <= low)
-            {
-                sub->da_idx_decel_end = (ctx->analyzer.current_idx > 0U) ? ctx->analyzer.current_idx - 1U : 0U;
-                sub->sm = PMSM_ID_MECH_CALCULATE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0U);
-            }
-            break;
-        case PMSM_ID_MECH_CALCULATE: {
-            parameter_gt mech_speed_base =
-                ((parameter_gt)((CtlScalar)(ctx->identified_pu.W_base))) / (parameter_gt)ctx->pmsm_param.pole_pairs;
-            parameter_gt iq_sum = 0.0f;
-            parameter_gt iq_count;
-            parameter_gt torque;
-            parameter_gt common_slope;
-            parameter_gt intercept_delta;
-            uint32_t i;
-            fast_gt accel_ok = ctl_oid_fit_alpha_vs_speed(&ctx->analyzer,
-                sub->da_idx_accel_start,
-                sub->da_idx_accel_end,
-                mech_speed_base,
-                cfg->min_fit_samples,
-                &sub->accel_slope,
-                &sub->accel_intercept,
-                &sub->accel_r2);
-            fast_gt coast_ok = ctl_oid_fit_alpha_vs_speed(&ctx->analyzer,
-                sub->da_idx_decel_start,
-                sub->da_idx_decel_end,
-                mech_speed_base,
-                cfg->min_fit_samples,
-                &sub->coast_slope,
-                &sub->coast_intercept,
-                &sub->coast_r2);
-            if (!accel_ok || !coast_ok || sub->accel_r2 < cfg->min_fit_r2 || sub->coast_r2 < cfg->min_fit_r2)
-            {
-                sub->sm = PMSM_ID_MECH_FAULT;
-                break;
-            }
-            for (i = sub->da_idx_accel_start; i <= sub->da_idx_accel_end; ++i)
-                iq_sum += ((parameter_gt)((CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&ctx->analyzer.mem,
-                    1U,
-                    i,
-                    ctx->analyzer.depth))));
-            iq_count = (parameter_gt)(sub->da_idx_accel_end - sub->da_idx_accel_start + 1U);
-            sub->average_accel_iq_pu = iq_sum / iq_count;
-            torque = 1.5f * (parameter_gt)ctx->pmsm_param.pole_pairs * ctx->pmsm_param.flux_linkage *
-                     sub->average_accel_iq_pu * ((parameter_gt)((CtlScalar)(ctx->identified_pu.I_base)));
-            intercept_delta = sub->accel_intercept - sub->coast_intercept;
-            common_slope = 0.5f * (sub->accel_slope + sub->coast_slope);
-            if (torque <= 0.0f || intercept_delta <= ((parameter_gt)(1.0e-12)) || common_slope >= 0.0f)
-            {
-                sub->sm = PMSM_ID_MECH_FAULT;
-                break;
-            }
-            ctx->pmsm_mech_param.J_total = torque / intercept_delta;
-            ctx->pmsm_mech_param.B_viscous = -common_slope * ctx->pmsm_mech_param.J_total;
-            ctx->pmsm_mech_param.tau_m = ctx->pmsm_mech_param.J_total / ctx->pmsm_mech_param.B_viscous;
-            sub->load_torque_Nm = -sub->coast_intercept * ctx->pmsm_mech_param.J_total;
-            dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-            sub->sm = PMSM_ID_MECH_COMPLETE;
-            break;
-        }
-        case PMSM_ID_MECH_FAULT:
-            ctl_id_disable_output(ctx);
-            ctl_id_set_pwm_output(ctx, 0);
-            break;
-        default:
-            break;
-        }
-    }
-
-    /**
-     * @brief Initializes the Rs & DT identification sub-task.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_init_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
-    {
-        ctx->sub_rs_dt.sm = PMSM_ID_RSDT_INIT;
-        ctx->sub_rs_dt.angle_idx = 0;
-        ctx->sub_rs_dt.step_idx = 0;
-        ctx->sub_rs_dt.angle_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctx->sub_rs_dt.current_ref_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-    }
-
-    /**
-     * @brief ISR step function for Rs & DT identification.
-     * @details Executes step-current injection. Leverages DSA Scope to safely log U-I data.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_step_oid_rs_dt_isr(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_rs_dt_t* sub = &ctx->sub_rs_dt;
-        pmsm_oid_cfg_rs_dt_t* cfg = &sub->cfg;
-        ctl_state_seq_e seq_phase = state_sequencer<CtlScalar>::ctl_step_state_seq(&ctx->seq);
-        ctrl_gt udc_pu;
-        switch (sub->sm)
-        {
-        case PMSM_ID_RSDT_DISABLED:
-        case PMSM_ID_RSDT_INIT:
-        case PMSM_ID_RSDT_STEP_EVALUATE:
-        case PMSM_ID_RSDT_CALCULATE:
-        case PMSM_ID_RSDT_COMPLETE:
-        case PMSM_ID_RSDT_FAULT:
-            break;
-        case PMSM_ID_RSDT_ALIGN_SETTLE:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                if (sub->angle_idx < 6)
-                {
-                    sub->angle_pu = sub->angle_pu_array[sub->angle_idx];
-                }
-                ctl_id_set_static_angle(ctx, sub->angle_pu);
-                ctl_id_apply_dc_current(ctx, cfg->max_current_pu, ((ctrl_gt)((CtlScalar)(0.0))));
-                break;
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP:
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        case PMSM_ID_RSDT_STEP_DELAY:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                sub->current_ref_pu += sub->step_size_pu;
-                ctl_id_apply_dc_current(ctx, sub->current_ref_pu, ((ctrl_gt)((CtlScalar)(0.0))));
-                break;
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP:
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        case PMSM_ID_RSDT_MEASURE:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                sub->sum_u = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sum_i = ((ctrl_gt)((CtlScalar)(0.0)));
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP:
-                udc_pu = ctl_id_get_udc(ctx);
-                sub->sum_u +=
-                    control_math<CtlScalar>::scalar_mul((ctl_id_get_vdq(ctx, control_math<CtlScalar>::phase_d)),
-                        (udc_pu));
-                sub->sum_i += ctl_id_get_idq(ctx, control_math<CtlScalar>::phase_d);
-                break;
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        }
-    }
-
-    /**
-     * @brief Background loop function for Rs & DT identification.
-     * @details Executes setup configurations and invokes the DSA Scope for linear regression.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_loop_oid_rs_dt(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_rs_dt_t* sub = &ctx->sub_rs_dt;
-        pmsm_oid_cfg_rs_dt_t* cfg = &sub->cfg;
-        uint16_t i;
-        if (sub->sm == PMSM_ID_RSDT_CALCULATE || sub->sm == PMSM_ID_RSDT_COMPLETE || sub->sm == PMSM_ID_RSDT_FAULT)
-        {
-            ctl_id_disable_output(ctx);
-        }
-        ctl_state_seq_e loop_phase = state_sequencer<CtlScalar>::ctl_loop_state_seq(&ctx->seq);
-        switch (sub->sm)
-        {
-        case PMSM_ID_RSDT_INIT:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                sub->align_ticks = ((uint32_t)((cfg->align_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->measure_delay_ticks = ((uint32_t)((cfg->measure_delay_s) * (ctx->cfg_basic.isr_freq_hz)));
-                if (cfg->measure_points > 0)
-                    sub->inv_measure_points = control_math<CtlScalar>::scalar_div((((ctrl_gt)((CtlScalar)(1.0)))),
-                        (((ctrl_gt)((CtlScalar)((CtlScalar)cfg->measure_points)))));
-                else
-                    sub->inv_measure_points = ((ctrl_gt)((CtlScalar)(1.0)));
-                if (cfg->steps > 1)
-                    sub->step_size_pu =
-                        control_math<CtlScalar>::scalar_div(((cfg->max_current_pu - cfg->min_current_pu)),
-                            (((ctrl_gt)((CtlScalar)((CtlScalar)(cfg->steps - 1))))));
-                else
-                    sub->step_size_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                for (i = 0; i < 6; i++)
-                {
-                    sub->angle_pu_array[i] = ((ctrl_gt)((CtlScalar)((CtlScalar)i * 0.1666667f)));
-                }
-                sub->current_ref_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->min_current_pu)))) - sub->step_size_pu;
-                ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_STATIC);
-                ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
-                dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-                dsa_scope<CtlScalar>::ctl_config_dsa_scope(&ctx->analyzer, 2, 1);
-                sub->sm = PMSM_ID_RSDT_ALIGN_SETTLE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->align_ticks);
-            }
-            break;
-        case PMSM_ID_RSDT_ALIGN_SETTLE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                sub->sm = PMSM_ID_RSDT_STEP_DELAY;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->measure_delay_ticks);
-            }
-            break;
-        case PMSM_ID_RSDT_STEP_DELAY:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                sub->sm = PMSM_ID_RSDT_MEASURE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, cfg->measure_points);
-            }
-            break;
-        case PMSM_ID_RSDT_MEASURE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                ctrl_gt avg_u = control_math<CtlScalar>::scalar_mul((sub->sum_u), (sub->inv_measure_points));
-                ctrl_gt avg_i = control_math<CtlScalar>::scalar_mul((sub->sum_i), (sub->inv_measure_points));
-                dsa_scope<CtlScalar>::ctl_step_dsa_scope_2ch(&ctx->analyzer, avg_i, avg_u);
-                sub->sm = PMSM_ID_RSDT_STEP_EVALUATE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        case PMSM_ID_RSDT_STEP_EVALUATE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                sub->step_idx++;
-                if (sub->step_idx >= cfg->steps)
-                {
-                    sub->step_idx = 0;
-                    sub->angle_idx++;
-                    if (sub->angle_idx >= 6)
-                    {
-                        sub->sm = PMSM_ID_RSDT_CALCULATE;
-                        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-                    }
-                    else
-                    {
-                        sub->current_ref_pu =
-                            ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->min_current_pu)))) - sub->step_size_pu;
-                        sub->sm = PMSM_ID_RSDT_ALIGN_SETTLE;
-                        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->align_ticks);
-                    }
-                }
-                else
-                {
-                    sub->sm = PMSM_ID_RSDT_STEP_DELAY;
-                    state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->measure_delay_ticks);
-                }
-            }
-            break;
-        case PMSM_ID_RSDT_CALCULATE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                parameter_gt rs_sum = 0.0f, vcomp_sum = 0.0f;
-                for (i = 0; i < 6; i++)
-                {
-                    uint32_t start_idx = i * cfg->steps;
-                    uint32_t end_idx = start_idx + cfg->steps - 1;
-                    parameter_gt slope = 0.0f, intercept = 0.0f;
-                    fast_gt fit_ok = dsa_scope<CtlScalar>::ctl_dsa_fit_vs_dim(&ctx->analyzer,
-                        0,
-                        1,
-                        start_idx,
-                        end_idx,
-                        &slope,
-                        &intercept);
-                    if (fit_ok)
-                    {
-                        sub->rs_array[i] = slope;
-                        sub->vcomp_array[i] = intercept;
-                    }
-                    else
-                    {
-                        sub->sm = PMSM_ID_RSDT_FAULT;
-                        return;
-                    }
-                    rs_sum += sub->rs_array[i];
-                    vcomp_sum += sub->vcomp_array[i];
-                }
-                sub->rs_mean = rs_sum / 6.0f;
-                sub->vcomp_mean = vcomp_sum / 6.0f;
-                parameter_gt rs_var_sum = 0.0f, vcomp_var_sum = 0.0f;
-                for (i = 0; i < 6; i++)
-                {
-                    parameter_gt d_rs = sub->rs_array[i] - sub->rs_mean;
-                    parameter_gt d_vc = sub->vcomp_array[i] - sub->vcomp_mean;
-                    rs_var_sum += (d_rs * d_rs);
-                    vcomp_var_sum += (d_vc * d_vc);
-                }
-                sub->rs_var = rs_var_sum / 6.0f;
-                sub->vcomp_var = vcomp_var_sum / 6.0f;
-                parameter_gt Z_base = ctx->identified_pu.V_base / ctx->identified_pu.I_base;
-                ctx->pmsm_param.Rs = (sub->rs_mean * Z_base) / 2.0f;
-                ctx->V_comp_volts = sub->vcomp_mean * ctx->identified_pu.V_base;
-                dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-                sub->sm = PMSM_ID_RSDT_COMPLETE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        default:
-            break;
-        }
-    }
-
-    /**
-     * @brief Initializes the Inductance (Ld, Lq) identification sub-task.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_init_oid_ldq(ctl_pmsm_offline_id_t* ctx)
-    {
-        ctx->sub_ldq.sm = PMSM_ID_LDQ_INIT;
-        ctx->sub_ldq.bias_step_idx = 0;
-        ctx->sub_ldq.is_measuring_q_axis = 0;
-        ctx->sub_ldq.bias_curr_ref_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-    }
-
-    /**
-     * @brief ISR step function for Ld & Lq identification.
-     * @details Executes DC bias settling, PI freezing, pulse injection, and DA recording.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_step_oid_ldq_isr(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_ldq_t* sub = &ctx->sub_ldq;
-        pmsm_oid_cfg_ld_lq_t* cfg = &sub->cfg;
-        ctl_state_seq_e seq_phase = state_sequencer<CtlScalar>::ctl_step_state_seq(&ctx->seq);
-        switch (sub->sm)
-        {
-        case PMSM_ID_LDQ_DISABLED:
-        case PMSM_ID_LDQ_INIT:
-        case PMSM_ID_LDQ_STEP_EVALUATE:
-        case PMSM_ID_LDQ_CALCULATE:
-        case PMSM_ID_LDQ_COMPLETE:
-        case PMSM_ID_LDQ_FAULT:
-            break;
-        case PMSM_ID_LDQ_BIAS_SETTLE:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                if (sub->is_measuring_q_axis == 0)
-                {
-                    ctl_id_apply_dc_current(ctx, sub->bias_curr_ref_pu, ((ctrl_gt)((CtlScalar)(0.0))));
-                }
-                else
-                {
-                    ctl_id_apply_dc_current(ctx,
-                        ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->align_current_pu)))),
-                        sub->bias_curr_ref_pu);
-                }
-                break;
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP:
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        case PMSM_ID_LDQ_PULSE_MEASURE:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                sub->frozen_vd_pu = ctl_id_get_vdq(ctx, 0);
-                sub->frozen_vq_pu = ctl_id_get_vdq(ctx, 1);
-                sub->frozen_id_pu = ctl_id_get_idq(ctx, 0);
-                sub->frozen_iq_pu = ctl_id_get_idq(ctx, 1);
-                sub->frozen_udc_pu = ctl_id_get_udc(ctx);
-                if (sub->is_measuring_q_axis == 0)
-                {
-                    ctl_id_apply_voltage_pulse(ctx,
-                        sub->frozen_vd_pu + ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->pulse_voltage_pu)))),
-                        sub->frozen_vq_pu);
-                }
-                else
-                {
-                    ctl_id_apply_voltage_pulse(ctx,
-                        sub->frozen_vd_pu,
-                        sub->frozen_vq_pu + ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->pulse_voltage_pu)))));
-                }
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP: {
-                ctrl_gt active_i = (sub->is_measuring_q_axis == 0) ? ctl_id_get_idq(ctx, 0) : ctl_id_get_idq(ctx, 1);
-                dsa_scope<CtlScalar>::ctl_step_dsa_scope_1ch(&ctx->analyzer, active_i);
-                break;
-            }
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        case PMSM_ID_LDQ_COOLDOWN:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                ctl_id_apply_voltage_pulse(ctx, sub->frozen_vd_pu, sub->frozen_vq_pu);
-                break;
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP:
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        }
-    }
-
-    /**
-     * @brief Background loop function for Ld & Lq identification.
-     * @details Computes pre-requisites and performs the di/dt linear regression using the DA.
-     * MUST be called from a low-priority task or main loop.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_loop_oid_ldq(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_ldq_t* sub = &ctx->sub_ldq;
-        pmsm_oid_cfg_ld_lq_t* cfg = &sub->cfg;
-        if (sub->sm == PMSM_ID_LDQ_CALCULATE || sub->sm == PMSM_ID_LDQ_COMPLETE || sub->sm == PMSM_ID_LDQ_FAULT)
-        {
-            ctl_id_disable_output(ctx);
-        }
-        ctl_state_seq_e loop_phase = state_sequencer<CtlScalar>::ctl_loop_state_seq(&ctx->seq);
-        switch (sub->sm)
-        {
-        case PMSM_ID_LDQ_INIT:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                sub->settle_ticks = ((uint32_t)((cfg->settle_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->pulse_ticks = ((uint32_t)((cfg->pulse_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->cooldown_ticks = ((uint32_t)((cfg->cooldown_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                sub->dt_sec = 1.0f / ctx->cfg_basic.isr_freq_hz;
-                if (cfg->bias_steps > 1)
-                {
-                    sub->step_size_pu = ((ctrl_gt)((
-                        CtlScalar)((parameter_gt)(cfg->max_bias_curr_pu / (CtlScalar)(cfg->bias_steps - 1)))));
-                }
-                else
-                {
-                    sub->step_size_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                }
-                ctl_id_set_static_angle(ctx, ((ctrl_gt)((CtlScalar)(0.0))));
-                ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
-                dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-                dsa_scope<CtlScalar>::ctl_config_dsa_scope(&ctx->analyzer, 1, 1);
-                sub->bias_curr_ref_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
-            }
-            break;
-        case PMSM_ID_LDQ_BIAS_SETTLE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                sub->sm = PMSM_ID_LDQ_PULSE_MEASURE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->pulse_ticks);
-            }
-            break;
-        case PMSM_ID_LDQ_PULSE_MEASURE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                parameter_gt rs_pu = ctx->sub_rs_dt.rs_mean;
-                parameter_gt actual_pulse_v = cfg->pulse_voltage_pu * ((parameter_gt)((CtlScalar)(sub->frozen_udc_pu)));
-                parameter_gt target_delta_i = actual_pulse_v / rs_pu;
-                parameter_gt baseline_i = (sub->is_measuring_q_axis == 0)
-                                              ? ((parameter_gt)((CtlScalar)(sub->frozen_id_pu)))
-                                              : ((parameter_gt)((CtlScalar)(sub->frozen_iq_pu)));
-                parameter_gt tau = 0.0f;
-                uint32_t end_idx = (ctx->analyzer.current_idx > 0) ? ctx->analyzer.current_idx - 1 : 0;
-                fast_gt fit_ok = dsa_scope<CtlScalar>::ctl_dsa_fit_first_order_tau(&ctx->analyzer,
-                    0,
-                    0,
-                    end_idx,
-                    baseline_i,
-                    target_delta_i,
-                    &tau);
-                if (fit_ok)
-                {
-                    parameter_gt L_pu = tau * rs_pu;
-                    if (sub->is_measuring_q_axis == 0)
-                    {
-                        sub->ld_array[sub->bias_step_idx] = L_pu;
-                    }
-                    else
-                    {
-                        sub->lq_array[sub->bias_step_idx] = L_pu;
-                    }
-                }
-                else
-                {
-                    sub->sm = PMSM_ID_LDQ_FAULT;
-                    return;
-                }
-                dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-                sub->sm = PMSM_ID_LDQ_COOLDOWN;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->cooldown_ticks);
-            }
-            break;
-        case PMSM_ID_LDQ_COOLDOWN:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                sub->sm = PMSM_ID_LDQ_STEP_EVALUATE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        case PMSM_ID_LDQ_STEP_EVALUATE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                sub->bias_step_idx++;
-                if (sub->bias_step_idx >= cfg->bias_steps)
-                {
-                    if (sub->is_measuring_q_axis == 0)
-                    {
-                        sub->is_measuring_q_axis = 1;
-                        sub->bias_step_idx = 0;
-                        sub->bias_curr_ref_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                        sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
-                        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
-                    }
-                    else
-                    {
-                        sub->sm = PMSM_ID_LDQ_CALCULATE;
-                        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-                    }
-                }
-                else
-                {
-                    sub->bias_curr_ref_pu += sub->step_size_pu;
-                    sub->sm = PMSM_ID_LDQ_BIAS_SETTLE;
-                    state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
-                }
-            }
-            break;
-        case PMSM_ID_LDQ_CALCULATE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                parameter_gt Z_base = ctx->identified_pu.V_base / ctx->identified_pu.I_base;
-                ctx->pmsm_param.Ld = sub->ld_array[0] * Z_base / 2.0f;
-                ctx->pmsm_param.Lq = sub->lq_array[0] * Z_base / 2.0f;
-                ctx->pmsm_param.saliency_ratio = ctx->pmsm_param.Lq / ctx->pmsm_param.Ld;
-                ctx->pmsm_param.is_ipm = (ctx->pmsm_param.saliency_ratio > 1.05f) ? 1 : 0;
-                sub->sm = PMSM_ID_LDQ_COMPLETE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        default:
-            break;
-        }
-    }
-
-    /**
-     * @brief Initializes the Flux Linkage identification sub-task.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_init_oid_flux(ctl_pmsm_offline_id_t* ctx)
-    {
-        ctx->sub_flux.sm = PMSM_ID_FLUX_INIT;
-        ctx->sub_flux.step_idx = 0;
-        ctx->sub_flux.target_w_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-    }
-
-    /**
-     * @brief ISR step function for Flux Linkage identification.
-     * @details Executes V/F ramping, I/F dragging, and pushes averaged data to the DSA Scope.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_step_oid_flux_isr(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_flux_t* sub = &ctx->sub_flux;
-        pmsm_oid_cfg_flux_t* cfg = &sub->cfg;
-        ctl_state_seq_e seq_phase = state_sequencer<CtlScalar>::ctl_step_state_seq(&ctx->seq);
-        ctrl_gt udc_pu;
-        ctrl_gt real_vd;
-        ctrl_gt real_vq;
-        ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_VF_GEN);
-        vf_generator<CtlScalar>::ctl_step_slope_f_pu(&ctx->vf_gen);
-        if (sub->sm >= PMSM_ID_FLUX_RAMP_SPEED && sub->sm <= PMSM_ID_FLUX_RAMP_STOP)
-        {
-            ctl_id_apply_dc_current(ctx,
-                ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->if_current_pu)))),
-                ((ctrl_gt)((CtlScalar)(0.0))));
-        }
-        switch (sub->sm)
-        {
-        case PMSM_ID_FLUX_DISABLED:
-        case PMSM_ID_FLUX_INIT:
-        case PMSM_ID_FLUX_SETTLE:
-        case PMSM_ID_FLUX_STEP_EVALUATE:
-        case PMSM_ID_FLUX_CALCULATE:
-        case PMSM_ID_FLUX_COMPLETE:
-        case PMSM_ID_FLUX_FAULT:
-            break;
-        case PMSM_ID_FLUX_RAMP_SPEED:
-            if (seq_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                if (sub->step_idx == 0)
-                {
-                    sub->target_w_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->min_target_speed_pu))));
-                }
-                else
-                {
-                    sub->target_w_pu += sub->step_size_pu;
-                }
-                ctl_id_set_vf_target_speed(ctx, sub->target_w_pu);
-            }
-            break;
-        case PMSM_ID_FLUX_MEASURE:
-            switch (seq_phase)
-            {
-            case state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY:
-                sub->sum_ud = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sum_uq = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sum_id = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sum_iq = ((ctrl_gt)((CtlScalar)(0.0)));
-                sub->sum_w = ((ctrl_gt)((CtlScalar)(0.0)));
-            case state_sequencer<CtlScalar>::CTL_ST_KEEP:
-                udc_pu = ctl_id_get_udc(ctx);
-                real_vd = control_math<CtlScalar>::scalar_mul((ctl_id_get_vdq(ctx, control_math<CtlScalar>::phase_d)),
-                    (udc_pu));
-                real_vq = control_math<CtlScalar>::scalar_mul((ctl_id_get_vdq(ctx, control_math<CtlScalar>::phase_q)),
-                    (udc_pu));
-                sub->sum_ud += real_vd;
-                sub->sum_uq += real_vq;
-                sub->sum_id += ctl_id_get_idq(ctx, control_math<CtlScalar>::phase_d);
-                sub->sum_iq += ctl_id_get_idq(ctx, control_math<CtlScalar>::phase_q);
-                sub->sum_w += ctx->vf_gen.current_freq_pu;
-                break;
-            case state_sequencer<CtlScalar>::CTL_ST_LEAVE:
-                break;
-            }
-            break;
-        case PMSM_ID_FLUX_RAMP_STOP:
-            if (seq_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                ctl_id_set_vf_target_speed(ctx, ((ctrl_gt)((CtlScalar)(0.0))));
-            }
-            break;
-        }
-    }
-
-    /**
-     * @brief Background loop function for Flux Linkage identification.
-     * @details Computes pre-requisites and performs the linear regression (|E| vs W) using the DA.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_loop_oid_flux(ctl_pmsm_offline_id_t* ctx)
-    {
-        pmsm_offline_id_flux_t* sub = &ctx->sub_flux;
-        pmsm_oid_cfg_flux_t* cfg = &sub->cfg;
-        uint32_t i;
-        if (sub->sm == PMSM_ID_FLUX_CALCULATE || sub->sm == PMSM_ID_FLUX_COMPLETE || sub->sm == PMSM_ID_FLUX_FAULT)
-        {
-            ctl_id_disable_output(ctx);
-        }
-        ctl_state_seq_e loop_phase = state_sequencer<CtlScalar>::ctl_loop_state_seq(&ctx->seq);
-        switch (sub->sm)
-        {
-        case PMSM_ID_FLUX_INIT:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                sub->settle_ticks = ((uint32_t)((cfg->settle_time_s) * (ctx->cfg_basic.isr_freq_hz)));
-                if (cfg->measure_points > 0)
-                {
-                    sub->inv_measure_points = control_math<CtlScalar>::scalar_div((((ctrl_gt)((CtlScalar)(1.0)))),
-                        (((ctrl_gt)((CtlScalar)((CtlScalar)cfg->measure_points)))));
-                }
-                else
-                {
-                    sub->inv_measure_points = ((ctrl_gt)((CtlScalar)(1.0)));
-                }
-                if (cfg->steps > 1)
-                {
-                    sub->step_size_pu = ((ctrl_gt)((CtlScalar)((cfg->max_target_speed_pu - cfg->min_target_speed_pu) /
-                                                               (CtlScalar)(cfg->steps - 1))));
-                }
-                else
-                {
-                    sub->step_size_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                }
-                ctl_id_route_foc_angle(ctx, PMSM_ID_ANGLE_SRC_VF_GEN);
-                ctl_id_set_foc_state(ctx, PMSM_ID_CURRENT_CLOSELOOP);
-                vf_generator<CtlScalar>::ctl_clear_slope_f_pu(&ctx->vf_gen);
-                dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-                dsa_scope<CtlScalar>::ctl_config_dsa_scope(&ctx->analyzer, 6, 1);
-                sub->sm = PMSM_ID_FLUX_RAMP_SPEED;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
-            }
-            break;
-        case PMSM_ID_FLUX_RAMP_SPEED: {
-            sub->target_w_pu =
-                ((ctrl_gt)((CtlScalar)((parameter_gt)(cfg->min_target_speed_pu + sub->step_idx * sub->step_size_pu))));
-            ctl_id_set_vf_target_speed(ctx, sub->target_w_pu);
-            ctrl_gt err = sub->target_w_pu - ctx->vf_gen.current_freq_pu;
-            if (err < ((ctrl_gt)((CtlScalar)(0.001f))) && err > ((ctrl_gt)((CtlScalar)(-0.001f))))
-            {
-                sub->sm = PMSM_ID_FLUX_SETTLE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, sub->settle_ticks);
-            }
-        }
-        break;
-        case PMSM_ID_FLUX_SETTLE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                sub->sm = PMSM_ID_FLUX_MEASURE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, cfg->measure_points);
-            }
-            break;
-        case PMSM_ID_FLUX_MEASURE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_LEAVE)
-            {
-                ctrl_gt avg_ud = control_math<CtlScalar>::scalar_mul((sub->sum_ud), (sub->inv_measure_points));
-                ctrl_gt avg_uq = control_math<CtlScalar>::scalar_mul((sub->sum_uq), (sub->inv_measure_points));
-                ctrl_gt avg_id = control_math<CtlScalar>::scalar_mul((sub->sum_id), (sub->inv_measure_points));
-                ctrl_gt avg_iq = control_math<CtlScalar>::scalar_mul((sub->sum_iq), (sub->inv_measure_points));
-                ctrl_gt avg_w = control_math<CtlScalar>::scalar_mul((sub->sum_w), (sub->inv_measure_points));
-                uint32_t idx = ctx->analyzer.current_idx;
-                uint32_t depth = ctx->analyzer.depth;
-                if (idx < depth)
-                {
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&ctx->analyzer.mem, 0, idx, depth, avg_ud);
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&ctx->analyzer.mem, 1, idx, depth, avg_uq);
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&ctx->analyzer.mem, 2, idx, depth, avg_id);
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&ctx->analyzer.mem, 3, idx, depth, avg_iq);
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&ctx->analyzer.mem, 4, idx, depth, avg_w);
-                    ctx->analyzer.current_idx++;
-                }
-                sub->sm = PMSM_ID_FLUX_STEP_EVALUATE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        case PMSM_ID_FLUX_STEP_EVALUATE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                sub->step_idx++;
-                if (sub->step_idx >= cfg->steps)
-                {
-                    sub->sm = PMSM_ID_FLUX_RAMP_STOP;
-                    state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
-                }
-                else
-                {
-                    sub->sm = PMSM_ID_FLUX_RAMP_SPEED;
-                    state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, UINT32_MAX);
-                }
-            }
-            break;
-        case PMSM_ID_FLUX_RAMP_STOP:
-            if (ctx->vf_gen.current_freq_pu <= ((ctrl_gt)((CtlScalar)(0.005f))))
-            {
-                sub->sm = PMSM_ID_FLUX_CALCULATE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        case PMSM_ID_FLUX_CALCULATE:
-            if (loop_phase == state_sequencer<CtlScalar>::CTL_ST_FIRST_ENTRY)
-            {
-                parameter_gt Z_base = ctx->identified_pu.V_base / ctx->identified_pu.I_base;
-                parameter_gt L_base = Z_base / ctx->identified_pu.W_base;
-                parameter_gt rs_pu = ctx->pmsm_param.Rs / Z_base;
-                parameter_gt ld_pu = ctx->pmsm_param.Ld / L_base;
-                parameter_gt lq_pu = ctx->pmsm_param.Lq / L_base;
-                uint32_t depth = ctx->analyzer.depth;
-                for (i = 0; i < cfg->steps && i < depth; i++)
-                {
-                    parameter_gt ud = ((parameter_gt)((
-                        CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&ctx->analyzer.mem, 0, i, depth))));
-                    parameter_gt uq = ((parameter_gt)((
-                        CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&ctx->analyzer.mem, 1, i, depth))));
-                    parameter_gt id = ((parameter_gt)((
-                        CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&ctx->analyzer.mem, 2, i, depth))));
-                    parameter_gt iq = ((parameter_gt)((
-                        CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&ctx->analyzer.mem, 3, i, depth))));
-                    parameter_gt w = ((parameter_gt)((
-                        CtlScalar)(control_math<CtlScalar>::ctl_mem_get_2d_soa(&ctx->analyzer.mem, 4, i, depth))));
-                    parameter_gt i_mag = ((parameter_gt)std::sqrt((CtlScalar)((id * id) + (iq * iq))));
-                    parameter_gt ud_comp = 0.0f;
-                    parameter_gt uq_comp = 0.0f;
-                    if (i_mag > 0.001f)
-                    {
-                        ud_comp = ctx->sub_rs_dt.vcomp_mean * (id / i_mag);
-                        uq_comp = ctx->sub_rs_dt.vcomp_mean * (iq / i_mag);
-                    }
-                    parameter_gt ud_real = 0.5f * (ud - ud_comp);
-                    parameter_gt uq_real = 0.5f * (uq - uq_comp);
-                    parameter_gt ed = ud_real - (rs_pu * id) + (w * lq_pu * iq);
-                    parameter_gt eq = uq_real - (rs_pu * iq) - (w * ld_pu * id);
-                    parameter_gt e_mag = ((parameter_gt)std::sqrt((CtlScalar)((ed * ed) + (eq * eq))));
-                    control_math<CtlScalar>::ctl_mem_set_2d_soa(&ctx->analyzer.mem,
-                        5,
-                        i,
-                        depth,
-                        ((ctrl_gt)((CtlScalar)(e_mag))));
-                }
-                parameter_gt flux_pu = 0.0f, intercept = 0.0f;
-                fast_gt fit_ok = dsa_scope<CtlScalar>::ctl_dsa_fit_vs_dim(&ctx->analyzer,
-                    4,
-                    5,
-                    0,
-                    cfg->steps - 1,
-                    &flux_pu,
-                    &intercept);
-                if (!fit_ok)
-                {
-                    sub->sm = PMSM_ID_FLUX_FAULT;
-                    return;
-                }
-                parameter_gt flux_base = ctx->identified_pu.V_base / ctx->identified_pu.W_base;
-                ctx->pmsm_param.flux_linkage = flux_pu * flux_base;
-                ctx->identified_pu.Flux_base = ((ctrl_gt)((CtlScalar)(flux_base)));
-                if (ctx->pmsm_param.is_ipm)
-                {
-                    parameter_gt delta_l = ctx->pmsm_param.Lq - ctx->pmsm_param.Ld;
-                    if (delta_l > 0.0001f)
-                    {
-                        ctx->pmsm_param.char_current = ctx->pmsm_param.flux_linkage / delta_l;
-                    }
-                }
-                else
-                {
-                    ctx->pmsm_param.char_current = 9999.0f;
-                }
-                dsa_scope<CtlScalar>::ctl_wipe_dsa_scope_memory(&ctx->analyzer);
-                sub->sm = PMSM_ID_FLUX_COMPLETE;
-                state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-            }
-            break;
-        default:
-            break;
-        }
-    }
-
-    /**
-     * @brief High-frequency ISR step function for PMSM Offline Identification.
-     * @details Routes execution to the active sub-task's ISR, steps angle switcher, and executes FOC.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_step_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
-    {
-        if (ctx->sm == PMSM_OFFLINE_ID_DISABLED || ctx->sm == PMSM_OFFLINE_ID_FAULT ||
-            ctx->sm == PMSM_OFFLINE_ID_READY || ctx->sm == PMSM_OFFLINE_ID_COMPLETE)
-        {
-            return;
-        }
-        switch (ctx->sm)
-        {
-        case PMSM_OFFLINE_ID_PREPARE:
-            break;
-        case PMSM_OFFLINE_ID_RS_DT:
-            ctl_step_oid_rs_dt_isr(ctx);
-            if (ctx->sub_rs_dt.sm == PMSM_ID_RSDT_FAULT)
-                ctx->sm = PMSM_OFFLINE_ID_FAULT;
-            break;
-        case PMSM_OFFLINE_ID_LD_LQ:
-            ctl_step_oid_ldq_isr(ctx);
-            if (ctx->sub_ldq.sm == PMSM_ID_LDQ_FAULT)
-                ctx->sm = PMSM_OFFLINE_ID_FAULT;
-            break;
-        case PMSM_OFFLINE_ID_FLUX:
-            ctl_step_oid_flux_isr(ctx);
-            if (ctx->sub_flux.sm == PMSM_ID_FLUX_FAULT)
-                ctx->sm = PMSM_OFFLINE_ID_FAULT;
-            break;
-        case PMSM_OFFLINE_ID_MECH:
-            ctl_step_oid_mech_isr(ctx);
-            if (ctx->sub_mech.sm == PMSM_ID_MECH_FAULT)
-                ctx->sm = PMSM_OFFLINE_ID_FAULT;
-            break;
-        default:
-            break;
-        }
-        encoder_switcher<CtlScalar>::ctl_step_angle_switcher(&ctx->angle_switcher);
-    }
-
-    /**
-     * @brief Background loop function for PMSM Offline Identification.
-     * @details Manages heavy calculations, timeout checking, and state transitions using the Move Next router.
-     * @param[in,out] ctx Pointer to the master offline ID context.
-     */
-    static inline void ctl_loop_pmsm_offline_id(ctl_pmsm_offline_id_t* ctx)
-    {
-        switch (ctx->sm)
-        {
-        case PMSM_OFFLINE_ID_DISABLED:
-        case PMSM_OFFLINE_ID_READY:
-        case PMSM_OFFLINE_ID_PREPARE:
-            break;
-        case PMSM_OFFLINE_ID_RS_DT:
-            ctl_loop_oid_rs_dt(ctx);
-            if (ctx->sub_rs_dt.sm == PMSM_ID_RSDT_COMPLETE)
-            {
-                ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_RS_DT);
-                ctl_oid_init_target_state(ctx);
-            }
-            break;
-        case PMSM_OFFLINE_ID_LD_LQ:
-            ctl_loop_oid_ldq(ctx);
-            if (ctx->sub_ldq.sm == PMSM_ID_LDQ_COMPLETE)
-            {
-                ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_LD_LQ);
-                ctl_oid_init_target_state(ctx);
-            }
-            break;
-        case PMSM_OFFLINE_ID_FLUX:
-            ctl_loop_oid_flux(ctx);
-            if (ctx->sub_flux.sm == PMSM_ID_FLUX_COMPLETE)
-            {
-                ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_FLUX);
-                ctl_oid_init_target_state(ctx);
-            }
-            break;
-        case PMSM_OFFLINE_ID_MECH:
-            ctl_loop_oid_mech(ctx);
-            if (ctx->sub_mech.sm == PMSM_ID_MECH_COMPLETE)
-            {
-                ctx->sm = ctl_oid_get_next_state(ctx, PMSM_OFFLINE_ID_MECH);
-                ctl_oid_init_target_state(ctx);
-            }
-            break;
-        case PMSM_OFFLINE_ID_COMPLETE:
-            ctl_id_disable_output(ctx);
-            break;
-        case PMSM_OFFLINE_ID_FAULT:
-            ctl_id_disable_output(ctx);
-            break;
-        default:
-            break;
-        }
-    }
-
-    /**
-     * @brief Initializes the complete PMSM Offline Identification Master State Machine.
-     * @param[out] ctx Pointer to the master offline ID context.
-     * @param[in] init_cfg Pointer to the configuration "checkup form".
-     * @param[in] dsa_buffer Pointer to the memory pool for the DSA Scope.
-     * @param[in] dsa_capacity Total capacity of the DSA Scope memory buffer.
-     */
-    static inline void ctl_init_pmsm_offline_id_sm(ctl_pmsm_offline_id_t* ctx,
-        const ctl_pmsm_offline_id_init_t* init_cfg,
-        ctrl_gt* dsa_buffer,
-        uint32_t dsa_capacity)
-    {
-        ctx->cfg_basic = init_cfg->cfg_basic;
-        ctx->sub_rs_dt.cfg = init_cfg->cfg_rs_dt;
-        ctx->sub_ldq.cfg = init_cfg->cfg_ld_lq;
-        ctx->sub_flux.cfg = init_cfg->cfg_flux;
-        ctx->sub_mech.cfg = init_cfg->cfg_mech;
-        ctx->sub_encoder.cfg = init_cfg->cfg_encoder;
-        pu_consultant<CtlScalar>::ctl_consultant_pu_pmsm_init(&ctx->identified_pu,
-            init_cfg->v_base,
-            init_cfg->i_base,
-            init_cfg->w_base,
-            (uint32_t)init_cfg->cfg_basic.pole_pairs);
-        vf_generator<CtlScalar>::ctl_init_const_slope_f_pu_controller(&ctx->vf_gen,
-            20.0f,
-            20.0f,
-            init_cfg->w_base * 60.0f / 6.28f / init_cfg->cfg_basic.pole_pairs / 1000.0f,
-            init_cfg->cfg_basic.pole_pairs,
-            ctx->cfg_basic.isr_freq_hz);
-        vf_generator<CtlScalar>::ctl_clear_slope_f_pu(&ctx->vf_gen);
-        encoder_switcher<CtlScalar>::ctl_init_angle_switcher(&ctx->angle_switcher, 0.5f, ctx->cfg_basic.isr_freq_hz);
-        dsa_scope<CtlScalar>::ctl_init_dsa_scope(&ctx->analyzer, dsa_buffer, dsa_capacity, ctx->cfg_basic.isr_freq_hz);
-        state_sequencer<CtlScalar>::ctl_clear_state_seq(&ctx->seq, 0);
-        ctx->sub_rs_dt.sm = PMSM_ID_RSDT_DISABLED;
-        ctx->sub_ldq.sm = PMSM_ID_LDQ_DISABLED;
-        ctx->sub_flux.sm = PMSM_ID_FLUX_DISABLED;
-        ctx->sub_mech.sm = PMSM_ID_MECH_DISABLED;
-        ctx->pmsm_param.Rs = 0.0f;
-        ctx->pmsm_param.Ld = 0.0f;
-        ctx->pmsm_param.Lq = 0.0f;
-        ctx->pmsm_param.flux_linkage = 0.0f;
-        ctx->pmsm_param.pole_pairs = (uint32_t)init_cfg->cfg_basic.pole_pairs;
-        ctx->pmsm_param.is_ipm = 0;
-        ctx->pmsm_mech_param.J_total = 0.0f;
-        ctx->pmsm_mech_param.B_viscous = 0.0f;
-        ctx->enc = NULL;
-        ctx->sm = PMSM_OFFLINE_ID_READY;
     }
 
     /**
@@ -2885,5 +2818,7 @@ template <typename CtlScalar = float> struct pmsm_offline_id_sm
      * @note Declaration only. A matching application specialization is required before use.
      */
     static void ctl_id_set_pwm_output(ctl_pmsm_offline_id_t* ctx, fast_gt enable);
+
+    using state = ctl_pmsm_offline_id_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

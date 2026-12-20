@@ -2,12 +2,13 @@
 /**
  * @file voltage_calculator.hpp
  * @brief A module to calculate phase voltages based on DC bus voltage and PWM duty cycles.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/basic/voltage_calculator.h.
+ * @details C++17 control API derived from ctl/component/motor_control/basic/voltage_calculator.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -15,12 +16,11 @@
 namespace cctl::ctl_component
 {
 /** @brief A module to calculate phase voltages based on DC bus voltage and PWM duty cycles.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct voltage_calculator
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector3_t = typename control_math<CtlScalar>::ctl_vector3_t; ///< Shared type from control_math.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;             ///< Shared type from control_math.
@@ -28,7 +28,7 @@ template <typename CtlScalar = float> struct voltage_calculator
     /**
      * @brief Data structure for the voltage calculator.
      */
-    typedef struct _tag_voltage_calculator
+    struct ctl_volt_calculate_t
     {
         /**
          * @brief Input: DC bus voltage, in per-unit (p.u.).
@@ -50,41 +50,40 @@ template <typename CtlScalar = float> struct voltage_calculator
          * @brief Output: Calculated three-phase voltages (Ua, Ub, Uc).
          */
         ctl_vector3_t uabc;
-    } ctl_volt_calculate_t;
 
-    /**
-     * @brief Calculates Uabc and Ualpha/Ubeta from DC bus voltage and SVPWM duty cycles.
-     *
-     * This function reconstructs the applied phase voltages based on the SVPWM modulation
-     * signals and the measured DC bus voltage. It then performs a Clarke transformation
-     * to obtain the alpha and beta components.
-     *
-     * @param[in,out] volt_calc Pointer to the voltage calculator structure. The function
-     * reads `ubus` and `svpwm_uabc` and writes the results to `uabc`, `u_alpha`, and `u_beta`.
-     * NOTE: The original function passed the struct by value, which was a critical error.
-     * It has been corrected to pass by pointer.
-     */
-    static inline void ctl_step_voltage_calculator(ctl_volt_calculate_t* volt_calc)
-    {
-        ctrl_gt temp = control_math<CtlScalar>::scalar_mul((volt_calc->ubus),
-            (((ctrl_gt)((CtlScalar)(0.577350269189625764509148780502)))));
-        volt_calc->uabc.dat[control_math<CtlScalar>::phase_U] = control_math<CtlScalar>::scalar_mul((temp),
-            ((((CtlScalar)((CtlScalar)(volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_U]) * 2.0)) -
-                volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_V] -
-                volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_W])));
-        volt_calc->uabc.dat[control_math<CtlScalar>::phase_V] = control_math<CtlScalar>::scalar_mul((temp),
-            ((((CtlScalar)((CtlScalar)(volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_V]) * 2.0)) -
-                volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_U] -
-                volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_W])));
-        volt_calc->uabc.dat[control_math<CtlScalar>::phase_W] = control_math<CtlScalar>::scalar_mul((temp),
-            ((((CtlScalar)((CtlScalar)(volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_W]) * 2.0)) -
-                volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_V] -
-                volt_calc->svpwm_uabc.dat[control_math<CtlScalar>::phase_U])));
-        volt_calc->u_alpha = volt_calc->uabc.dat[control_math<CtlScalar>::phase_U];
-        volt_calc->u_beta = control_math<CtlScalar>::scalar_mul(
-            ((volt_calc->uabc.dat[control_math<CtlScalar>::phase_U] +
-                ((CtlScalar)((CtlScalar)(volt_calc->uabc.dat[control_math<CtlScalar>::phase_V]) * 2.0)))),
-            (((ctrl_gt)((CtlScalar)(0.577350269189625764509148780502)))));
-    }
+        /**
+         * @brief Calculates Uabc and Ualpha/Ubeta from DC bus voltage and SVPWM duty cycles.
+         *
+         * This function reconstructs the applied phase voltages based on the SVPWM modulation
+         * signals and the measured DC bus voltage. It then performs a Clarke transformation
+         * to obtain the alpha and beta components.
+         *
+         * reads `ubus` and `svpwm_uabc` and writes the results to `uabc`, `u_alpha`, and `u_beta`.
+         * NOTE: The original function passed the struct by value, which was a critical error.
+         * It has been corrected to pass by pointer.
+         */
+        void step_voltage_calculator()
+        {
+            ctrl_gt temp = (this->ubus * (ctrl_gt)(CtlScalar(0.577350269189625764509148780502)));
+            this->uabc.dat[control_math<CtlScalar>::phase_U] =
+                (temp * (CtlScalar(CtlScalar(this->svpwm_uabc.dat[control_math<CtlScalar>::phase_U]) * 2.0) -
+                            this->svpwm_uabc.dat[control_math<CtlScalar>::phase_V] -
+                            this->svpwm_uabc.dat[control_math<CtlScalar>::phase_W]));
+            this->uabc.dat[control_math<CtlScalar>::phase_V] =
+                (temp * (CtlScalar(CtlScalar(this->svpwm_uabc.dat[control_math<CtlScalar>::phase_V]) * 2.0) -
+                            this->svpwm_uabc.dat[control_math<CtlScalar>::phase_U] -
+                            this->svpwm_uabc.dat[control_math<CtlScalar>::phase_W]));
+            this->uabc.dat[control_math<CtlScalar>::phase_W] =
+                (temp * (CtlScalar(CtlScalar(this->svpwm_uabc.dat[control_math<CtlScalar>::phase_W]) * 2.0) -
+                            this->svpwm_uabc.dat[control_math<CtlScalar>::phase_V] -
+                            this->svpwm_uabc.dat[control_math<CtlScalar>::phase_U]));
+            this->u_alpha = this->uabc.dat[control_math<CtlScalar>::phase_U];
+            this->u_beta = ((this->uabc.dat[control_math<CtlScalar>::phase_U] +
+                                CtlScalar(CtlScalar(this->uabc.dat[control_math<CtlScalar>::phase_V]) * 2.0)) *
+                            (ctrl_gt)(CtlScalar(0.577350269189625764509148780502)));
+        }
+    };
+
+    using state = ctl_volt_calculate_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

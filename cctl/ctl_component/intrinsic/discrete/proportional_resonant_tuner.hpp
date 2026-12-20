@@ -2,7 +2,7 @@
 /**
  * @file proportional_resonant_tuner.hpp
  * @brief Non-Intrusive Runtime Parametric Tuning Companions Framework SDK.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/discrete/proportional_resonant_tuner.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/discrete/proportional_resonant_tuner.h.
  */
 // Implementation: ctl/component/intrinsic/discrete/src/ctl_discrete_pr_tuner.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/proportional_resonant.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,18 +18,16 @@
 namespace cctl::ctl_component
 {
 /** @brief Non-Intrusive Runtime Parametric Tuning Companions Framework SDK.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct proportional_resonant_tuner
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_qr_coef_t =
         typename proportional_resonant<CtlScalar>::ctl_qr_coef_t; ///< Shared type from proportional_resonant.
     using ctl_resonant_coef_t =
         typename proportional_resonant<CtlScalar>::ctl_resonant_coef_t;     ///< Shared type from proportional_resonant.
-    using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;              ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;              ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;    ///< Shared type from control_math.
     using qr_ctrl_t = typename proportional_resonant<CtlScalar>::qr_ctrl_t; ///< Shared type from proportional_resonant.
@@ -53,7 +52,7 @@ template <typename CtlScalar = float> struct proportional_resonant_tuner
     /**
      * @brief External Tuning Bridge Manager for pure Resonant (R) Controllers.
      */
-    typedef struct _tag_ctl_resonant_tuner
+    struct ctl_resonant_tuner_t
     {
         /**
          * @brief Target resonant gain command workspace.
@@ -71,26 +70,87 @@ template <typename CtlScalar = float> struct proportional_resonant_tuner
          * @brief Safe inter-boundary data transition indicator flag.
          */
         fast_gt flag_update_pending;
-    } ctl_resonant_tuner_t;
 
-    /**
-     * @brief Rigid Shock-Free Coefficient Swapper for Primary Resonant Loop.
-     * @param[in,out] tuner Pointer to the background tuner companion instance.
-     * @param[out] r Pointer to the running execution controller instance.
-     */
-    static inline void ctl_tune_resonant_deploy(ctl_resonant_tuner_t* tuner, resonant_ctrl_t* r)
-    {
-        if (tuner->flag_update_pending)
+        /**
+         * @brief Rigid Shock-Free Coefficient Swapper for Primary Resonant Loop.
+         * @param[out] r Pointer to the running execution controller instance.
+         */
+        void tune_resonant_deploy(resonant_ctrl_t* r)
         {
-            r->coef = tuner->shadow_coef;
-            tuner->flag_update_pending = 0;
+            if (this->flag_update_pending)
+            {
+                r->coef = this->shadow_coef;
+                this->flag_update_pending = {};
+            }
         }
-    }
+
+        /**
+         * @brief Compiles physical parameters inside the ideal R tuner into staging digital shadow coefficients.
+         * @details Performs background algebraic discretization without affecting the running loop.
+         * @param[in] fs Control loop execution sampling frequency (Hz).
+         */
+        void tune_resonant_compile(parameter_gt fs)
+        {
+            this->shadow_coef.calc_resonant_ctrl_coef(this->target_kr, this->target_freq_resonant, fs);
+            this->flag_update_pending = 1;
+        }
+
+        /**
+         * @brief Inputs new physical objectives into the ideal R tuner workspace and triggers automatic compilation.
+         * @param[in] kr Target resonant gain.
+         * @param[in] freq_resonant Target resonant center frequency (Hz).
+         * @param[in] fs Control loop execution sampling frequency (Hz).
+         */
+        void tune_resonant(parameter_gt kr, parameter_gt freq_resonant, parameter_gt fs)
+        {
+            this->target_kr = kr;
+            this->target_freq_resonant = freq_resonant;
+            this->tune_resonant_compile(fs);
+        }
+
+        /**
+         * @brief Decodes an active running ideal R controller back into user-friendly fields to initialize the tuner.
+         * @note Designed for hot-plugging diagnostic toolsets to sync parameters smoothly.
+         * @param[in] active_ctrl Pointer to the currently running unmodified execution pure resonant controller.
+         * @param[in] fs Control loop execution sampling frequency (Hz).
+         */
+        void init_from_ctrl(const resonant_ctrl_t* active_ctrl, parameter_gt fs)
+        {
+            assert(active_ctrl != NULL);
+            assert(fs > 0.0f);
+            parameter_gt float_a1 = CtlScalar(active_ctrl->coef.a1);
+            parameter_gt float_a2 = CtlScalar(active_ctrl->coef.a2);
+            parameter_gt float_b0 = CtlScalar(active_ctrl->coef.b0);
+            parameter_gt float_b2 = CtlScalar(active_ctrl->coef.b2);
+            if ((CtlScalar(std::fabs(CtlScalar(float_a2 - (-1.0f)))) > 1e-4f) ||
+                (CtlScalar(std::fabs(CtlScalar(float_b0 + float_b2))) > 1e-4f))
+            {
+                this->target_kr = 0.0f;
+                this->target_freq_resonant = 0.0f;
+                this->shadow_coef.b0 = CtlScalar(0.0);
+                this->shadow_coef.b2 = CtlScalar(0.0);
+                this->shadow_coef.a1 = CtlScalar(2.0);
+                this->shadow_coef.a2 = (-CtlScalar(1.0));
+                this->flag_update_pending = {};
+                return;
+            }
+            parameter_gt T = 1.0f / fs;
+            parameter_gt wr_sq_T_sq = 4.0f * (2.0f - float_a1) / (2.0f + float_a1);
+            if (wr_sq_T_sq < 0.0f)
+                wr_sq_T_sq = 0.0f;
+            parameter_gt wr = CtlScalar(std::sqrt(CtlScalar(wr_sq_T_sq)));
+            this->target_freq_resonant = wr / (CtlScalar(6.283185307179586476925286766559) * T);
+            parameter_gt den = wr_sq_T_sq + 4.0f;
+            this->target_kr = (float_b0 * den) / (2.0f * T);
+            this->shadow_coef = active_ctrl->coef;
+            this->flag_update_pending = {};
+        }
+    };
 
     /**
      * @brief External Tuning Bridge Manager for Quasi-Resonant (QR) Controllers.
      */
-    typedef struct _tag_ctl_qr_tuner
+    struct ctl_qr_tuner_t
     {
         /**
          * @brief Target quasi-resonant gain command workspace.
@@ -116,97 +176,144 @@ template <typename CtlScalar = float> struct proportional_resonant_tuner
          * @brief Safe inter-boundary data transition indicator flag.
          */
         fast_gt flag_update_pending;
-    } ctl_qr_tuner_t;
 
-    /**
-     * @brief Rigid Shock-Free Coefficient Swapper for Primary Quasi-Resonant Loop.
-     * @param[in,out] tuner Pointer to the background quasi-resonant tuner companion instance.
-     * @param[out] r Pointer to the running execution quasi-resonant controller instance.
-     */
-    static inline void ctl_tune_qr_deploy(ctl_qr_tuner_t* tuner, qr_ctrl_t* r)
-    {
-        if (tuner->flag_update_pending)
+        /**
+         * @brief Rigid Shock-Free Coefficient Swapper for Primary Quasi-Resonant Loop.
+         * @param[out] r Pointer to the running execution quasi-resonant controller instance.
+         */
+        void tune_qr_deploy(qr_ctrl_t* r)
         {
-            r->coef = tuner->shadow_coef;
-            tuner->flag_update_pending = 0;
+            if (this->flag_update_pending)
+            {
+                r->coef = this->shadow_coef;
+                this->flag_update_pending = {};
+            }
         }
-    }
 
-    /**
-     * @brief Compiles physical parameters inside the ideal R tuner into staging digital shadow coefficients.
-     * @details Performs background algebraic discretization without affecting the running loop.
-     * @param[in,out] tuner Pointer to the background pure resonant tuner companion instance.
-     * @param[in] fs Control loop execution sampling frequency (Hz).
-     */
-    static inline void ctl_tune_resonant_compile(ctl_resonant_tuner_t* tuner, parameter_gt fs)
-    {
-        assert(tuner != NULL);
-        proportional_resonant<CtlScalar>::ctl_calc_resonant_ctrl_coef(&tuner->shadow_coef,
-            tuner->target_kr,
-            tuner->target_freq_resonant,
-            fs);
-        tuner->flag_update_pending = 1;
-    }
-
-    /**
-     * @brief Inputs new physical objectives into the ideal R tuner workspace and triggers automatic compilation.
-     * @param[out] tuner Pointer to the background pure resonant tuner companion instance.
-     * @param[in] kr Target resonant gain.
-     * @param[in] freq_resonant Target resonant center frequency (Hz).
-     * @param[in] fs Control loop execution sampling frequency (Hz).
-     */
-    static inline void ctl_tune_resonant(ctl_resonant_tuner_t* tuner,
-        parameter_gt kr,
-        parameter_gt freq_resonant,
-        parameter_gt fs)
-    {
-        assert(tuner != NULL);
-        tuner->target_kr = kr;
-        tuner->target_freq_resonant = freq_resonant;
-        ctl_tune_resonant_compile(tuner, fs);
-    }
-
-    /**
-     * @brief Decodes an active running ideal R controller back into user-friendly fields to initialize the tuner.
-     * @note Designed for hot-plugging diagnostic toolsets to sync parameters smoothly.
-     * @param[out] tuner Pointer to the background pure resonant tuner companion instance to be backward initialized.
-     * @param[in] active_ctrl Pointer to the currently running unmodified execution pure resonant controller.
-     * @param[in] fs Control loop execution sampling frequency (Hz).
-     */
-    static inline void ctl_init_resonant_tuner_from_ctrl(ctl_resonant_tuner_t* tuner,
-        const resonant_ctrl_t* active_ctrl,
-        parameter_gt fs)
-    {
-        assert(tuner != NULL);
-        assert(active_ctrl != NULL);
-        assert(fs > 0.0f);
-        parameter_gt float_a1 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.a1)));
-        parameter_gt float_a2 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.a2)));
-        parameter_gt float_b0 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.b0)));
-        parameter_gt float_b2 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.b2)));
-        if ((((parameter_gt)std::fabs((CtlScalar)(float_a2 - (-1.0f)))) > 1e-4f) ||
-            (((parameter_gt)std::fabs((CtlScalar)(float_b0 + float_b2))) > 1e-4f))
+        /**
+         * @brief Compiles physical parameters inside the QR tuner into staging digital shadow coefficients.
+         * @details Performs background algebraic discretization without affecting the running loop.
+         * @param[in] fs Control loop execution sampling frequency (Hz).
+         */
+        void tune_qr_compile(parameter_gt fs)
         {
-            tuner->target_kr = 0.0f;
-            tuner->target_freq_resonant = 0.0f;
-            tuner->shadow_coef.b0 = ((ctrl_gt)((CtlScalar)(0.0)));
-            tuner->shadow_coef.b2 = ((ctrl_gt)((CtlScalar)(0.0)));
-            tuner->shadow_coef.a1 = ((ctrl_gt)((CtlScalar)(2.0)));
-            tuner->shadow_coef.a2 = (-((ctrl_gt)((CtlScalar)(1.0))));
-            tuner->flag_update_pending = 0;
-            return;
+            assert(fs > 0.0f);
+            if ((this->target_freq_resonant <= 0.0f) || (this->target_freq_resonant >= (fs * 0.5f)) ||
+                (this->target_freq_cut <= 0.0f) || (this->target_freq_cut >= (fs * 0.5f)) || (this->target_kr < 0.0f))
+            {
+                return;
+            }
+            parameter_gt wr = CtlScalar(6.283185307179586476925286766559) * this->target_freq_resonant;
+            parameter_gt wc = CtlScalar(6.283185307179586476925286766559) * this->target_freq_cut;
+            parameter_gt k_val = 2.0f * fs;
+            if (this->method_mode == CTL_TUNE_QR_PREWARPED)
+            {
+                parameter_gt half_angle = CtlScalar(3.141592653589793238462643383279) * this->target_freq_resonant / fs;
+                if (half_angle < CtlScalar(1.0e-12))
+                    half_angle = CtlScalar(1.0e-12);
+                if (half_angle > (CtlScalar(3.141592653589793238462643383279) * CtlScalar(0.5) - CtlScalar(1.0e-12)))
+                    half_angle = CtlScalar(3.141592653589793238462643383279) * CtlScalar(0.5) - CtlScalar(1.0e-12);
+                k_val = wr / CtlScalar(std::tan(CtlScalar(half_angle)));
+            }
+            this->shadow_coef.calc_qr_ctrl_coef(this->target_kr, wc, wr, k_val);
+            this->flag_update_pending = 1;
         }
-        parameter_gt T = 1.0f / fs;
-        parameter_gt wr_sq_T_sq = 4.0f * (2.0f - float_a1) / (2.0f + float_a1);
-        if (wr_sq_T_sq < 0.0f)
-            wr_sq_T_sq = 0.0f;
-        parameter_gt wr = ((parameter_gt)std::sqrt((CtlScalar)(wr_sq_T_sq)));
-        tuner->target_freq_resonant = wr / (((parameter_gt)(6.283185307179586476925286766559)) * T);
-        parameter_gt den = wr_sq_T_sq + 4.0f;
-        tuner->target_kr = (float_b0 * den) / (2.0f * T);
-        tuner->shadow_coef = active_ctrl->coef;
-        tuner->flag_update_pending = 0;
-    }
+
+        /**
+         * @brief Inputs new physical objectives into the QR tuner workspace and triggers automatic compilation.
+         * @param[in] kr Target quasi-resonant gain.
+         * @param[in] freq_resonant Target resonant center frequency (Hz).
+         * @param[in] freq_cut Target filter cutoff damping bandwidth (Hz).
+         * @param[in] mode Discretization mapping operational strategy flag (Tustin or Prewarped).
+         * @param[in] fs Control loop execution sampling frequency (Hz).
+         */
+        void tune_qr(parameter_gt kr,
+            parameter_gt freq_resonant,
+            parameter_gt freq_cut,
+            ctl_tune_qr_mode_e mode,
+            parameter_gt fs)
+        {
+            this->target_kr = kr;
+            this->target_freq_resonant = freq_resonant;
+            this->target_freq_cut = freq_cut;
+            this->method_mode = mode;
+            this->tune_qr_compile(fs);
+        }
+
+        /**
+         * @brief Decodes an anonymous active active QR controller back into user-friendly fields to initialize the tuner.
+         * @note Designed for plug-and-play tuning tools to mirror existing controller running contexts shock-free.
+         * @param[in] active_ctrl Pointer to the currently running unmodified execution QR controller.
+         * @param[in] mode Discretization mapping strategy under which active_ctrl was historically compiled.
+         * @param[in] fs Control loop execution sampling frequency (Hz).
+         */
+        void init_from_ctrl(const qr_ctrl_t* active_ctrl, ctl_tune_qr_mode_e mode, parameter_gt fs)
+        {
+            assert(active_ctrl != NULL);
+            assert(fs > 0.0f);
+            parameter_gt float_b0 = CtlScalar(active_ctrl->coef.b0);
+            parameter_gt float_b2 = CtlScalar(active_ctrl->coef.b2);
+            parameter_gt float_a1 = CtlScalar(active_ctrl->coef.a1);
+            parameter_gt float_a2 = CtlScalar(active_ctrl->coef.a2);
+            if (CtlScalar(std::fabs(CtlScalar(float_b0 + float_b2))) > 1e-4f)
+            {
+                this->target_kr = 0.0f;
+                this->target_freq_resonant = 0.0f;
+                this->target_freq_cut = 0.0f;
+                this->method_mode = mode;
+                this->shadow_coef.b0 = CtlScalar(0.0);
+                this->shadow_coef.b2 = CtlScalar(0.0);
+                this->shadow_coef.a1 = CtlScalar(2.0);
+                this->shadow_coef.a2 = (-CtlScalar(1.0));
+                this->flag_update_pending = {};
+                return;
+            }
+            this->method_mode = mode;
+            parameter_gt k_tustin = 2.0f * fs;
+            parameter_gt num_ratio = 2.0f - 2.0f * float_a2 - 2.0f * float_a1;
+            parameter_gt den_ratio = 2.0f - 2.0f * float_a2 + 2.0f * float_a1;
+            if (den_ratio < CtlScalar(1.0e-12))
+                den_ratio = CtlScalar(1.0e-12);
+            parameter_gt wr_sq_derived = (k_tustin * k_tustin) * (num_ratio / den_ratio);
+            if (wr_sq_derived < 0.0f)
+                wr_sq_derived = 0.0f;
+            parameter_gt wr_derived = CtlScalar(std::sqrt(CtlScalar(wr_sq_derived)));
+            if (mode == CTL_TUNE_QR_PREWARPED)
+            {
+                parameter_gt half_angle = wr_derived * (0.5f / fs);
+                if (half_angle < CtlScalar(1.0e-12))
+                    half_angle = CtlScalar(1.0e-12);
+                if (half_angle > (CtlScalar(3.141592653589793238462643383279) * CtlScalar(0.5) - CtlScalar(1.0e-12)))
+                    half_angle = CtlScalar(3.141592653589793238462643383279) * CtlScalar(0.5) - CtlScalar(1.0e-12);
+                k_tustin = wr_derived / CtlScalar(std::tan(CtlScalar(half_angle)));
+                wr_sq_derived = (k_tustin * k_tustin) * (num_ratio / den_ratio);
+                if (wr_sq_derived < 0.0f)
+                    wr_sq_derived = 0.0f;
+                wr_derived = CtlScalar(std::sqrt(CtlScalar(wr_sq_derived)));
+            }
+            this->target_freq_resonant = wr_derived / CtlScalar(6.283185307179586476925286766559);
+            parameter_gt D0_derived = (2.0f * k_tustin * k_tustin - 2.0f * wr_sq_derived) / float_a1;
+            if (CtlScalar(std::fabs(CtlScalar(float_a1))) < CtlScalar(1.0e-12))
+            {
+                D0_derived = (4.0f * k_tustin * k_tustin) / (1.0f + float_a1 - float_a2);
+            }
+            parameter_gt wc_derived =
+                (float_a2 * D0_derived + (k_tustin * k_tustin) + wr_sq_derived) / (2.0f * k_tustin);
+            if (wc_derived < 0.0f)
+                wc_derived = 0.0f;
+            this->target_freq_cut = wc_derived / CtlScalar(6.283185307179586476925286766559);
+            if (wc_derived > CtlScalar(1.0e-12))
+            {
+                this->target_kr = (float_b0 * D0_derived) / (2.0f * wc_derived * k_tustin);
+            }
+            else
+            {
+                this->target_kr = 0.0f;
+            }
+            this->shadow_coef = active_ctrl->coef;
+            this->flag_update_pending = {};
+        }
+    };
 
     /**
      * @brief Joint initialization routine configuring both the ideal R controller core and tuner companion simultaneously.
@@ -224,148 +331,10 @@ template <typename CtlScalar = float> struct proportional_resonant_tuner
     {
         assert(r != NULL);
         assert(tuner != NULL);
-        ctl_tune_resonant(tuner, kr, freq_resonant, fs);
+        tuner->tune_resonant(kr, freq_resonant, fs);
         r->coef = tuner->shadow_coef;
-        proportional_resonant<CtlScalar>::ctl_clear_resonant_controller(r);
-        tuner->flag_update_pending = 0;
-    }
-
-    /**
-     * @brief Compiles physical parameters inside the QR tuner into staging digital shadow coefficients.
-     * @details Performs background algebraic discretization without affecting the running loop.
-     * @param[in,out] tuner Pointer to the background QR tuner companion instance.
-     * @param[in] fs Control loop execution sampling frequency (Hz).
-     */
-    static inline void ctl_tune_qr_compile(ctl_qr_tuner_t* tuner, parameter_gt fs)
-    {
-        assert(tuner != NULL);
-        assert(fs > 0.0f);
-        if ((tuner->target_freq_resonant <= 0.0f) || (tuner->target_freq_resonant >= (fs * 0.5f)) ||
-            (tuner->target_freq_cut <= 0.0f) || (tuner->target_freq_cut >= (fs * 0.5f)) || (tuner->target_kr < 0.0f))
-        {
-            return;
-        }
-        parameter_gt wr = ((parameter_gt)(6.283185307179586476925286766559)) * tuner->target_freq_resonant;
-        parameter_gt wc = ((parameter_gt)(6.283185307179586476925286766559)) * tuner->target_freq_cut;
-        parameter_gt k_val = 2.0f * fs;
-        if (tuner->method_mode == CTL_TUNE_QR_PREWARPED)
-        {
-            parameter_gt half_angle =
-                ((parameter_gt)(3.141592653589793238462643383279)) * tuner->target_freq_resonant / fs;
-            if (half_angle < ((parameter_gt)(1.0e-12)))
-                half_angle = ((parameter_gt)(1.0e-12));
-            if (half_angle > (((parameter_gt)(3.141592653589793238462643383279)) * ((parameter_gt)(0.5)) -
-                                 ((parameter_gt)(1.0e-12))))
-                half_angle = ((parameter_gt)(3.141592653589793238462643383279)) * ((parameter_gt)(0.5)) -
-                             ((parameter_gt)(1.0e-12));
-            k_val = wr / ((parameter_gt)std::tan((CtlScalar)(half_angle)));
-        }
-        proportional_resonant<CtlScalar>::ctl_calc_qr_ctrl_coef(&tuner->shadow_coef, tuner->target_kr, wc, wr, k_val);
-        tuner->flag_update_pending = 1;
-    }
-
-    /**
-     * @brief Inputs new physical objectives into the QR tuner workspace and triggers automatic compilation.
-     * @param[out] tuner Pointer to the background QR tuner companion instance.
-     * @param[in] kr Target quasi-resonant gain.
-     * @param[in] freq_resonant Target resonant center frequency (Hz).
-     * @param[in] freq_cut Target filter cutoff damping bandwidth (Hz).
-     * @param[in] mode Discretization mapping operational strategy flag (Tustin or Prewarped).
-     * @param[in] fs Control loop execution sampling frequency (Hz).
-     */
-    static inline void ctl_tune_qr(ctl_qr_tuner_t* tuner,
-        parameter_gt kr,
-        parameter_gt freq_resonant,
-        parameter_gt freq_cut,
-        ctl_tune_qr_mode_e mode,
-        parameter_gt fs)
-    {
-        assert(tuner != NULL);
-        tuner->target_kr = kr;
-        tuner->target_freq_resonant = freq_resonant;
-        tuner->target_freq_cut = freq_cut;
-        tuner->method_mode = mode;
-        ctl_tune_qr_compile(tuner, fs);
-    }
-
-    /**
-     * @brief Decodes an anonymous active active QR controller back into user-friendly fields to initialize the tuner.
-     * @note Designed for plug-and-play tuning tools to mirror existing controller running contexts shock-free.
-     * @param[out] tuner Pointer to the background QR tuner companion instance to be backward initialized.
-     * @param[in] active_ctrl Pointer to the currently running unmodified execution QR controller.
-     * @param[in] mode Discretization mapping strategy under which active_ctrl was historically compiled.
-     * @param[in] fs Control loop execution sampling frequency (Hz).
-     */
-    static inline void ctl_init_qr_tuner_from_ctrl(ctl_qr_tuner_t* tuner,
-        const qr_ctrl_t* active_ctrl,
-        ctl_tune_qr_mode_e mode,
-        parameter_gt fs)
-    {
-        assert(tuner != NULL);
-        assert(active_ctrl != NULL);
-        assert(fs > 0.0f);
-        parameter_gt float_b0 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.b0)));
-        parameter_gt float_b2 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.b2)));
-        parameter_gt float_a1 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.a1)));
-        parameter_gt float_a2 = ((parameter_gt)((CtlScalar)(active_ctrl->coef.a2)));
-        if (((parameter_gt)std::fabs((CtlScalar)(float_b0 + float_b2))) > 1e-4f)
-        {
-            tuner->target_kr = 0.0f;
-            tuner->target_freq_resonant = 0.0f;
-            tuner->target_freq_cut = 0.0f;
-            tuner->method_mode = mode;
-            tuner->shadow_coef.b0 = ((ctrl_gt)((CtlScalar)(0.0)));
-            tuner->shadow_coef.b2 = ((ctrl_gt)((CtlScalar)(0.0)));
-            tuner->shadow_coef.a1 = ((ctrl_gt)((CtlScalar)(2.0)));
-            tuner->shadow_coef.a2 = (-((ctrl_gt)((CtlScalar)(1.0))));
-            tuner->flag_update_pending = 0;
-            return;
-        }
-        tuner->method_mode = mode;
-        parameter_gt k_tustin = 2.0f * fs;
-        parameter_gt num_ratio = 2.0f - 2.0f * float_a2 - 2.0f * float_a1;
-        parameter_gt den_ratio = 2.0f - 2.0f * float_a2 + 2.0f * float_a1;
-        if (den_ratio < ((parameter_gt)(1.0e-12)))
-            den_ratio = ((parameter_gt)(1.0e-12));
-        parameter_gt wr_sq_derived = (k_tustin * k_tustin) * (num_ratio / den_ratio);
-        if (wr_sq_derived < 0.0f)
-            wr_sq_derived = 0.0f;
-        parameter_gt wr_derived = ((parameter_gt)std::sqrt((CtlScalar)(wr_sq_derived)));
-        if (mode == CTL_TUNE_QR_PREWARPED)
-        {
-            parameter_gt half_angle = wr_derived * (0.5f / fs);
-            if (half_angle < ((parameter_gt)(1.0e-12)))
-                half_angle = ((parameter_gt)(1.0e-12));
-            if (half_angle > (((parameter_gt)(3.141592653589793238462643383279)) * ((parameter_gt)(0.5)) -
-                                 ((parameter_gt)(1.0e-12))))
-                half_angle = ((parameter_gt)(3.141592653589793238462643383279)) * ((parameter_gt)(0.5)) -
-                             ((parameter_gt)(1.0e-12));
-            k_tustin = wr_derived / ((parameter_gt)std::tan((CtlScalar)(half_angle)));
-            wr_sq_derived = (k_tustin * k_tustin) * (num_ratio / den_ratio);
-            if (wr_sq_derived < 0.0f)
-                wr_sq_derived = 0.0f;
-            wr_derived = ((parameter_gt)std::sqrt((CtlScalar)(wr_sq_derived)));
-        }
-        tuner->target_freq_resonant = wr_derived / ((parameter_gt)(6.283185307179586476925286766559));
-        parameter_gt D0_derived = (2.0f * k_tustin * k_tustin - 2.0f * wr_sq_derived) / float_a1;
-        if (((parameter_gt)std::fabs((CtlScalar)(float_a1))) < ((parameter_gt)(1.0e-12)))
-        {
-            D0_derived = (4.0f * k_tustin * k_tustin) / (1.0f + float_a1 - float_a2);
-        }
-        parameter_gt wc_derived = (float_a2 * D0_derived + (k_tustin * k_tustin) + wr_sq_derived) / (2.0f * k_tustin);
-        if (wc_derived < 0.0f)
-            wc_derived = 0.0f;
-        tuner->target_freq_cut = wc_derived / ((parameter_gt)(6.283185307179586476925286766559));
-        if (wc_derived > ((parameter_gt)(1.0e-12)))
-        {
-            tuner->target_kr = (float_b0 * D0_derived) / (2.0f * wc_derived * k_tustin);
-        }
-        else
-        {
-            tuner->target_kr = 0.0f;
-        }
-        tuner->shadow_coef = active_ctrl->coef;
-        tuner->flag_update_pending = 0;
+        r->clear_controller();
+        tuner->flag_update_pending = {};
     }
 
     /**
@@ -388,10 +357,12 @@ template <typename CtlScalar = float> struct proportional_resonant_tuner
     {
         assert(r != NULL);
         assert(tuner != NULL);
-        ctl_tune_qr(tuner, kr, freq_resonant, freq_cut, mode, fs);
+        tuner->tune_qr(kr, freq_resonant, freq_cut, mode, fs);
         r->coef = tuner->shadow_coef;
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(r);
-        tuner->flag_update_pending = 0;
+        r->clear_controller();
+        tuner->flag_update_pending = {};
     }
+
+    using state = ctl_resonant_tuner_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

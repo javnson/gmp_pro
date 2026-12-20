@@ -2,7 +2,7 @@
 /**
  * @file encoder_calibrate.hpp
  * @brief Calibrate a single-turn absolute position encoder at a fixed electrical angle.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/basic/encoder_calibrate.h.
+ * @details C++17 control API derived from ctl/component/motor_control/basic/encoder_calibrate.h.
  */
 #pragma once
 
@@ -10,7 +10,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/motor_control/current_loop/foc_core.hpp>
 #include <cctl/ctl_component/motor_control/interface/encoder.hpp>
-#include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Calibrate a single-turn absolute position encoder at a fixed electrical angle.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct encoder_calibrate
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                     ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;         ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;         ///< Shared type from control_math.
@@ -52,7 +51,7 @@ template <typename CtlScalar = float> struct encoder_calibrate
     /**
      * @brief Calibration configuration and state. Both attached objects are borrowed.
      */
-    typedef struct _tag_position_enc_calibrate
+    struct position_enc_calibrate_t
     {
         /**
          * @brief Last committed mechanical offset in turns.
@@ -98,57 +97,52 @@ template <typename CtlScalar = float> struct encoder_calibrate
          * @brief First tick of the dwell interval.
          */
         uint32_t switch_time;
-    } position_enc_calibrate_t;
 
-    /**
-     * @brief Reset alignment and clear current references and voltage feedforward.
-     * @details The committed encoder offset and the caller's drive enable are preserved.
-     * @param[in,out] obj Initialized calibrator.
-     * @post The next run requires four fresh stable displacements.
-     */
-    static inline void ctl_clear_position_encoder_calibrator(position_enc_calibrate_t* obj)
-    {
-        obj->flag_stage1 = 0;
-        obj->flag_position_convergence = 0x0F;
-        obj->switch_time = 0;
-        obj->old_position = obj->pos_enc ? obj->pos_enc->encif.position : ((ctrl_gt)((CtlScalar)(0.0)));
-        if (obj->mc)
+        /**
+         * @brief Reset alignment and clear current references and voltage feedforward.
+         * @details The committed encoder offset and the caller's drive enable are preserved.
+         * @post The next run requires four fresh stable displacements.
+         */
+        void clear_position_encoder_calibrator()
         {
-            foc_core<CtlScalar>::ctl_set_foc_core_idq_ref(obj->mc,
-                ((ctrl_gt)((CtlScalar)(0.0))),
-                ((ctrl_gt)((CtlScalar)(0.0))));
-            control_math<CtlScalar>::ctl_vector2_clear(&obj->mc->vdq_ff);
+            this->flag_stage1 = {};
+            this->flag_position_convergence = 0x0F;
+            this->switch_time = {};
+            this->old_position = this->pos_enc ? this->pos_enc->encif.position : CtlScalar(0.0);
+            if (this->mc)
+            {
+                this->mc->set_foc_core_idq_ref((ctrl_gt)(CtlScalar(0.0)), (ctrl_gt)(CtlScalar(0.0)));
+                this->mc->vdq_ff = {};
+            }
         }
-    }
 
-    /**
-     * @brief Bind the controller and single-turn encoder after their initialization.
-     * @param[out] obj Calibrator state.
-     * @param[in,out] mc FOC core with a fixed electrical zero angle during alignment.
-     * @param[in,out] pos_enc Encoder with a valid initial sample.
-     * @param[in] align_current Positive d-axis current reference (pu).
-     * @param[in] current_limit Positive q-current trip threshold (pu).
-     * @param[in] pos_delta Stable displacement threshold in mechanical turns, in (0, 0.5].
-     * @param[in] wait_time_ticks Dwell in ticks, strictly less than UINT32_MAX.
-     * @post The borrowed controller is left with zero current references and zero voltage feedforward.
-     */
-    static inline void ctl_init_position_encoder_calibrator(position_enc_calibrate_t* obj,
-        mc_foc_core_t* mc,
-        pos_encoder_t* pos_enc,
-        ctrl_gt align_current,
-        ctrl_gt current_limit,
-        ctrl_gt pos_delta,
-        uint32_t wait_time_ticks)
-    {
-        obj->mc = mc;
-        obj->pos_enc = pos_enc;
-        obj->offset = pos_enc ? pos_enc->offset : ((ctrl_gt)((CtlScalar)(0.0)));
-        obj->current_target = align_current;
-        obj->current_limit = current_limit;
-        obj->position_delta_target = pos_delta;
-        obj->wait_time = wait_time_ticks;
-        ctl_clear_position_encoder_calibrator(obj);
-    }
+        /**
+         * @brief Bind the controller and single-turn encoder after their initialization.
+         * @param[in,out] mc_arg FOC core with a fixed electrical zero angle during alignment.
+         * @param[in,out] pos_enc_arg Encoder with a valid initial sample.
+         * @param[in] align_current Positive d-axis current reference (pu).
+         * @param[in] current_limit_arg Positive q-current trip threshold (pu).
+         * @param[in] pos_delta Stable displacement threshold in mechanical turns, in (0, 0.5].
+         * @param[in] wait_time_ticks Dwell in ticks, strictly less than UINT32_MAX.
+         * @post The borrowed controller is left with zero current references and zero voltage feedforward.
+         */
+        void init_position_encoder_calibrator(mc_foc_core_t* mc_arg,
+            pos_encoder_t* pos_enc_arg,
+            ctrl_gt align_current,
+            ctrl_gt current_limit_arg,
+            ctrl_gt pos_delta,
+            uint32_t wait_time_ticks)
+        {
+            this->mc = mc_arg;
+            this->pos_enc = pos_enc_arg;
+            this->offset = pos_enc_arg ? pos_enc_arg->offset : CtlScalar(0.0);
+            this->current_target = align_current;
+            this->current_limit = current_limit_arg;
+            this->position_delta_target = pos_delta;
+            this->wait_time = wait_time_ticks;
+            this->clear_position_encoder_calibrator();
+        }
+    };
 
     /**
      * @brief Apply d-axis current, check four consecutive displacements, then wait and capture zero.
@@ -165,31 +159,30 @@ template <typename CtlScalar = float> struct encoder_calibrate
     {
         if (!obj)
             return CTL_ENCODER_CALIBRATION_ERROR;
-        if (!obj->mc || !obj->pos_enc || !(obj->current_target > ((ctrl_gt)((CtlScalar)(0.0)))) ||
-            !(obj->current_limit > ((ctrl_gt)((CtlScalar)(0.0)))) ||
-            !(obj->position_delta_target > ((ctrl_gt)((CtlScalar)(0.0)))) ||
-            !(obj->position_delta_target <= ((ctrl_gt)((CtlScalar)(0.5)))) || obj->wait_time == UINT32_MAX)
+        if (!obj->mc || !obj->pos_enc || !(obj->current_target > CtlScalar(0.0)) ||
+            !(obj->current_limit > CtlScalar(0.0)) || !(obj->position_delta_target > CtlScalar(0.0)) ||
+            !(obj->position_delta_target <= CtlScalar(0.5)) || obj->wait_time == UINT32_MAX)
         {
-            ctl_clear_position_encoder_calibrator(obj);
+            obj->clear_position_encoder_calibrator();
             return CTL_ENCODER_CALIBRATION_ERROR;
         }
         const ctrl_gt iq = obj->mc->idq0.dat[control_math<CtlScalar>::phase_q];
-        const ctrl_gt position = motor_universal_interface<CtlScalar>::ctl_get_encoder_position(&obj->pos_enc->encif);
+        const ctrl_gt position = obj->pos_enc->encif.get_encoder_position();
         if (!(iq >= -obj->current_limit && iq <= obj->current_limit) ||
-            !(position >= ((ctrl_gt)((CtlScalar)(0.0))) && position <= ((ctrl_gt)((CtlScalar)(1.0)))))
+            !(position >= CtlScalar(0.0) && position <= CtlScalar(1.0)))
         {
-            ctl_clear_position_encoder_calibrator(obj);
+            obj->clear_position_encoder_calibrator();
             return CTL_ENCODER_CALIBRATION_ERROR;
         }
         if (!obj->flag_stage1)
         {
-            foc_core<CtlScalar>::ctl_set_foc_core_idq_ref(obj->mc, obj->current_target, ((ctrl_gt)((CtlScalar)(0.0))));
-            control_math<CtlScalar>::ctl_vector2_clear(&obj->mc->vdq_ff);
+            obj->mc->set_foc_core_idq_ref(obj->current_target, (ctrl_gt)(CtlScalar(0.0)));
+            obj->mc->vdq_ff = {};
             ctrl_gt delta = position - obj->old_position;
-            if (delta < ((ctrl_gt)((CtlScalar)(0.0))))
+            if (delta < CtlScalar(0.0))
                 delta = -delta;
-            if (delta > ((ctrl_gt)((CtlScalar)(0.5))))
-                delta = ((ctrl_gt)((CtlScalar)(1.0))) - delta;
+            if (delta > CtlScalar(0.5))
+                delta = CtlScalar(1.0) - delta;
             obj->flag_position_convergence =
                 ((obj->flag_position_convergence << 1) | (delta >= obj->position_delta_target)) & 0x0F;
             obj->old_position = position;
@@ -202,10 +195,12 @@ template <typename CtlScalar = float> struct encoder_calibrate
         }
         if ((uint32_t)(now - obj->switch_time) <= obj->wait_time)
             return CTL_ENCODER_CALIBRATION_RUNNING;
-        obj->offset = position == ((ctrl_gt)((CtlScalar)(1.0))) ? ((ctrl_gt)((CtlScalar)(0.0))) : position;
-        encoder<CtlScalar>::ctl_set_pos_encoder_offset(obj->pos_enc, obj->offset);
-        ctl_clear_position_encoder_calibrator(obj);
+        obj->offset = position == CtlScalar(1.0) ? CtlScalar(0.0) : position;
+        obj->pos_enc->set_offset(obj->offset);
+        obj->clear_position_encoder_calibrator();
         return CTL_ENCODER_CALIBRATION_COMPLETE;
     }
+
+    using state = position_enc_calibrate_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

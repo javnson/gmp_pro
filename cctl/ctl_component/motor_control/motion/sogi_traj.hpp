@@ -2,7 +2,7 @@
 /**
  * @file sogi_traj.hpp
  * @brief Implements a State-Variable Filter (SOGI) based Trajectory Planner.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/motion/sogi_traj.h.
+ * @details C++17 control API derived from ctl/component/motor_control/motion/sogi_traj.h.
  */
 // Implementation: ctl/component/motor_control/motion/src/ctl_mc_sogi_traj.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_sogi.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a State-Variable Filter (SOGI) based Trajectory Planner.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sogi_traj
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t; ///< Shared type from divider.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;        ///< Shared type from control_math.
@@ -37,7 +37,7 @@ template <typename CtlScalar = float> struct sogi_traj
     /**
      * @brief Initialization parameters for the SOGI Trajectory Planner.
      */
-    typedef struct _tag_sogi_planner_init
+    struct ctl_sogi_planner_init_t
     {
         /**
          * @brief Execution frequency of the motion layer (Hz).
@@ -63,12 +63,12 @@ template <typename CtlScalar = float> struct sogi_traj
          * @brief Time threshold to trigger divergence fault (ms).
          */
         parameter_gt fault_time_ms;
-    } ctl_sogi_planner_init_t;
+    };
 
     /**
      * @brief Main structure for the SOGI trajectory planner.
      */
-    typedef struct _tag_sogi_planner
+    struct ctl_sogi_planner_t
     {
         /**
          * @brief Real position feedback.
@@ -158,7 +158,169 @@ template <typename CtlScalar = float> struct sogi_traj
          * @brief Nonzero when target reached is active.
          */
         fast_gt flag_target_reached;
-    } ctl_sogi_planner_t;
+
+        /**
+         * @brief Connect the SOGI planner.
+         * @param[in] pos_if_arg Position feedback interface. Keep it valid while attached.
+         * @param[in] div_shared_arg Divider interface for div shared.
+         */
+        void attach(rotation_ift* pos_if_arg, ctl_divider_t* div_shared_arg)
+        {
+            assert(pos_if_arg != NULL);
+            assert(div_shared_arg != NULL);
+            assert(div_shared_arg->target >= 3);
+            this->pos_if = pos_if_arg;
+            this->div_shared = div_shared_arg;
+        }
+
+        /**
+         * @brief Bumpless Sync: Snaps the planner's states to the actual motor feedback.
+         */
+        void sync()
+        {
+            if (this->pos_if)
+            {
+                this->planner_revs = this->pos_if->revolutions;
+                this->planner_angle = this->pos_if->position;
+                this->target_revs = this->planner_revs;
+                this->target_angle = this->planner_angle;
+            }
+            this->planner_vel_pu = CtlScalar(0.0);
+            this->planner_acc_pu = CtlScalar(0.0);
+            this->sogi_core.clear();
+            this->divergence_cnt = {};
+            this->flag_fault_divergence = {};
+            this->flag_target_reached = 1;
+        }
+
+        /**
+         * @brief Set the SOGI target.
+         * @param[in] target_revs_arg Whole turns of the position reference.
+         * @param[in] target_angle_arg Fractional turn of the commanded mechanical position.
+         */
+        void set_sogi_target(int32_t target_revs_arg, ctrl_gt target_angle_arg)
+        {
+            this->target_revs = target_revs_arg;
+            this->target_angle = target_angle_arg;
+            this->flag_target_reached = {};
+        }
+
+        /**
+         * @brief Executes Time-Division Multiplexed (TDM) SOGI Trajectory Planning.
+         */
+        void step_tdm()
+        {
+            if (!this->flag_enable || this->flag_fault_divergence)
+                return;
+            uint32_t cur_slot = this->div_shared->get_cnt();
+            if (cur_slot == 1)
+            {
+                ctrl_gt dist_to_go = ctl_calc_pos_err_4param(this->target_revs,
+                    this->target_angle,
+                    this->planner_revs,
+                    this->planner_angle);
+                ctrl_gt abs_v = (this->planner_vel_pu > CtlScalar(0.0)) ? this->planner_vel_pu : -this->planner_vel_pu;
+                ctrl_gt abs_dist = (dist_to_go > CtlScalar(0.0)) ? dist_to_go : -dist_to_go;
+                if (abs_dist <= this->arrival_tol_revs && abs_v <= this->arrival_tol_vel)
+                {
+                    this->planner_vel_pu = CtlScalar(0.0);
+                    this->planner_acc_pu = CtlScalar(0.0);
+                    this->planner_revs = this->target_revs;
+                    this->planner_angle = this->target_angle;
+                    this->sogi_core.clear();
+                    this->flag_target_reached = 1;
+                    return;
+                }
+                ctrl_gt accel_sgn_v =
+                    (this->planner_vel_pu >= CtlScalar(0.0)) ? this->planner_acc_pu : -this->planner_acc_pu;
+                ctrl_gt s_brake = (this->coef_brake_v * abs_v) + (this->coef_brake_a * accel_sgn_v);
+                if (s_brake < CtlScalar(0.0))
+                    s_brake = CtlScalar(0.0);
+                ctrl_gt raw_speed_ref = CtlScalar(0.0);
+                ctrl_gt direction = (dist_to_go > CtlScalar(0.0)) ? CtlScalar(1.0) : (-CtlScalar(1.0));
+                ctrl_gt dir_judge = (dist_to_go * this->planner_vel_pu);
+                fast_gt moving_towards = (dir_judge >= CtlScalar(0.0)) ? 1 : 0;
+                if (moving_towards && (abs_dist <= s_brake))
+                {
+                    raw_speed_ref = CtlScalar(0.0);
+                }
+                else
+                {
+                    raw_speed_ref = (direction * this->max_vel_limit);
+                }
+                this->sogi_core.step(raw_speed_ref);
+                this->planner_vel_pu = this->sogi_core.get_qs();
+                ctrl_gt sogi_ds = this->sogi_core.get_ds();
+                this->planner_acc_pu = (sogi_ds * this->omega_0_pu);
+                ctrl_gt delta_angle = (this->planner_vel_pu * this->scale_v_to_rev);
+                this->planner_angle += delta_angle;
+                while (this->planner_angle >= CtlScalar(1.0))
+                {
+                    this->planner_angle -= CtlScalar(1.0);
+                    this->planner_revs++;
+                }
+                while (this->planner_angle < CtlScalar(0.0))
+                {
+                    this->planner_angle += CtlScalar(1.0);
+                    this->planner_revs--;
+                }
+            }
+            else if (cur_slot == 2)
+            {
+                ctrl_gt following_error = ctl_calc_pos_err_4param(this->planner_revs,
+                    this->planner_angle,
+                    this->pos_if->revolutions,
+                    this->pos_if->position);
+                ctrl_gt abs_err = (following_error > CtlScalar(0.0)) ? following_error : -following_error;
+                if (abs_err > this->tracking_err_limit)
+                {
+                    this->divergence_cnt++;
+                    if (this->divergence_cnt >= this->divergence_limit)
+                    {
+                        this->flag_fault_divergence = 1;
+                        this->planner_vel_pu = CtlScalar(0.0);
+                        this->planner_acc_pu = CtlScalar(0.0);
+                        this->sogi_core.clear();
+                    }
+                }
+                else
+                {
+                    if (this->divergence_cnt > 0)
+                        this->divergence_cnt--;
+                }
+            }
+        }
+
+        /**
+         * @brief Initialize the SOGI planner.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const ctl_sogi_planner_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs_motion > CtlScalar(1.0e-12)) ? init->fs_motion : 1000.0f;
+            parameter_gt omega_base = (init->omega_base > CtlScalar(1.0e-12)) ? init->omega_base : 1.0f;
+            parameter_gt e_const = 2.7182818f;
+            parameter_gt w0 = (init->max_accel_pu * e_const) / init->max_vel_pu;
+            parameter_gt fn = w0 / CtlScalar(6.283185307179586476925286766559);
+            this->sogi_core.init(2.0f, fn, fs_safe);
+            this->max_vel_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_vel_pu))));
+            this->omega_0_pu = CtlScalar(w0);
+            parameter_gt scale_time_to_rev = omega_base / CtlScalar(6.283185307179586476925286766559);
+            this->scale_v_to_rev = CtlScalar(scale_time_to_rev / fs_safe);
+            parameter_gt k_v = (2.0f / w0) * scale_time_to_rev;
+            parameter_gt k_a = (1.0f / (w0 * w0)) * scale_time_to_rev;
+            this->coef_brake_v = CtlScalar(k_v);
+            this->coef_brake_a = CtlScalar(k_a);
+            this->arrival_tol_vel = ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_vel_pu * 0.005f))));
+            this->arrival_tol_revs = CtlScalar(k_v * init->max_vel_pu * 0.01f);
+            this->tracking_err_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->tracking_err_limit))));
+            this->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+            if (this->divergence_limit < 1)
+                this->divergence_limit = 1;
+            this->sync();
+            this->flag_enable = {};
+        }
+    };
 
     /**
      * @brief Safely calculates pure position difference (Target - Feedback).
@@ -172,183 +334,12 @@ template <typename CtlScalar = float> struct sogi_traj
     {
         int32_t d_revs = t_revs - f_revs;
         if (d_revs > 100)
-            return ((ctrl_gt)((CtlScalar)(100.0f)));
+            return CtlScalar(100.0f);
         if (d_revs < -100)
-            return ((ctrl_gt)((CtlScalar)(-100.0f)));
-        return ((ctrl_gt)((CtlScalar)((CtlScalar)d_revs))) + (t_ang - f_ang);
+            return CtlScalar(-100.0f);
+        return ((ctrl_gt)(CtlScalar((CtlScalar)d_revs))) + (t_ang - f_ang);
     }
 
-    /**
-     * @brief Connect the SOGI planner.
-     * @param[in,out] planner SOGI planner instance.
-     * @param[in] pos_if Position feedback interface. Keep it valid while attached.
-     * @param[in] div_shared Divider interface for div shared.
-     */
-    static inline void ctl_attach_sogi_planner(ctl_sogi_planner_t* planner,
-        rotation_ift* pos_if,
-        ctl_divider_t* div_shared)
-    {
-        assert(pos_if != NULL);
-        assert(div_shared != NULL);
-        assert(div_shared->target >= 3);
-        planner->pos_if = pos_if;
-        planner->div_shared = div_shared;
-    }
-
-    /**
-     * @brief Bumpless Sync: Snaps the planner's states to the actual motor feedback.
-     * @param[in,out] planner SOGI planner instance.
-     */
-    static inline void ctl_sync_sogi_planner(ctl_sogi_planner_t* planner)
-    {
-        if (planner->pos_if)
-        {
-            planner->planner_revs = planner->pos_if->revolutions;
-            planner->planner_angle = planner->pos_if->position;
-            planner->target_revs = planner->planner_revs;
-            planner->target_angle = planner->planner_angle;
-        }
-        planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&planner->sogi_core);
-        planner->divergence_cnt = 0;
-        planner->flag_fault_divergence = 0;
-        planner->flag_target_reached = 1;
-    }
-
-    /**
-     * @brief Set the SOGI target.
-     * @param[in,out] planner SOGI planner instance.
-     * @param[in] target_revs Whole turns of the position reference.
-     * @param[in] target_angle Fractional turn of the commanded mechanical position.
-     */
-    static inline void ctl_set_sogi_target(ctl_sogi_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
-    {
-        planner->target_revs = target_revs;
-        planner->target_angle = target_angle;
-        planner->flag_target_reached = 0;
-    }
-
-    /**
-     * @brief Executes Time-Division Multiplexed (TDM) SOGI Trajectory Planning.
-     * @param[in,out] planner SOGI planner instance.
-     */
-    static inline void ctl_step_sogi_planner_tdm(ctl_sogi_planner_t* planner)
-    {
-        if (!planner->flag_enable || planner->flag_fault_divergence)
-            return;
-        uint32_t cur_slot = divider<CtlScalar>::ctl_divider_get_cnt(planner->div_shared);
-        if (cur_slot == 1)
-        {
-            ctrl_gt dist_to_go = ctl_calc_pos_err_4param(planner->target_revs,
-                planner->target_angle,
-                planner->planner_revs,
-                planner->planner_angle);
-            ctrl_gt abs_v = (planner->planner_vel_pu > ((ctrl_gt)((CtlScalar)(0.0)))) ? planner->planner_vel_pu
-                                                                                      : -planner->planner_vel_pu;
-            ctrl_gt abs_dist = (dist_to_go > ((ctrl_gt)((CtlScalar)(0.0)))) ? dist_to_go : -dist_to_go;
-            if (abs_dist <= planner->arrival_tol_revs && abs_v <= planner->arrival_tol_vel)
-            {
-                planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                planner->planner_revs = planner->target_revs;
-                planner->planner_angle = planner->target_angle;
-                discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&planner->sogi_core);
-                planner->flag_target_reached = 1;
-                return;
-            }
-            ctrl_gt accel_sgn_v = (planner->planner_vel_pu >= ((ctrl_gt)((CtlScalar)(0.0)))) ? planner->planner_acc_pu
-                                                                                             : -planner->planner_acc_pu;
-            ctrl_gt s_brake = control_math<CtlScalar>::scalar_mul((planner->coef_brake_v), (abs_v)) +
-                              control_math<CtlScalar>::scalar_mul((planner->coef_brake_a), (accel_sgn_v));
-            if (s_brake < ((ctrl_gt)((CtlScalar)(0.0))))
-                s_brake = ((ctrl_gt)((CtlScalar)(0.0)));
-            ctrl_gt raw_speed_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-            ctrl_gt direction = (dist_to_go > ((ctrl_gt)((CtlScalar)(0.0)))) ? ((ctrl_gt)((CtlScalar)(1.0)))
-                                                                             : (-((ctrl_gt)((CtlScalar)(1.0))));
-            ctrl_gt dir_judge = control_math<CtlScalar>::scalar_mul((dist_to_go), (planner->planner_vel_pu));
-            fast_gt moving_towards = (dir_judge >= ((ctrl_gt)((CtlScalar)(0.0)))) ? 1 : 0;
-            if (moving_towards && (abs_dist <= s_brake))
-            {
-                raw_speed_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-            }
-            else
-            {
-                raw_speed_ref = control_math<CtlScalar>::scalar_mul((direction), (planner->max_vel_limit));
-            }
-            discrete_sogi<CtlScalar>::ctl_step_discrete_sogi(&planner->sogi_core, raw_speed_ref);
-            planner->planner_vel_pu = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_qs(&planner->sogi_core);
-            ctrl_gt sogi_ds = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_ds(&planner->sogi_core);
-            planner->planner_acc_pu = control_math<CtlScalar>::scalar_mul((sogi_ds), (planner->omega_0_pu));
-            ctrl_gt delta_angle =
-                control_math<CtlScalar>::scalar_mul((planner->planner_vel_pu), (planner->scale_v_to_rev));
-            planner->planner_angle += delta_angle;
-            while (planner->planner_angle >= ((ctrl_gt)((CtlScalar)(1.0))))
-            {
-                planner->planner_angle -= ((ctrl_gt)((CtlScalar)(1.0)));
-                planner->planner_revs++;
-            }
-            while (planner->planner_angle < ((ctrl_gt)((CtlScalar)(0.0))))
-            {
-                planner->planner_angle += ((ctrl_gt)((CtlScalar)(1.0)));
-                planner->planner_revs--;
-            }
-        }
-        else if (cur_slot == 2)
-        {
-            ctrl_gt following_error = ctl_calc_pos_err_4param(planner->planner_revs,
-                planner->planner_angle,
-                planner->pos_if->revolutions,
-                planner->pos_if->position);
-            ctrl_gt abs_err = (following_error > ((ctrl_gt)((CtlScalar)(0.0)))) ? following_error : -following_error;
-            if (abs_err > planner->tracking_err_limit)
-            {
-                planner->divergence_cnt++;
-                if (planner->divergence_cnt >= planner->divergence_limit)
-                {
-                    planner->flag_fault_divergence = 1;
-                    planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                    planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                    discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&planner->sogi_core);
-                }
-            }
-            else
-            {
-                if (planner->divergence_cnt > 0)
-                    planner->divergence_cnt--;
-            }
-        }
-    }
-
-    /**
-     * @brief Initialize the SOGI planner.
-     * @param[out] planner SOGI planner instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_sogi_planner(ctl_sogi_planner_t* planner, const ctl_sogi_planner_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs_motion > ((parameter_gt)(1.0e-12))) ? init->fs_motion : 1000.0f;
-        parameter_gt omega_base = (init->omega_base > ((parameter_gt)(1.0e-12))) ? init->omega_base : 1.0f;
-        parameter_gt e_const = 2.7182818f;
-        parameter_gt w0 = (init->max_accel_pu * e_const) / init->max_vel_pu;
-        parameter_gt fn = w0 / ((parameter_gt)(6.283185307179586476925286766559));
-        discrete_sogi<CtlScalar>::ctl_init_discrete_sogi(&planner->sogi_core, 2.0f, fn, fs_safe);
-        planner->max_vel_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_vel_pu))));
-        planner->omega_0_pu = ((ctrl_gt)((CtlScalar)(w0)));
-        parameter_gt scale_time_to_rev = omega_base / ((parameter_gt)(6.283185307179586476925286766559));
-        planner->scale_v_to_rev = ((ctrl_gt)((CtlScalar)(scale_time_to_rev / fs_safe)));
-        parameter_gt k_v = (2.0f / w0) * scale_time_to_rev;
-        parameter_gt k_a = (1.0f / (w0 * w0)) * scale_time_to_rev;
-        planner->coef_brake_v = ((ctrl_gt)((CtlScalar)(k_v)));
-        planner->coef_brake_a = ((ctrl_gt)((CtlScalar)(k_a)));
-        planner->arrival_tol_vel = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_vel_pu * 0.005f))));
-        planner->arrival_tol_revs = ((ctrl_gt)((CtlScalar)(k_v * init->max_vel_pu * 0.01f)));
-        planner->tracking_err_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->tracking_err_limit))));
-        planner->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
-        if (planner->divergence_limit < 1)
-            planner->divergence_limit = 1;
-        ctl_sync_sogi_planner(planner);
-        planner->flag_enable = 0;
-    }
+    using state = ctl_sogi_planner_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,7 +2,7 @@
 /**
  * @file smc_mech_ctrl.hpp
  * @brief Implements a Sliding Mode Controller (SMC) for Mechanical Position/Velocity Loop in PU System.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/mechanical_loop/smc_mech_ctrl.h.
+ * @details C++17 control API derived from ctl/component/motor_control/mechanical_loop/smc_mech_ctrl.h.
  */
 // Implementation: ctl/component/motor_control/mechanical_loop/src/ctl_mc_smc_mech_ctrl.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/advance/smc.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a Sliding Mode Controller (SMC) for Mechanical Position/Velocity Loop in PU System.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct smc_mech_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t;    ///< Shared type from divider.
     using ctl_smc_t = typename smc<CtlScalar>::ctl_smc_t;                ///< Shared type from smc.
@@ -39,7 +39,7 @@ template <typename CtlScalar = float> struct smc_mech_ctrl
     /**
      * @brief Initialization parameters for the SMC Mechanical Controller.
      */
-    typedef struct _tag_smc_mech_init
+    struct ctl_smc_mech_init_t
     {
         /**
          * @brief Execution frequency of the inner current loop (Hz).
@@ -105,12 +105,35 @@ template <typename CtlScalar = float> struct smc_mech_ctrl
          * @brief Feedforward gain for external acceleration (PU).
          */
         parameter_gt k_ff;
-    } ctl_smc_mech_init_t;
+
+        /**
+         * @brief Tune the SMC mechanical controller.
+         */
+        void autotuning_smc_mech_ctrl()
+        {
+            parameter_gt kt = (this->torque_const > CtlScalar(1.0e-12)) ? this->torque_const : 1.0f;
+            parameter_gt i_base_local = (this->i_base > CtlScalar(1.0e-12)) ? this->i_base : 1.0f;
+            parameter_gt w_base = (this->omega_base > CtlScalar(1.0e-12)) ? this->omega_base : 1.0f;
+            parameter_gt lambda_phy = CtlScalar(6.283185307179586476925286766559) * this->target_bw;
+            parameter_gt eta2_phy = (this->inertia * lambda_phy) / kt;
+            parameter_gt rho_phy = this->dist_reject_torque / kt;
+            parameter_gt k_ff_phy = this->inertia / kt;
+            parameter_gt scale_vel_to_pu = w_base / i_base_local;
+            this->lambda = lambda_phy * (CtlScalar(6.283185307179586476925286766559) / w_base);
+            this->eta11 = 0.0f;
+            this->eta12 = 0.0f;
+            parameter_gt eta2_pu = eta2_phy * scale_vel_to_pu;
+            this->eta21 = eta2_pu;
+            this->eta22 = eta2_pu;
+            this->rho = rho_phy / i_base_local;
+            this->k_ff = k_ff_phy * scale_vel_to_pu;
+        }
+    };
 
     /**
      * @brief Main structure for the SMC Mechanical Controller.
      */
-    typedef struct _tag_smc_mech_ctrl
+    struct ctl_smc_mech_ctrl_t
     {
         /**
          * @brief Position feedback interface (PU).
@@ -144,130 +167,98 @@ template <typename CtlScalar = float> struct smc_mech_ctrl
          * @brief Nonzero enables the mechanical controller output.
          */
         fast_gt flag_enable;
-    } ctl_smc_mech_ctrl_t;
 
-    /**
-     * @brief Attaches feedback interfaces to the SMC mechanical controller.
-     * @param[in,out] ctrl SMC mechanical controller instance.
-     * @param[in] pos_if Position feedback interface. Keep it valid while attached.
-     * @param[in] spd_if Speed feedback interface. Keep it valid while attached.
-     */
-    static inline void ctl_attach_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl, rotation_ift* pos_if, velocity_ift* spd_if)
-    {
-        ctrl->pos_if = pos_if;
-        ctrl->spd_if = spd_if;
-    }
-
-    /**
-     * @brief Enables the SMC mechanical controller.
-     * @param[in,out] ctrl SMC mechanical controller instance.
-     */
-    static inline void ctl_enable_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl)
-    {
-        ctrl->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disables the SMC controller and zeroes output.
-     * @param[in,out] ctrl SMC mechanical controller instance.
-     */
-    static inline void ctl_disable_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl)
-    {
-        ctrl->flag_enable = 0;
-        ctrl->cur_output = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Executes one step of the SMC mechanical loop entirely in PU.
-     * @param[in,out] ctrl Pointer to the controller.
-     * @param[in] target_revs Target position (Full revolutions).
-     * @param[in] target_angle_pu Fractional mechanical turn of the position target, in [0, 1).
-     * @param[in] vel_ref_pu Target velocity (PU).
-     * @param[in] acc_ref_pu Target acceleration (PU/s).
-     */
-    static inline void ctl_step_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl,
-        int32_t target_revs,
-        ctrl_gt target_angle_pu,
-        ctrl_gt vel_ref_pu,
-        ctrl_gt acc_ref_pu)
-    {
-        if (!ctrl->flag_enable)
+        /**
+         * @brief Attaches feedback interfaces to the SMC mechanical controller.
+         * @param[in] pos_if_arg Position feedback interface. Keep it valid while attached.
+         * @param[in] spd_if_arg Speed feedback interface. Keep it valid while attached.
+         */
+        void attach(rotation_ift* pos_if_arg, velocity_ift* spd_if_arg)
         {
-            ctrl->cur_output = ((ctrl_gt)((CtlScalar)(0.0)));
-            return;
+            this->pos_if = pos_if_arg;
+            this->spd_if = spd_if_arg;
         }
-        if (divider<CtlScalar>::ctl_step_divider(&ctrl->div_mech))
+
+        /**
+         * @brief Enables the SMC mechanical controller.
+         */
+        void enable()
         {
-            assert(ctrl->pos_if != NULL);
-            assert(ctrl->spd_if != NULL);
-            ctrl_gt x1 = motor_universal_interface<CtlScalar>::ctl_calc_position_error(target_revs,
-                target_angle_pu,
-                ctrl->pos_if);
-            ctrl_gt x2 = vel_ref_pu - ctrl->spd_if->speed;
-            ctrl_gt u_smc = smc<CtlScalar>::ctl_step_smc(&ctrl->smc_core, x1, x2);
-            ctrl_gt u_ff = control_math<CtlScalar>::scalar_mul((acc_ref_pu), (ctrl->k_ff));
-            ctrl_gt total_cmd = u_smc + u_ff;
-            ctrl->cur_output =
-                control_math<CtlScalar>::saturation_static_inline((total_cmd), (ctrl->cur_limit), (-ctrl->cur_limit));
+            this->flag_enable = 1;
         }
-    }
 
-    /**
-     * @brief Gets the calculated current/torque command (PU).
-     * @param[in] ctrl SMC mechanical controller instance.
-     * @return Torque request in the controller output domain.
-     */
-    static inline ctrl_gt ctl_get_smc_mech_cmd(const ctl_smc_mech_ctrl_t* ctrl)
-    {
-        return ctrl->cur_output;
-    }
+        /**
+         * @brief Disables the SMC controller and zeroes output.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+            this->cur_output = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Tune the SMC mechanical controller.
-     * @param[in,out] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_autotuning_smc_mech_ctrl(ctl_smc_mech_init_t* init)
-    {
-        parameter_gt kt = (init->torque_const > ((parameter_gt)(1.0e-12))) ? init->torque_const : 1.0f;
-        parameter_gt i_base = (init->i_base > ((parameter_gt)(1.0e-12))) ? init->i_base : 1.0f;
-        parameter_gt w_base = (init->omega_base > ((parameter_gt)(1.0e-12))) ? init->omega_base : 1.0f;
-        parameter_gt lambda_phy = ((parameter_gt)(6.283185307179586476925286766559)) * init->target_bw;
-        parameter_gt eta2_phy = (init->inertia * lambda_phy) / kt;
-        parameter_gt rho_phy = init->dist_reject_torque / kt;
-        parameter_gt k_ff_phy = init->inertia / kt;
-        parameter_gt scale_vel_to_pu = w_base / i_base;
-        init->lambda = lambda_phy * (((parameter_gt)(6.283185307179586476925286766559)) / w_base);
-        init->eta11 = 0.0f;
-        init->eta12 = 0.0f;
-        parameter_gt eta2_pu = eta2_phy * scale_vel_to_pu;
-        init->eta21 = eta2_pu;
-        init->eta22 = eta2_pu;
-        init->rho = rho_phy / i_base;
-        init->k_ff = k_ff_phy * scale_vel_to_pu;
-    }
+        /**
+         * @brief Executes one step of the SMC mechanical loop entirely in PU.
+         * @param[in] target_revs Target position (Full revolutions).
+         * @param[in] target_angle_pu Fractional mechanical turn of the position target, in [0, 1).
+         * @param[in] vel_ref_pu Target velocity (PU).
+         * @param[in] acc_ref_pu Target acceleration (PU/s).
+         */
+        void step(int32_t target_revs, ctrl_gt target_angle_pu, ctrl_gt vel_ref_pu, ctrl_gt acc_ref_pu)
+        {
+            if (!this->flag_enable)
+            {
+                this->cur_output = CtlScalar(0.0);
+                return;
+            }
+            if (this->div_mech.step())
+            {
+                assert(this->pos_if != NULL);
+                assert(this->spd_if != NULL);
+                ctrl_gt x1 = motor_universal_interface<CtlScalar>::ctl_calc_position_error(target_revs,
+                    target_angle_pu,
+                    this->pos_if);
+                ctrl_gt x2 = vel_ref_pu - this->spd_if->speed;
+                ctrl_gt u_smc = this->smc_core.step(x1, x2);
+                ctrl_gt u_ff = (acc_ref_pu * this->k_ff);
+                ctrl_gt total_cmd = u_smc + u_ff;
+                this->cur_output = control_math<CtlScalar>::saturation_static_inline((total_cmd),
+                    (this->cur_limit),
+                    (-this->cur_limit));
+            }
+        }
 
-    /**
-     * @brief Initialize the SMC mechanical controller.
-     * @param[out] ctrl SMC mechanical controller instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_smc_mech_ctrl(ctl_smc_mech_ctrl_t* ctrl, const ctl_smc_mech_init_t* init)
-    {
-        smc<CtlScalar>::ctl_init_smc(&ctrl->smc_core,
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->eta11)))),
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->eta12)))),
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->eta21)))),
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->eta22)))),
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->rho)))),
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->lambda)))),
-            ((ctrl_gt)((CtlScalar)(0.001f))));
-        ctrl->cur_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->cur_limit))));
-        ctrl->k_ff = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->k_ff))));
-        divider<CtlScalar>::ctl_init_divider(&ctrl->div_mech, init->mech_division);
-        ctrl->pos_if = NULL;
-        ctrl->spd_if = NULL;
-        ctrl->flag_enable = 0;
-        ctrl->cur_output = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Gets the calculated current/torque command (PU).
+         * @return Torque request in the controller output domain.
+         */
+        ctrl_gt get_cmd() const
+        {
+            return this->cur_output;
+        }
+
+        /**
+         * @brief Initialize the SMC mechanical controller.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const ctl_smc_mech_init_t* init)
+        {
+            this->smc_core.init((ctrl_gt)(CtlScalar((parameter_gt)(init->eta11))),
+                (ctrl_gt)(CtlScalar((parameter_gt)(init->eta12))),
+                (ctrl_gt)(CtlScalar((parameter_gt)(init->eta21))),
+                (ctrl_gt)(CtlScalar((parameter_gt)(init->eta22))),
+                (ctrl_gt)(CtlScalar((parameter_gt)(init->rho))),
+                (ctrl_gt)(CtlScalar((parameter_gt)(init->lambda))),
+                (ctrl_gt)(CtlScalar(0.001f)));
+            this->cur_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->cur_limit))));
+            this->k_ff = ((ctrl_gt)(CtlScalar((parameter_gt)(init->k_ff))));
+            this->div_mech.init(init->mech_division);
+            this->pos_if = NULL;
+            this->spd_if = NULL;
+            this->flag_enable = {};
+            this->cur_output = CtlScalar(0.0);
+        }
+    };
+
+    using state = ctl_smc_mech_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

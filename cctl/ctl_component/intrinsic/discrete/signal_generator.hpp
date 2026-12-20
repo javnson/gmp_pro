@@ -2,13 +2,14 @@
 /**
  * @file signal_generator.hpp
  * @brief Provides several discrete signal generator modules.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/discrete/signal_generator.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/discrete/signal_generator.h.
  */
 // Implementation: ctl/component/intrinsic/discrete/src/ctl_discrete_sg.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides several discrete signal generator modules.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct signal_generator
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -32,7 +32,7 @@ template <typename CtlScalar = float> struct signal_generator
      * rotation, which is computationally efficient. It avoids repeated calls to
      * `sin()` and `cos()` functions inside a loop.
      */
-    typedef struct _tag_sine_generator_t
+    struct ctl_sine_generator_t
     {
         /**
          * @brief The sine of the angle step per iteration.
@@ -50,50 +50,60 @@ template <typename CtlScalar = float> struct signal_generator
          * @brief The current cosine output value.
          */
         ctrl_gt ph_cos;
-    } ctl_sine_generator_t;
 
-    /**
-     * @brief Executes one step of the sine/cosine generator.
-     * @details Updates the sine and cosine outputs by rotating the phasor by the step angle.
-     * This is based on the angle sum identities:
-     * sin(A+B) = sin(A)cos(B) + cos(A)sin(B)
-     * cos(A+B) = cos(A)cos(B) - sin(A)sin(B)
-     * @param[in,out] sg Pointer to the sine generator instance.
-     */
-    static inline void ctl_step_sine_generator(ctl_sine_generator_t* sg)
-    {
-        ctrl_gt sin_new = sg->ph_sin * sg->ph_cos_delta + sg->ph_cos * sg->ph_sin_delta;
-        ctrl_gt cos_new = sg->ph_cos * sg->ph_cos_delta - sg->ph_sin * sg->ph_sin_delta;
-        sg->ph_sin = sin_new;
-        sg->ph_cos = cos_new;
-    }
+        /**
+         * @brief Executes one step of the sine/cosine generator.
+         * @details Updates the sine and cosine outputs by rotating the phasor by the step angle.
+         * This is based on the angle sum identities:
+         * sin(A+B) = sin(A)cos(B) + cos(A)sin(B)
+         * cos(A+B) = cos(A)cos(B) - sin(A)sin(B)
+         */
+        void step()
+        {
+            ctrl_gt sin_new = this->ph_sin * this->ph_cos_delta + this->ph_cos * this->ph_sin_delta;
+            ctrl_gt cos_new = this->ph_cos * this->ph_cos_delta - this->ph_sin * this->ph_sin_delta;
+            this->ph_sin = sin_new;
+            this->ph_cos = cos_new;
+        }
 
-    /**
-     * @brief Gets the current sine output.
-     * @param[in] sg Pointer to the sine generator instance.
-     * @return ctrl_gt The current sine value.
-     */
-    static inline ctrl_gt ctl_get_sine_generator_sin(ctl_sine_generator_t* sg)
-    {
-        return sg->ph_sin;
-    }
+        /**
+         * @brief Gets the current sine output.
+         * @return ctrl_gt The current sine value.
+         */
+        ctrl_gt get_sin()
+        {
+            return this->ph_sin;
+        }
 
-    /**
-     * @brief Gets the current cosine output.
-     * @param[in] sg Pointer to the sine generator instance.
-     * @return ctrl_gt The current cosine value.
-     */
-    static inline ctrl_gt ctl_get_sine_generator_cos(ctl_sine_generator_t* sg)
-    {
-        return sg->ph_cos;
-    }
+        /**
+         * @brief Gets the current cosine output.
+         * @return ctrl_gt The current cosine value.
+         */
+        ctrl_gt get_cos()
+        {
+            return this->ph_cos;
+        }
+
+        /**
+         * @brief Initializes the sine/cosine wave generator.
+         * @param[in] init_angle The initial angle in per-unit (pu), where 1.0 pu = 2*PI radians.
+         * @param[in] step_angle The angle to advance in each step, in per-unit (pu).
+         */
+        void init(parameter_gt init_angle, parameter_gt step_angle)
+        {
+            this->ph_cos = ((ctrl_gt)(CtlScalar(std::cos(CtlScalar(init_angle)))));
+            this->ph_sin = ((ctrl_gt)(CtlScalar(std::sin(CtlScalar(init_angle)))));
+            this->ph_sin_delta = ((ctrl_gt)(CtlScalar(std::sin(CtlScalar(step_angle)))));
+            this->ph_cos_delta = ((ctrl_gt)(CtlScalar(std::cos(CtlScalar(step_angle)))));
+        }
+    };
 
     /**
      * @brief Data structure for the Ramp wave generator.
      * @details Generates a sawtooth waveform that increases linearly from a minimum
      * to a maximum value, then resets.
      */
-    typedef struct _tag_ramp_generator_t
+    struct ctl_ramp_generator_t
     {
         /**
          * @brief The minimum value of the ramp (reset value).
@@ -111,51 +121,86 @@ template <typename CtlScalar = float> struct signal_generator
          * @brief The amount to increment the output at each step.
          */
         ctrl_gt slope;
-    } ctl_ramp_generator_t;
 
-    /**
-     * @brief Executes one step of the ramp generator.
-     * @param[in,out] rg Pointer to the ramp generator instance.
-     * @return ctrl_gt The new output value.
-     */
-    static inline ctrl_gt ctl_step_ramp_generator(ctl_ramp_generator_t* rg)
-    {
-        rg->current += rg->slope;
-        if (rg->current > rg->maximum)
+        /**
+         * @brief Executes one step of the ramp generator.
+         * @return ctrl_gt The new output value.
+         */
+        ctrl_gt step()
         {
-            rg->current = rg->minimum;
+            this->current += this->slope;
+            if (this->current > this->maximum)
+            {
+                this->current = this->minimum;
+            }
+            if (this->current < this->minimum)
+            {
+                this->current = this->maximum;
+            }
+            return this->current;
         }
-        if (rg->current < rg->minimum)
+
+        /**
+         * @brief Gets the current output of the ramp generator.
+         * @return ctrl_gt The current ramp value.
+         */
+        ctrl_gt get_output()
         {
-            rg->current = rg->maximum;
+            return this->current;
         }
-        return rg->current;
-    }
 
-    /**
-     * @brief Gets the current output of the ramp generator.
-     * @param[in] rg Pointer to the ramp generator instance.
-     * @return ctrl_gt The current ramp value.
-     */
-    static inline ctrl_gt ctl_get_ramp_generator_output(ctl_ramp_generator_t* rg)
-    {
-        return rg->current;
-    }
+        /**
+         * @brief Sets a new slope for the ramp generator.
+         * @param[in] slope_arg The new slope value.
+         */
+        void set_slope(ctrl_gt slope_arg)
+        {
+            this->slope = slope_arg;
+        }
 
-    /**
-     * @brief Sets a new slope for the ramp generator.
-     * @param[out] rg Pointer to the ramp generator instance.
-     * @param[in] slope The new slope value.
-     */
-    static inline void ctl_set_ramp_generator_slope(ctl_ramp_generator_t* rg, ctrl_gt slope)
-    {
-        rg->slope = slope;
-    }
+        /**
+         * @brief Initializes the ramp generator with a specified slope.
+         * @param[in] slope_arg The value to add to the output at each step.
+         * @param[in] amp_pos The positive peak (maximum) value.
+         * @param[in] amp_neg The negative peak (minimum) value.
+         */
+        void init(ctrl_gt slope_arg, parameter_gt amp_pos, parameter_gt amp_neg)
+        {
+            assert(amp_neg < amp_pos);
+            this->current = CtlScalar(0.0);
+            this->maximum = CtlScalar(amp_pos);
+            this->minimum = CtlScalar(amp_neg);
+            this->slope = slope_arg;
+        }
+
+        /**
+         * @brief Initializes the ramp generator based on frequency and amplitude.
+         * @details Calculates the required slope to achieve a target frequency.
+         * @param[in] isr_freq The frequency at which the step function is called (Hz).
+         * @param[in] target_freq The signed ramp frequency (Hz). Zero is stationary and a negative value runs in reverse.
+         * @param[in] amp_pos The positive peak (maximum) value.
+         * @param[in] amp_neg The negative peak (minimum) value.
+         */
+        void init_via_freq(parameter_gt isr_freq, parameter_gt target_freq, parameter_gt amp_pos, parameter_gt amp_neg)
+        {
+            assert(isr_freq > 0.0f);
+            assert(amp_neg < amp_pos);
+            this->current = CtlScalar(0.0);
+            this->maximum = CtlScalar(amp_pos);
+            this->minimum = CtlScalar(amp_neg);
+            if (isr_freq <= 0.0f || amp_neg >= amp_pos)
+            {
+                this->slope = CtlScalar(0.0);
+                return;
+            }
+            this->slope = ((ctrl_gt)(CtlScalar((amp_pos - amp_neg) * target_freq / isr_freq)));
+        }
+    };
 
     /**
      * @brief Data structure for the Square wave generator.
      */
-    typedef struct _tag_square_wave_generator_t
+    struct ctl_square_wave_generator_t
     {
         /**
          * @brief The high output level (offset + amplitude).
@@ -177,35 +222,52 @@ template <typename CtlScalar = float> struct signal_generator
          * @brief The current output value.
          */
         ctrl_gt output;
-    } ctl_square_wave_generator_t;
 
-    /**
-     * @brief Executes one step of the square wave generator.
-     * @param[in,out] sq Square wave generator instance.
-     * @return ctrl_gt The new output value.
-     */
-    static inline ctrl_gt ctl_step_square_wave_generator(ctl_square_wave_generator_t* sq)
-    {
-        sq->phase += sq->phase_step;
-        if (sq->phase >= ((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))))
+        /**
+         * @brief Executes one step of the square wave generator.
+         * @return ctrl_gt The new output value.
+         */
+        ctrl_gt step()
         {
-            sq->phase -= ((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559)));
+            this->phase += this->phase_step;
+            if (this->phase >= CtlScalar(6.283185307179586476925286766559))
+            {
+                this->phase -= CtlScalar(6.283185307179586476925286766559);
+            }
+            if (this->phase < CtlScalar(3.141592653589793238462643383279))
+            {
+                this->output = this->high_level;
+            }
+            else
+            {
+                this->output = this->low_level;
+            }
+            return this->output;
         }
-        if (sq->phase < ((ctrl_gt)((CtlScalar)(3.141592653589793238462643383279))))
+
+        /**
+         * @brief Initializes the square wave generator.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] target_freq The desired frequency of the square wave (Hz).
+         * @param[in] amplitude The amplitude of the wave (half of peak-to-peak).
+         * @param[in] offset The DC offset of the wave.
+         */
+        void init(parameter_gt fs, parameter_gt target_freq, parameter_gt amplitude, parameter_gt offset)
         {
-            sq->output = sq->high_level;
+            assert(fs > 0.0f);
+            this->high_level = CtlScalar(offset + amplitude);
+            this->low_level = CtlScalar(offset - amplitude);
+            this->phase = CtlScalar(0.0);
+            this->phase_step =
+                ((ctrl_gt)(CtlScalar(2.0f * CtlScalar(3.141592653589793238462643383279) * target_freq / fs)));
+            this->output = CtlScalar(this->high_level);
         }
-        else
-        {
-            sq->output = sq->low_level;
-        }
-        return sq->output;
-    }
+    };
 
     /**
      * @brief Data structure for the Triangle wave generator.
      */
-    typedef struct _tag_triangle_wave_generator_t
+    struct ctl_triangle_wave_generator_t
     {
         /**
          * @brief The positive peak value.
@@ -223,135 +285,45 @@ template <typename CtlScalar = float> struct signal_generator
          * @brief The current output value.
          */
         ctrl_gt output;
-    } ctl_triangle_wave_generator_t;
 
-    /**
-     * @brief Executes one step of the triangle wave generator.
-     * @param[in,out] tri Triangle wave generator instance.
-     * @return ctrl_gt The new output value.
-     */
-    static inline ctrl_gt ctl_step_triangle_wave_generator(ctl_triangle_wave_generator_t* tri)
-    {
-        tri->output += tri->slope;
-        if (tri->output >= tri->pos_peak)
+        /**
+         * @brief Executes one step of the triangle wave generator.
+         * @return ctrl_gt The new output value.
+         */
+        ctrl_gt step()
         {
-            tri->output = tri->pos_peak;
-            tri->slope = -tri->slope;
+            this->output += this->slope;
+            if (this->output >= this->pos_peak)
+            {
+                this->output = this->pos_peak;
+                this->slope = -this->slope;
+            }
+            else if (this->output <= this->neg_peak)
+            {
+                this->output = this->neg_peak;
+                this->slope = -this->slope;
+            }
+            return this->output;
         }
-        else if (tri->output <= tri->neg_peak)
+
+        /**
+         * @brief Initializes the triangle wave generator.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] target_freq The desired frequency of the triangle wave (Hz).
+         * @param[in] pos_peak_arg The positive peak value.
+         * @param[in] neg_peak_arg The negative peak value.
+         */
+        void init(parameter_gt fs, parameter_gt target_freq, parameter_gt pos_peak_arg, parameter_gt neg_peak_arg)
         {
-            tri->output = tri->neg_peak;
-            tri->slope = -tri->slope;
+            assert(fs > 0.0f);
+            assert(neg_peak_arg < pos_peak_arg);
+            this->pos_peak = CtlScalar(pos_peak_arg);
+            this->neg_peak = CtlScalar(neg_peak_arg);
+            this->slope = ((ctrl_gt)(CtlScalar(2.0f * (pos_peak_arg - neg_peak_arg) * target_freq / fs)));
+            this->output = CtlScalar(neg_peak_arg);
         }
-        return tri->output;
-    }
+    };
 
-    /**
-     * @brief Initializes the sine/cosine wave generator.
-     * @param[out] sg Pointer to the sine generator instance.
-     * @param[in] init_angle The initial angle in per-unit (pu), where 1.0 pu = 2*PI radians.
-     * @param[in] step_angle The angle to advance in each step, in per-unit (pu).
-     */
-    static inline void ctl_init_sine_generator(ctl_sine_generator_t* sg,
-        parameter_gt init_angle,
-        parameter_gt step_angle)
-    {
-        sg->ph_cos = ((ctrl_gt)((CtlScalar)(((parameter_gt)std::cos((CtlScalar)(init_angle))))));
-        sg->ph_sin = ((ctrl_gt)((CtlScalar)(((parameter_gt)std::sin((CtlScalar)(init_angle))))));
-        sg->ph_sin_delta = ((ctrl_gt)((CtlScalar)(((parameter_gt)std::sin((CtlScalar)(step_angle))))));
-        sg->ph_cos_delta = ((ctrl_gt)((CtlScalar)(((parameter_gt)std::cos((CtlScalar)(step_angle))))));
-    }
-
-    /**
-     * @brief Initializes the ramp generator with a specified slope.
-     * @param[out] _rg Pointer to the ramp generator instance.
-     * @param[in] slope The value to add to the output at each step.
-     * @param[in] amp_pos The positive peak (maximum) value.
-     * @param[in] amp_neg The negative peak (minimum) value.
-     */
-    static inline void ctl_init_ramp_generator(ctl_ramp_generator_t* _rg,
-        ctrl_gt slope,
-        parameter_gt amp_pos,
-        parameter_gt amp_neg)
-    {
-        assert(amp_neg < amp_pos);
-        _rg->current = ((ctrl_gt)((CtlScalar)(0.0)));
-        _rg->maximum = ((ctrl_gt)((CtlScalar)(amp_pos)));
-        _rg->minimum = ((ctrl_gt)((CtlScalar)(amp_neg)));
-        _rg->slope = slope;
-    }
-
-    /**
-     * @brief Initializes the ramp generator based on frequency and amplitude.
-     * @details Calculates the required slope to achieve a target frequency.
-     * @param[out] _rg Pointer to the ramp generator instance.
-     * @param[in] isr_freq The frequency at which the step function is called (Hz).
-     * @param[in] target_freq The signed ramp frequency (Hz). Zero is stationary and a negative value runs in reverse.
-     * @param[in] amp_pos The positive peak (maximum) value.
-     * @param[in] amp_neg The negative peak (minimum) value.
-     */
-    static inline void ctl_init_ramp_generator_via_freq(ctl_ramp_generator_t* _rg,
-        parameter_gt isr_freq,
-        parameter_gt target_freq,
-        parameter_gt amp_pos,
-        parameter_gt amp_neg)
-    {
-        assert(isr_freq > 0.0f);
-        assert(amp_neg < amp_pos);
-        _rg->current = ((ctrl_gt)((CtlScalar)(0.0)));
-        _rg->maximum = ((ctrl_gt)((CtlScalar)(amp_pos)));
-        _rg->minimum = ((ctrl_gt)((CtlScalar)(amp_neg)));
-        if (isr_freq <= 0.0f || amp_neg >= amp_pos)
-        {
-            _rg->slope = ((ctrl_gt)((CtlScalar)(0.0)));
-            return;
-        }
-        _rg->slope = ((ctrl_gt)((CtlScalar)((amp_pos - amp_neg) * target_freq / isr_freq)));
-    }
-
-    /**
-     * @brief Initializes the square wave generator.
-     * @param[out] sq Pointer to the square wave generator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] target_freq The desired frequency of the square wave (Hz).
-     * @param[in] amplitude The amplitude of the wave (half of peak-to-peak).
-     * @param[in] offset The DC offset of the wave.
-     */
-    static inline void ctl_init_square_wave_generator(ctl_square_wave_generator_t* sq,
-        parameter_gt fs,
-        parameter_gt target_freq,
-        parameter_gt amplitude,
-        parameter_gt offset)
-    {
-        assert(fs > 0.0f);
-        sq->high_level = ((ctrl_gt)((CtlScalar)(offset + amplitude)));
-        sq->low_level = ((ctrl_gt)((CtlScalar)(offset - amplitude)));
-        sq->phase = ((ctrl_gt)((CtlScalar)(0.0)));
-        sq->phase_step =
-            ((ctrl_gt)((CtlScalar)(2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * target_freq / fs)));
-        sq->output = ((ctrl_gt)((CtlScalar)(sq->high_level)));
-    }
-
-    /**
-     * @brief Initializes the triangle wave generator.
-     * @param[out] tri Pointer to the triangle wave generator instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] target_freq The desired frequency of the triangle wave (Hz).
-     * @param[in] pos_peak The positive peak value.
-     * @param[in] neg_peak The negative peak value.
-     */
-    static inline void ctl_init_triangle_wave_generator(ctl_triangle_wave_generator_t* tri,
-        parameter_gt fs,
-        parameter_gt target_freq,
-        parameter_gt pos_peak,
-        parameter_gt neg_peak)
-    {
-        assert(fs > 0.0f);
-        assert(neg_peak < pos_peak);
-        tri->pos_peak = ((ctrl_gt)((CtlScalar)(pos_peak)));
-        tri->neg_peak = ((ctrl_gt)((CtlScalar)(neg_peak)));
-        tri->slope = ((ctrl_gt)((CtlScalar)(2.0f * (pos_peak - neg_peak) * target_freq / fs)));
-        tri->output = ((ctrl_gt)((CtlScalar)(neg_peak)));
-    }
+    using state = ctl_ramp_generator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,11 +2,12 @@
 /**
  * @file std_sil_motor_interface.hpp
  * @brief Defines the standard data interface for Software-in-the-Loop (SIL) simulation.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/interface/std_sil_motor_interface.h.
+ * @details C++17 control API derived from ctl/component/motor_control/interface/std_sil_motor_interface.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -14,18 +15,17 @@
 namespace cctl::ctl_component
 {
 /** @brief Defines the standard data interface for Software-in-the-Loop (SIL) simulation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct std_sil_motor_interface
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**
      * @brief Data structure for the Transmit (TX) buffer sent from the controller to the simulator.
      */
-    typedef struct _tag_mtr_sil_tx_buf
+    struct mtr_sil_tx_buf_t
     {
         /**
          * @brief Enable signal for the simulation model.
@@ -39,12 +39,12 @@ template <typename CtlScalar = float> struct std_sil_motor_interface
          * @brief An array of 8 general-purpose monitoring variables to observe internal controller states.
          */
         CtlScalar monitor_port[8];
-    } mtr_sil_tx_buf_t;
+    };
 
     /**
      * @brief Data structure for the Receive (RX) buffer sent from the simulator to the controller.
      */
-    typedef struct _tag_mtr_sil_rx_buf
+    struct mtr_sil_rx_buf_t
     {
         /**
          * @brief Simulation time, typically in seconds.
@@ -78,6 +78,6 @@ template <typename CtlScalar = float> struct std_sil_motor_interface
          * @brief An array of 4 general-purpose variables for sending control inputs from the simulator panel.
          */
         CtlScalar panel[4];
-    } mtr_sil_rx_buf_t;
+    };
 };
 } // namespace cctl::ctl_component

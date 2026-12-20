@@ -2,13 +2,14 @@
 /**
  * @file hpwm_modulator.hpp
  * @brief Implements single-phase, unipolar SPWM for an H-bridge with dead-time compensation.
- * @details C++17 floating-point control API derived from ctl/component/interface/hpwm_modulator.h.
+ * @details C++17 control API derived from ctl/component/interface/hpwm_modulator.h.
  */
 // Implementation: ctl/component/interface/src/ctl_if_pwm_h.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements single-phase, unipolar SPWM for an H-bridge with dead-time compensation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct hpwm_modulator
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt; ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct hpwm_modulator
     /**
      * @brief Data structure for the single-phase H-bridge modulation module.
      */
-    typedef struct _tag_single_phase_H_modulation
+    struct single_phase_H_modulation_t
     {
         /**
          * @brief PWM timer compare command for the 'L' phase leg.
@@ -60,125 +60,117 @@ template <typename CtlScalar = float> struct hpwm_modulator
          * @brief Enable DB compesator
          */
         fast_gt flag_enable_dbcomp;
-    } single_phase_H_modulation_t;
 
-    /**
-     * @brief Clears the internal state of the modulation module.
-     * @param[in,out] bridge Current direction and leg compare registers.
-     */
-    static inline void ctl_clear_single_phase_H_modulation(single_phase_H_modulation_t* bridge)
-    {
-        bridge->phase_L = bridge->pwm_full_scale / 2;
-        bridge->phase_N = bridge->pwm_full_scale / 2;
-        bridge->current_dir = 0;
-    }
+        /**
+         * @brief Clears the internal state of the modulation module.
+         */
+        void clear()
+        {
+            this->phase_L = this->pwm_full_scale / 2;
+            this->phase_N = this->pwm_full_scale / 2;
+            this->current_dir = {};
+        }
 
-    /**
-     * @brief Executes one step of the modulation calculation with dead-time compensation.
-     *
-     * @note **Current Direction & Dead-Time Convention:**
-     * - **Voltage Convention:** Positive bridge voltage is the L terminal voltage relative to N.
-     * - **Positive Current (inverter_current > 0):** Current leaves the inverter through the L
-     *   terminal, flows into the load/grid, and returns through the N terminal.
-     * - **Compare Convention:** `phase_L` and `phase_N` are timer compare commands, not abstract
-     *   high-side duty ratios. This implementation assumes the center-aligned action-qualifier
-     *   convention used by the supported SINV targets: decreasing CMP widens the corresponding
-     *   high-side pulse, while increasing CMP narrows it. A platform with the opposite timer
-     *   polarity must invert the compare mapping in its peripheral binding.
-     * - **Compensation Logic:** For positive current, Phase L is the sourcing leg and Phase N is
-     *   the returning leg. The algorithm decreases the L compare command and increases the N
-     *   compare command to restore positive L-to-N volt-seconds lost during dead time. The
-     *   adjustments are reversed for negative current.
-     *
-     * @param[in,out] bridge Current direction and leg compare registers.
-     * @param[in] u_target The target output voltage modulation index (-1.0 to 1.0).
-     * @param[in] inverter_current Bridge current in the same units as current_deadband.
-     */
-    static inline void ctl_step_single_phase_H_modulation(single_phase_H_modulation_t* bridge,
-        ctrl_gt u_target,
-        ctrl_gt inverter_current)
-    {
-        if (inverter_current > bridge->current_deadband)
+        /**
+         * @brief Executes one step of the modulation calculation with dead-time compensation.
+         *
+         * @note **Current Direction & Dead-Time Convention:**
+         * - **Voltage Convention:** Positive bridge voltage is the L terminal voltage relative to N.
+         * - **Positive Current (inverter_current > 0):** Current leaves the inverter through the L
+         *   terminal, flows into the load/grid, and returns through the N terminal.
+         * - **Compare Convention:** `phase_L` and `phase_N` are timer compare commands, not abstract
+         *   high-side duty ratios. This implementation assumes the center-aligned action-qualifier
+         *   convention used by the supported SINV targets: decreasing CMP widens the corresponding
+         *   high-side pulse, while increasing CMP narrows it. A platform with the opposite timer
+         *   polarity must invert the compare mapping in its peripheral binding.
+         * - **Compensation Logic:** For positive current, Phase L is the sourcing leg and Phase N is
+         *   the returning leg. The algorithm decreases the L compare command and increases the N
+         *   compare command to restore positive L-to-N volt-seconds lost during dead time. The
+         *   adjustments are reversed for negative current.
+         *
+         * @param[in] u_target The target output voltage modulation index (-1.0 to 1.0).
+         * @param[in] inverter_current Bridge current in the same units as current_deadband.
+         */
+        void step(ctrl_gt u_target, ctrl_gt inverter_current)
         {
-            bridge->current_dir = 1;
-        }
-        else if (inverter_current < -bridge->current_deadband)
-        {
-            bridge->current_dir = -1;
-        }
-        ctrl_gt modulate_target_L = control_math<CtlScalar>::saturation_static_inline(
-            (((CtlScalar)((CtlScalar)(-u_target + ((ctrl_gt)((CtlScalar)(1.0)))) / 2.0))),
-            (((ctrl_gt)((CtlScalar)(1.0)))),
-            (0));
-        ctrl_gt modulate_target_N = control_math<CtlScalar>::saturation_static_inline(
-            (((CtlScalar)((CtlScalar)(u_target + ((ctrl_gt)((CtlScalar)(1.0)))) / 2.0))),
-            (((ctrl_gt)((CtlScalar)(1.0)))),
-            (0));
-        int32_t calc_L = (int32_t)((pwm_gt)((CtlScalar)(modulate_target_L) * (CtlScalar)(bridge->pwm_full_scale)));
-        int32_t calc_N = (int32_t)((pwm_gt)((CtlScalar)(modulate_target_N) * (CtlScalar)(bridge->pwm_full_scale)));
-        int32_t deadband = (int32_t)bridge->pwm_deadband;
-        if (bridge->flag_enable_dbcomp)
-        {
-            if (bridge->current_dir == 1)
+            if (inverter_current > this->current_deadband)
             {
-                calc_L -= deadband;
-                calc_N += deadband;
+                this->current_dir = 1;
             }
-            else if (bridge->current_dir == -1)
+            else if (inverter_current < -this->current_deadband)
             {
-                calc_L += deadband;
-                calc_N -= deadband;
+                this->current_dir = -1;
             }
+            ctrl_gt modulate_target_L = control_math<CtlScalar>::saturation_static_inline(
+                (CtlScalar(CtlScalar(-u_target + CtlScalar(1.0)) / 2.0)),
+                (CtlScalar(1.0)),
+                (0));
+            ctrl_gt modulate_target_N = control_math<CtlScalar>::saturation_static_inline(
+                (CtlScalar(CtlScalar(u_target + CtlScalar(1.0)) / 2.0)),
+                (CtlScalar(1.0)),
+                (0));
+            int32_t calc_L = (int32_t)((pwm_gt)(CtlScalar(modulate_target_L) * CtlScalar(this->pwm_full_scale)));
+            int32_t calc_N = (int32_t)((pwm_gt)(CtlScalar(modulate_target_N) * CtlScalar(this->pwm_full_scale)));
+            int32_t deadband = (int32_t)this->pwm_deadband;
+            if (this->flag_enable_dbcomp)
+            {
+                if (this->current_dir == 1)
+                {
+                    calc_L -= deadband;
+                    calc_N += deadband;
+                }
+                else if (this->current_dir == -1)
+                {
+                    calc_L += deadband;
+                    calc_N -= deadband;
+                }
+            }
+            if (calc_L > (int32_t)this->pwm_full_scale)
+                calc_L = (int32_t)this->pwm_full_scale;
+            if (calc_L < 0)
+                calc_L = 0;
+            if (calc_N > (int32_t)this->pwm_full_scale)
+                calc_N = (int32_t)this->pwm_full_scale;
+            if (calc_N < 0)
+                calc_N = 0;
+            this->phase_L = (pwm_gt)calc_L;
+            this->phase_N = (pwm_gt)calc_N;
         }
-        if (calc_L > (int32_t)bridge->pwm_full_scale)
-            calc_L = (int32_t)bridge->pwm_full_scale;
-        if (calc_L < 0)
-            calc_L = 0;
-        if (calc_N > (int32_t)bridge->pwm_full_scale)
-            calc_N = (int32_t)bridge->pwm_full_scale;
-        if (calc_N < 0)
-            calc_N = 0;
-        bridge->phase_L = (pwm_gt)calc_L;
-        bridge->phase_N = (pwm_gt)calc_N;
-    }
 
-    /**
-     * @brief Gets the calculated PWM compare value for the 'L' phase leg.
-     * @param[in] bridge Handle of the modulation object.
-     * @return The PWM compare value for the 'L' phase.
-     */
-    static inline pwm_gt ctl_get_single_phase_modulation_L_phase(single_phase_H_modulation_t* bridge)
-    {
-        return bridge->phase_L;
-    }
+        /**
+         * @brief Gets the calculated PWM compare value for the 'L' phase leg.
+         * @return The PWM compare value for the 'L' phase.
+         */
+        pwm_gt get_single_phase_modulation_L_phase()
+        {
+            return this->phase_L;
+        }
 
-    /**
-     * @brief Gets the calculated PWM compare value for the 'N' phase leg.
-     * @param[in] bridge Handle of the modulation object.
-     * @return The PWM compare value for the 'N' phase.
-     */
-    static inline pwm_gt ctl_get_single_phase_modulation_N_phase(single_phase_H_modulation_t* bridge)
-    {
-        return bridge->phase_N;
-    }
+        /**
+         * @brief Gets the calculated PWM compare value for the 'N' phase leg.
+         * @return The PWM compare value for the 'N' phase.
+         */
+        pwm_gt get_single_phase_modulation_N_phase()
+        {
+            return this->phase_N;
+        }
 
-    /**
-     * @brief Initializes the single-phase H-bridge modulation module.
-     * @param[out] bridge H-bridge state to initialize with compensation disabled.
-     * @param[in] pwm_full_scale The maximum value of the PWM counter (timer period).
-     * @param[in] pwm_deadband Total dead time in timer ticks. Each leg uses half, rounded down.
-     * @param[in] current_deadband Current direction threshold in the same units as inverter_current.
-     */
-    static inline void ctl_init_single_phase_H_modulation(single_phase_H_modulation_t* bridge,
-        pwm_gt pwm_full_scale,
-        pwm_gt pwm_deadband,
-        ctrl_gt current_deadband)
-    {
-        bridge->pwm_full_scale = pwm_full_scale;
-        bridge->pwm_deadband = pwm_deadband / 2;
-        bridge->current_deadband = current_deadband;
-        bridge->flag_enable_dbcomp = 0;
-        ctl_clear_single_phase_H_modulation(bridge);
-    }
+        /**
+         * @brief Initializes the single-phase H-bridge modulation module.
+         * @param[in] pwm_full_scale_arg The maximum value of the PWM counter (timer period).
+         * @param[in] pwm_deadband_arg Total dead time in timer ticks. Each leg uses half, rounded down.
+         * @param[in] current_deadband_arg Current direction threshold in the same units as inverter_current.
+         */
+        void init(pwm_gt pwm_full_scale_arg, pwm_gt pwm_deadband_arg, ctrl_gt current_deadband_arg)
+        {
+            this->pwm_full_scale = pwm_full_scale_arg;
+            this->pwm_deadband = pwm_deadband_arg / 2;
+            this->current_deadband = current_deadband_arg;
+            this->flag_enable_dbcomp = {};
+            this->clear();
+        }
+    };
+
+    using state = single_phase_H_modulation_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

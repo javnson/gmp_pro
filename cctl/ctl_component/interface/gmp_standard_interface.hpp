@@ -2,11 +2,12 @@
 /**
  * @file gmp_standard_interface.hpp
  * @brief Defines a universal standard interface for GMP-based controllers.
- * @details C++17 floating-point control API derived from ctl/component/interface/gmp_standard_interface.h.
+ * @details C++17 control API derived from ctl/component/interface/gmp_standard_interface.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -14,19 +15,18 @@
 namespace cctl::ctl_component
 {
 /** @brief Defines a universal standard interface for GMP-based controllers.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct gmp_standard_interface
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**
      * @brief Data structure for the controller's transmission (Tx) port.
      * @details This structure holds all data that the controller sends to the outside world.
      */
-    typedef struct _tag_std_ctrl_tx_port
+    struct ctl_std_tx_port_t
     {
         /**
          * @brief Controller enable status output.
@@ -44,13 +44,13 @@ template <typename CtlScalar = float> struct gmp_standard_interface
          * @brief Array for monitoring internal controller variables.
          */
         CtlScalar monitor_port[24];
-    } ctl_std_tx_port_t;
+    };
 
     /**
      * @brief Data structure for the controller's reception (Rx) port.
      * @details This structure holds all data that the controller receives from the outside world.
      */
-    typedef struct _tag_std_ctrl_rx_port
+    struct ctl_std_rx_port_t
     {
         /**
          * @brief Current system time or simulation time, typically in seconds.
@@ -68,6 +68,6 @@ template <typename CtlScalar = float> struct gmp_standard_interface
          * @brief Array for other processed sensor data or external commands.
          */
         CtlScalar sensor_port[24];
-    } ctl_std_rx_port_t;
+    };
 };
 } // namespace cctl::ctl_component

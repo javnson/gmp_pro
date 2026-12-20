@@ -2,7 +2,7 @@
 /**
  * @file ato_pll.hpp
  * @brief Implements an industrial Angle Tracking Observer (Closed-loop PLL).
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/ato_pll.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/ato_pll.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_ato_pll.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements an industrial Angle Tracking Observer (Closed-loop PLL).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct ato_pll
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;     ///< Shared type from continuous_pid.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
@@ -31,7 +31,7 @@ template <typename CtlScalar = float> struct ato_pll
     /**
      * @brief Ato PLL data and operating state.
      */
-    typedef struct _tag_ato_pll_t
+    struct ctl_ato_pll_t
     {
         /**
          * @brief Standard PID controller for tracking loop.
@@ -49,94 +49,86 @@ template <typename CtlScalar = float> struct ato_pll
          * @brief Estimated electrical speed (PU, 1.0 = W_base).
          */
         ctrl_gt elec_speed_pu;
-    } ctl_ato_pll_t;
 
-    /**
-     * @brief Clears the internal states of the PLL.
-     * @param[in,out] pll Ato PLL instance.
-     */
-    static inline void ctl_clear_ato_pll(ctl_ato_pll_t* pll)
-    {
-        continuous_pid<CtlScalar>::ctl_clear_pid(&pll->pi_ctrl);
-        pll->elec_angle_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->elec_speed_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears the internal states of the PLL.
+         */
+        void clear()
+        {
+            this->pi_ctrl.clear();
+            this->elec_angle_pu = CtlScalar(0.0);
+            this->elec_speed_pu = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Dynamically updates the PLL tracking gains (Gain Scheduling API).
-     * @details Allows outer loops to adjust PLL bandwidth based on speed for robustness.
-     * @param[in,out] pll Ato PLL instance.
-     * @param[in] kp_pu_new Updated proportional gain on the tracking loop base.
-     * @param[in] ki_pu_new Updated integral gain on the tracking loop base.
-     */
-    static inline void ctl_set_ato_pll_gains(ctl_ato_pll_t* pll, ctrl_gt kp_pu_new, ctrl_gt ki_pu_new)
-    {
-        pll->pi_ctrl.kp = kp_pu_new;
-        pll->pi_ctrl.ki = ki_pu_new;
-    }
+        /**
+         * @brief Dynamically updates the PLL tracking gains (Gain Scheduling API).
+         * @details Allows outer loops to adjust PLL bandwidth based on speed for robustness.
+         * @param[in] kp_pu_new Updated proportional gain on the tracking loop base.
+         * @param[in] ki_pu_new Updated integral gain on the tracking loop base.
+         */
+        void set_gains(ctrl_gt kp_pu_new, ctrl_gt ki_pu_new)
+        {
+            this->pi_ctrl.kp = kp_pu_new;
+            this->pi_ctrl.ki = ki_pu_new;
+        }
 
-    /**
-     * @brief Forces the PLL angle and speed to specific values (Bumpless start).
-     * @param[in,out] pll Ato PLL instance.
-     * @param[in] angle_pu Electrical angle in turns, 1.0 == 2*pi rad.
-     * @param[in] speed_pu Speed in p.u.
-     */
-    static inline void ctl_sync_ato_pll(ctl_ato_pll_t* pll, ctrl_gt angle_pu, ctrl_gt speed_pu)
-    {
-        pll->elec_angle_pu = angle_pu;
-        pll->elec_speed_pu = speed_pu;
-        pll->pi_ctrl.i_term = speed_pu;
-    }
+        /**
+         * @brief Forces the PLL angle and speed to specific values (Bumpless start).
+         * @param[in] angle_pu Electrical angle in turns, 1.0 == 2*pi rad.
+         * @param[in] speed_pu Speed in p.u.
+         */
+        void sync(ctrl_gt angle_pu, ctrl_gt speed_pu)
+        {
+            this->elec_angle_pu = angle_pu;
+            this->elec_speed_pu = speed_pu;
+            this->pi_ctrl.i_term = speed_pu;
+        }
 
-    /**
-     * @brief Executes one step of the Angle Tracking Observer.
-     * @param[in,out] pll Ato PLL instance.
-     * @param[in] phase_err Phase tracking error.
-     */
-    static inline void ctl_step_ato_pll(ctl_ato_pll_t* pll, ctrl_gt phase_err)
-    {
-        pll->elec_speed_pu = continuous_pid<CtlScalar>::ctl_step_pid_par(&pll->pi_ctrl, phase_err);
-        pll->elec_angle_pu += control_math<CtlScalar>::scalar_mul((pll->elec_speed_pu), (pll->sf_w_to_angle));
-        pll->elec_angle_pu = ((CtlScalar)(((CtlScalar)(pll->elec_angle_pu)) - ((int32_t)(pll->elec_angle_pu))));
-    }
+        /**
+         * @brief Executes one step of the Angle Tracking Observer.
+         * @param[in] phase_err Phase tracking error.
+         */
+        void step(ctrl_gt phase_err)
+        {
+            this->elec_speed_pu = this->pi_ctrl.step_par(phase_err);
+            this->elec_angle_pu += (this->elec_speed_pu * this->sf_w_to_angle);
+            this->elec_angle_pu = CtlScalar(CtlScalar(this->elec_angle_pu) - ((int32_t)(this->elec_angle_pu)));
+        }
 
-    /**
-     * @brief Auto-tunes and initializes the Angle Tracking Observer.
-     * @param[out] pll ATO instance.
-     * @param[in] bandwidth_hz Closed-loop natural-frequency target in Hz.
-     * @param[in] damping_ratio Second-order damping ratio (normally 0.7 to 1.0).
-     * @param[in] omega_base Electrical angular-speed base in rad/s.
-     * @param[in] fs Execution rate in Hz.
-     * @param[in] spd_limit_max Maximum electrical speed in PU.
-     * @param[in] spd_limit_min Minimum electrical speed in PU.
-     */
-    static inline void ctl_init_ato_pll(ctl_ato_pll_t* pll,
-        parameter_gt bandwidth_hz,
-        parameter_gt damping_ratio,
-        parameter_gt omega_base,
-        parameter_gt fs,
-        parameter_gt spd_limit_max,
-        parameter_gt spd_limit_min)
-    {
-        parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
-        parameter_gt w_base = (omega_base > 1e-6f) ? omega_base : 1.0f;
-        parameter_gt ts = 1.0f / fs_safe;
-        parameter_gt wn = ((parameter_gt)(6.283185307179586476925286766559)) * bandwidth_hz;
-        parameter_gt zeta = damping_ratio;
-        parameter_gt kp_phy = 2.0f * zeta * wn;
-        parameter_gt ki_phy = wn * wn;
-        parameter_gt pu_scale = ((parameter_gt)(6.283185307179586476925286766559)) / w_base;
-        parameter_gt kp_pu_val = kp_phy * pu_scale;
-        parameter_gt ki_pu_val = ki_phy * pu_scale;
-        continuous_pid<CtlScalar>::ctl_init_pid(&pll->pi_ctrl, kp_pu_val, ki_pu_val, ((parameter_gt)(0.0)), fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&pll->pi_ctrl,
-            ((ctrl_gt)((CtlScalar)(spd_limit_max))),
-            ((ctrl_gt)((CtlScalar)(spd_limit_min))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&pll->pi_ctrl,
-            ((ctrl_gt)((CtlScalar)(spd_limit_max))),
-            ((ctrl_gt)((CtlScalar)(spd_limit_min))));
-        pll->sf_w_to_angle = ((ctrl_gt)((CtlScalar)(w_base * ts / ((parameter_gt)(6.283185307179586476925286766559)))));
-        ctl_clear_ato_pll(pll);
-    }
+        /**
+         * @brief Auto-tunes and initializes the Angle Tracking Observer.
+         * @param[in] bandwidth_hz Closed-loop natural-frequency target in Hz.
+         * @param[in] damping_ratio Second-order damping ratio (normally 0.7 to 1.0).
+         * @param[in] omega_base Electrical angular-speed base in rad/s.
+         * @param[in] fs Execution rate in Hz.
+         * @param[in] spd_limit_max Maximum electrical speed in PU.
+         * @param[in] spd_limit_min Minimum electrical speed in PU.
+         */
+        void init(parameter_gt bandwidth_hz,
+            parameter_gt damping_ratio,
+            parameter_gt omega_base,
+            parameter_gt fs,
+            parameter_gt spd_limit_max,
+            parameter_gt spd_limit_min)
+        {
+            parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+            parameter_gt w_base = (omega_base > 1e-6f) ? omega_base : 1.0f;
+            parameter_gt ts = 1.0f / fs_safe;
+            parameter_gt wn = CtlScalar(6.283185307179586476925286766559) * bandwidth_hz;
+            parameter_gt zeta = damping_ratio;
+            parameter_gt kp_phy = 2.0f * zeta * wn;
+            parameter_gt ki_phy = wn * wn;
+            parameter_gt pu_scale = CtlScalar(6.283185307179586476925286766559) / w_base;
+            parameter_gt kp_pu_val = kp_phy * pu_scale;
+            parameter_gt ki_pu_val = ki_phy * pu_scale;
+            this->pi_ctrl.init(kp_pu_val, ki_pu_val, (parameter_gt)(0.0), fs_safe);
+            this->pi_ctrl.set_limit((ctrl_gt)(CtlScalar(spd_limit_max)), (ctrl_gt)(CtlScalar(spd_limit_min)));
+            this->pi_ctrl.set_int_limit((ctrl_gt)(CtlScalar(spd_limit_max)), (ctrl_gt)(CtlScalar(spd_limit_min)));
+            this->sf_w_to_angle = ((ctrl_gt)(CtlScalar(w_base * ts / CtlScalar(6.283185307179586476925286766559))));
+            this->clear();
+        }
+    };
+
+    using state = ctl_ato_pll_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

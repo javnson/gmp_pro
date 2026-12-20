@@ -2,7 +2,7 @@
 /**
  * @file fdrc.hpp
  * @brief Fractional Delay Repetitive Controller (FDRC) with decoupled buffer management.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/fdrc.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/fdrc.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_fdrc.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/biquad_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Fractional Delay Repetitive Controller (FDRC) with decoupled buffer management.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct fdrc
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_biquad_filter_t =
         typename biquad_filter<CtlScalar>::ctl_biquad_filter_t;          ///< Shared type from biquad_filter.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct fdrc
     /**
      * @brief Data structure for the Repetitive Controller core, with Q(z) as a biquad filter.
      */
-    typedef struct _tag_repetitive_controller_filter_t
+    struct ctl_fdrc_t
     {
         /**
          * @brief Circular buffer to store past outputs (the delay line).
@@ -95,7 +95,190 @@ template <typename CtlScalar = float> struct fdrc
          * @brief Flag to enable/disable integrating new errors.
          */
         fast_gt flag_enable_rc_integrating;
-    } ctl_fdrc_t;
+
+        /**
+         * @brief Clears the internal states and memory buffer of the RC.
+         */
+        void clear()
+        {
+            uint32_t i;
+            this->buffer_index = {};
+            this->output = CtlScalar(0.0);
+            this->q_filter.clear();
+            if (this->buffer != NULL)
+            {
+                for (i = 0; i < this->buffer_capacity; i++)
+                {
+                    this->buffer[i] = CtlScalar(0.0);
+                }
+            }
+        }
+
+        /**
+         * @brief Executes one step of the Repetitive Controller (High-performance critical path).
+         * @param[in] error Current tracking error (Reference - Feedback).
+         * @return ctrl_gt The clamped compensation output from the RC.
+         */
+        ctrl_gt step(ctrl_gt error)
+        {
+            int32_t n_int = (int32_t)this->delay_integer;
+            ctrl_gt d_ctrl = this->delay_fraction;
+            ctrl_gt one_minus_d = CtlScalar(1.0) - d_ctrl;
+            int32_t target_depth = n_int - this->phase_lead_k;
+            if (target_depth < 1)
+            {
+                target_depth = 1;
+            }
+            else if ((uint32_t)target_depth >= (this->buffer_capacity - 1U))
+            {
+                target_depth = (int32_t)(this->buffer_capacity - 2U);
+            }
+            uint32_t read_idx_1 =
+                _ctl_fdrc_wrap_index((int32_t)this->buffer_index - target_depth, this->buffer_capacity);
+            uint32_t read_idx_2 =
+                _ctl_fdrc_wrap_index((int32_t)this->buffer_index - target_depth - 1, this->buffer_capacity);
+            ctrl_gt past_error = (one_minus_d * this->buffer[read_idx_1]) + (d_ctrl * this->buffer[read_idx_2]);
+            ctrl_gt q_out = this->q_filter.step(past_error);
+            ctrl_gt raw_output = (this->k_rc * q_out);
+            if (raw_output > this->out_max)
+            {
+                this->output = this->out_max;
+            }
+            else if (raw_output < this->out_min)
+            {
+                this->output = this->out_min;
+            }
+            else
+            {
+                this->output = raw_output;
+            }
+            if (this->flag_enable_rc_integrating != 0)
+            {
+                this->buffer[this->buffer_index] = error + q_out;
+            }
+            else
+            {
+                this->buffer[this->buffer_index] = q_out;
+            }
+            this->buffer_index++;
+            if (this->buffer_index >= this->buffer_capacity)
+            {
+                this->buffer_index = {};
+            }
+            return this->output;
+        }
+
+        /**
+         * @brief Enables the error integration of the Repetitive Controller.
+         * @details Resumes the learning process. The controller will start accumulating
+         * tracking errors into the delay line buffer to update the harmonic compensation profile.
+         */
+        void enable_integrating()
+        {
+            this->flag_enable_rc_integrating = 1;
+        }
+
+        /**
+         * @brief Disables the error integration of the Repetitive Controller.
+         * @details Freezes the learning process. Used primarily for Anti-Windup when the
+         * system output is saturated, or during severe grid transients. The controller
+         * will output the historical compensation profile with Q(z) decay, but will not
+         * absorb new corrupted errors.
+         */
+        void disable_integrating()
+        {
+            this->flag_enable_rc_integrating = {};
+        }
+
+        /**
+         * @brief Retrieves the last calculated output of the Repetitive Controller.
+         * @return ctrl_gt The most recent compensation control effort.
+         */
+        ctrl_gt get_output()
+        {
+            return this->output;
+        }
+
+        /**
+         * @brief Sets the output saturation limits for the Repetitive Controller.
+         * @details Limits the maximum authority of the RC to prevent it from dominating
+         * the main controller (e.g., QPR) during transients.
+         * @param[in] out_min_arg The minimum allowable output value.
+         * @param[in] out_max_arg The maximum allowable output value.
+         */
+        void set_limit(ctrl_gt out_min_arg, ctrl_gt out_max_arg)
+        {
+            this->out_min = out_min_arg;
+            this->out_max = out_max_arg;
+        }
+
+        /**
+         * @brief Update the tracked fundamental on a slow configuration path.
+         * @details The sample delay is split here because its integer part may exceed
+         * the numeric range of a high-Q fixed-point ctrl_gt representation.
+         * @param[in] measured_freq Measured fundamental frequency in Hz.
+         */
+        void set_frequency(parameter_gt measured_freq)
+        {
+            parameter_gt n_real;
+            uint32_t n_int;
+            if (measured_freq < this->f_min_rated)
+                measured_freq = this->f_min_rated;
+            n_real = this->fs / measured_freq;
+            n_int = (uint32_t)n_real;
+            if (n_int >= this->buffer_capacity - 1U)
+                n_int = this->buffer_capacity - 2U;
+            this->tracked_freq = measured_freq;
+            this->delay_integer = n_int;
+            this->delay_fraction = ((ctrl_gt)(CtlScalar(n_real - CtlScalar(n_int))));
+        }
+
+        /**
+         * @brief Set the FDRC fs.
+         * @param[in] fs_arg Control update rate in Hz.
+         */
+        void set_fs(parameter_gt fs_arg)
+        {
+            this->fs = fs_arg;
+            this->set_frequency(this->tracked_freq);
+        }
+
+        /**
+         * @brief Initializes the Repetitive Controller instance.
+         * @param[in] buffer_arg Pointer to the externally allocated memory buffer.
+         * @param[in] capacity Size of the provided buffer.
+         * @param[in] fs_arg Sampling frequency in Hz.
+         * @param[in] f_min Minimum expected fundamental frequency in Hz (used for assertion).
+         * @param[in] q_fc Cutoff frequency for the internal Q(z) low-pass filter.
+         * @param[in] k_rc_arg Learning gain.
+         * @param[in] phase_lead_k_arg Phase lead step count.
+         */
+        void init(ctrl_gt* buffer_arg,
+            uint32_t capacity,
+            parameter_gt fs_arg,
+            parameter_gt f_min,
+            parameter_gt q_fc,
+            parameter_gt k_rc_arg,
+            int32_t phase_lead_k_arg)
+        {
+            assert(buffer_arg != NULL);
+            assert(fs_arg > 0.0f);
+            assert(f_min > 0.0f);
+            assert(capacity >= ((uint32_t)((fs_arg) / (f_min)) + 10U));
+            this->buffer = buffer_arg;
+            this->buffer_capacity = capacity;
+            this->phase_lead_k = phase_lead_k_arg;
+            this->k_rc = CtlScalar(k_rc_arg);
+            this->out_max = CtlScalar(1.0);
+            this->out_min = (-CtlScalar(1.0));
+            this->fs = fs_arg;
+            this->f_min_rated = f_min;
+            this->set_frequency(f_min);
+            this->enable_integrating();
+            this->q_filter.init_lpf(fs_arg, q_fc, 0.707f);
+            this->clear();
+        }
+    };
 
     /**
      * @brief Fast circular buffer index wrapping.
@@ -118,166 +301,12 @@ template <typename CtlScalar = float> struct fdrc
     }
 
     /**
-     * @brief Clears the internal states and memory buffer of the RC.
-     * @param[out] obj Pointer to the RC controller instance.
-     */
-    static inline void ctl_clear_fdrc(ctl_fdrc_t* obj)
-    {
-        uint32_t i;
-        obj->buffer_index = 0;
-        obj->output = ((ctrl_gt)((CtlScalar)(0.0)));
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&obj->q_filter);
-        if (obj->buffer != NULL)
-        {
-            for (i = 0; i < obj->buffer_capacity; i++)
-            {
-                obj->buffer[i] = ((ctrl_gt)((CtlScalar)(0.0)));
-            }
-        }
-    }
-
-    /**
-     * @brief Executes one step of the Repetitive Controller (High-performance critical path).
-     * @param[in,out] obj Pointer to the RC controller instance.
-     * @param[in] error Current tracking error (Reference - Feedback).
-     * @return ctrl_gt The clamped compensation output from the RC.
-     */
-    static inline ctrl_gt ctl_step_fdrc(ctl_fdrc_t* obj, ctrl_gt error)
-    {
-        int32_t n_int = (int32_t)obj->delay_integer;
-        ctrl_gt d_ctrl = obj->delay_fraction;
-        ctrl_gt one_minus_d = ((ctrl_gt)((CtlScalar)(1.0))) - d_ctrl;
-        int32_t target_depth = n_int - obj->phase_lead_k;
-        if (target_depth < 1)
-        {
-            target_depth = 1;
-        }
-        else if ((uint32_t)target_depth >= (obj->buffer_capacity - 1U))
-        {
-            target_depth = (int32_t)(obj->buffer_capacity - 2U);
-        }
-        uint32_t read_idx_1 = _ctl_fdrc_wrap_index((int32_t)obj->buffer_index - target_depth, obj->buffer_capacity);
-        uint32_t read_idx_2 = _ctl_fdrc_wrap_index((int32_t)obj->buffer_index - target_depth - 1, obj->buffer_capacity);
-        ctrl_gt past_error = control_math<CtlScalar>::scalar_mul((one_minus_d), (obj->buffer[read_idx_1])) +
-                             control_math<CtlScalar>::scalar_mul((d_ctrl), (obj->buffer[read_idx_2]));
-        ctrl_gt q_out = biquad_filter<CtlScalar>::ctl_step_biquad_filter(&obj->q_filter, past_error);
-        ctrl_gt raw_output = control_math<CtlScalar>::scalar_mul((obj->k_rc), (q_out));
-        if (raw_output > obj->out_max)
-        {
-            obj->output = obj->out_max;
-        }
-        else if (raw_output < obj->out_min)
-        {
-            obj->output = obj->out_min;
-        }
-        else
-        {
-            obj->output = raw_output;
-        }
-        if (obj->flag_enable_rc_integrating != 0)
-        {
-            obj->buffer[obj->buffer_index] = error + q_out;
-        }
-        else
-        {
-            obj->buffer[obj->buffer_index] = q_out;
-        }
-        obj->buffer_index++;
-        if (obj->buffer_index >= obj->buffer_capacity)
-        {
-            obj->buffer_index = 0;
-        }
-        return obj->output;
-    }
-
-    /**
-     * @brief Enables the error integration of the Repetitive Controller.
-     * @details Resumes the learning process. The controller will start accumulating
-     * tracking errors into the delay line buffer to update the harmonic compensation profile.
-     * @param[in,out] obj Pointer to the FDRC controller instance.
-     */
-    static inline void ctl_enable_fdrc_integrating(ctl_fdrc_t* obj)
-    {
-        obj->flag_enable_rc_integrating = 1;
-    }
-
-    /**
      * @brief Reports whether the selected ctrl_gt backend can execute FDRC.
      * @return Nonzero for a floating-point control backend; zero otherwise.
      */
     static inline fast_gt ctl_is_fdrc_supported(void)
     {
         return (fast_gt)1;
-    }
-
-    /**
-     * @brief Disables the error integration of the Repetitive Controller.
-     * @details Freezes the learning process. Used primarily for Anti-Windup when the
-     * system output is saturated, or during severe grid transients. The controller
-     * will output the historical compensation profile with Q(z) decay, but will not
-     * absorb new corrupted errors.
-     * @param[in,out] obj Pointer to the FDRC controller instance.
-     */
-    static inline void ctl_disable_fdrc_integrating(ctl_fdrc_t* obj)
-    {
-        obj->flag_enable_rc_integrating = 0;
-    }
-
-    /**
-     * @brief Retrieves the last calculated output of the Repetitive Controller.
-     * @param[in] obj Pointer to the FDRC controller instance.
-     * @return ctrl_gt The most recent compensation control effort.
-     */
-    static inline ctrl_gt ctl_get_fdrc_output(ctl_fdrc_t* obj)
-    {
-        return obj->output;
-    }
-
-    /**
-     * @brief Sets the output saturation limits for the Repetitive Controller.
-     * @details Limits the maximum authority of the RC to prevent it from dominating
-     * the main controller (e.g., QPR) during transients.
-     * @param[in,out] obj Pointer to the FDRC controller instance.
-     * @param[in] out_min The minimum allowable output value.
-     * @param[in] out_max The maximum allowable output value.
-     */
-    static inline void ctl_set_fdrc_limit(ctl_fdrc_t* obj, ctrl_gt out_min, ctrl_gt out_max)
-    {
-        obj->out_min = out_min;
-        obj->out_max = out_max;
-    }
-
-    /**
-     * @brief Update the tracked fundamental on a slow configuration path.
-     * @details The sample delay is split here because its integer part may exceed
-     * the numeric range of a high-Q fixed-point ctrl_gt representation.
-     * @param[in,out] obj FDRC instance.
-     * @param[in] measured_freq Measured fundamental frequency in Hz.
-     */
-    static inline void ctl_set_fdrc_frequency(ctl_fdrc_t* obj, parameter_gt measured_freq)
-    {
-        parameter_gt n_real;
-        uint32_t n_int;
-        if (measured_freq < obj->f_min_rated)
-            measured_freq = obj->f_min_rated;
-        n_real = obj->fs / measured_freq;
-        n_int = (uint32_t)n_real;
-        if (n_int >= obj->buffer_capacity - 1U)
-            n_int = obj->buffer_capacity - 2U;
-        obj->tracked_freq = measured_freq;
-        obj->delay_integer = n_int;
-        obj->delay_fraction = ((ctrl_gt)((CtlScalar)(n_real - (parameter_gt)n_int)));
-    }
-
-    /**
-     * @brief Set the FDRC fs.
-     * @param[in,out] obj FDRC instance.
-     * @param[in] fs Control update rate in Hz.
-     */
-    static inline void ctl_set_fdrc_fs(ctl_fdrc_t* obj, parameter_gt fs)
-    {
-        obj->fs = fs;
-        ctl_set_fdrc_frequency(obj, obj->tracked_freq);
     }
 
     /**
@@ -291,42 +320,6 @@ template <typename CtlScalar = float> struct fdrc
         return ((uint32_t)((fs) / (f_min)) + 10U);
     }
 
-    /**
-     * @brief Initializes the Repetitive Controller instance.
-     * @param[out] obj Pointer to the RC controller instance.
-     * @param[in] buffer Pointer to the externally allocated memory buffer.
-     * @param[in] capacity Size of the provided buffer.
-     * @param[in] fs Sampling frequency in Hz.
-     * @param[in] f_min Minimum expected fundamental frequency in Hz (used for assertion).
-     * @param[in] q_fc Cutoff frequency for the internal Q(z) low-pass filter.
-     * @param[in] k_rc Learning gain.
-     * @param[in] phase_lead_k Phase lead step count.
-     */
-    static inline void ctl_init_fdrc(ctl_fdrc_t* obj,
-        ctrl_gt* buffer,
-        uint32_t capacity,
-        parameter_gt fs,
-        parameter_gt f_min,
-        parameter_gt q_fc,
-        parameter_gt k_rc,
-        int32_t phase_lead_k)
-    {
-        assert(buffer != NULL);
-        assert(fs > 0.0f);
-        assert(f_min > 0.0f);
-        assert(capacity >= ((uint32_t)((fs) / (f_min)) + 10U));
-        obj->buffer = buffer;
-        obj->buffer_capacity = capacity;
-        obj->phase_lead_k = phase_lead_k;
-        obj->k_rc = ((ctrl_gt)((CtlScalar)(k_rc)));
-        obj->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        obj->out_min = (-((ctrl_gt)((CtlScalar)(1.0))));
-        obj->fs = fs;
-        obj->f_min_rated = f_min;
-        ctl_set_fdrc_frequency(obj, f_min);
-        ctl_enable_fdrc_integrating(obj);
-        biquad_filter<CtlScalar>::ctl_init_biquad_lpf(&obj->q_filter, fs, q_fc, 0.707f);
-        ctl_clear_fdrc(obj);
-    }
+    using state = ctl_fdrc_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

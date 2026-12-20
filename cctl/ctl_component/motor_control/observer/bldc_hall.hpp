@@ -2,7 +2,7 @@
 /**
  * @file bldc_hall.hpp
  * @brief Implements a Hall Sensor-based Rotor Position Estimator & Interpolator.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/bldc_hall.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/bldc_hall.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_bldc_hall.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a Hall Sensor-based Rotor Position Estimator & Interpolator.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct bldc_hall
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using byte_gt = typename control_math<CtlScalar>::byte_gt; ///< Shared type from control_math.
     using ctl_filter_IIR1_t =
@@ -40,7 +40,7 @@ template <typename CtlScalar = float> struct bldc_hall
     /**
      * @brief Initialization structure for the Hall Observer.
      */
-    typedef struct _tag_pmsm_hall_obs_init_t
+    struct ctl_pmsm_hall_obs_init_t
     {
         /**
          * @brief Controller execution frequency (Hz).
@@ -62,12 +62,12 @@ template <typename CtlScalar = float> struct bldc_hall
          * @brief Time without Hall edges before speed is forced to 0 (ms).
          */
         parameter_gt timeout_ms;
-    } ctl_pmsm_hall_obs_init_t;
+    };
 
     /**
      * @brief Main state structure for the Hall Observer.
      */
-    typedef struct _tag_pmsm_hall_obs_t
+    struct ctl_pmsm_hall_obs_t
     {
         /**
          * @brief Interpolated and clamped electrical position (PU).
@@ -117,40 +117,125 @@ template <typename CtlScalar = float> struct bldc_hall
          * @brief Master enable flag.
          */
         fast_gt flag_enable;
-    } ctl_pmsm_hall_obs_t;
 
-    /**
-     * @brief Safely clears internal states and timers.
-     * @param[in,out] obs PMSM hall observer instance.
-     */
-    static inline void ctl_clear_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs)
-    {
-        obs->prev_hall_state = 0;
-        obs->edge_tick_cnt = 0;
-        obs->spd_est_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        obs->theta_interp_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&obs->filter_spd);
-        obs->pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        obs->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Safely clears internal states and timers.
+         */
+        void clear()
+        {
+            this->prev_hall_state = {};
+            this->edge_tick_cnt = {};
+            this->spd_est_pu = CtlScalar(0.0);
+            this->theta_interp_pu = CtlScalar(0.0);
+            this->filter_spd.clear_filter_iir1();
+            this->pos_out.elec_position = CtlScalar(0.0);
+            this->spd_out.speed = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Enable the PMSM hall observer.
-     * @param[in,out] obs PMSM hall observer instance.
-     */
-    static inline void ctl_enable_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs)
-    {
-        obs->flag_enable = 1;
-    }
+        /**
+         * @brief Enable the PMSM hall observer.
+         */
+        void enable()
+        {
+            this->flag_enable = 1;
+        }
 
-    /**
-     * @brief Disable the PMSM hall observer.
-     * @param[in,out] obs PMSM hall observer instance.
-     */
-    static inline void ctl_disable_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs)
-    {
-        obs->flag_enable = 0;
-    }
+        /**
+         * @brief Disable the PMSM hall observer.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Initializes the Hall Observer and calculates scale factors.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const ctl_pmsm_hall_obs_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > CtlScalar(1.0e-12)) ? init->fs : CtlScalar(10000.0);
+            parameter_gt f_base = init->w_base / CtlScalar(6.283185307179586476925286766559);
+            parameter_gt Ts = CtlScalar(1.0) / fs_safe;
+            parameter_gt sf_spd = (CtlScalar(1.0) / CtlScalar(6.0)) / (Ts * f_base);
+            parameter_gt sf_w_to_angle_local = f_base * Ts;
+            parameter_gt hall_offset_pu_local = init->hall_offset_deg / CtlScalar(360.0);
+            this->sf_speed_calc = CtlScalar(sf_spd);
+            this->sf_w_to_angle = CtlScalar(sf_w_to_angle_local);
+            this->hall_offset_pu = CtlScalar(hall_offset_pu_local);
+            this->timeout_ticks = (time_gt)(init->timeout_ms * fs_safe / CtlScalar(1000.0));
+            this->filter_spd.init_filter_iir1_lpf(fs_safe, init->filter_bw_hz);
+            this->clear();
+            this->disable();
+        }
+
+        /**
+         * @brief Executes one high-frequency step of the Hall Observer.
+         * @details Detects Hall edges to calculate speed, interpolates the angle,
+         * and rigorously clamps the output to the current physical 60-degree sector.
+         * @param[in] hall_state Current 3-bit Hall state (1-6) generated by `ctl_get_hall_state`.
+         */
+        void step(byte_gt hall_state)
+        {
+            if (!this->flag_enable)
+                return;
+            if (hall_state == 0 || hall_state == 7)
+                return;
+            if (hall_state != this->prev_hall_state)
+            {
+                byte_gt trans_idx = (byte_gt)((this->prev_hall_state << 3) | hall_state);
+                fast_gt dir = HALL_DIR_MAP[trans_idx];
+                if (dir != 0 && this->edge_tick_cnt > 0)
+                {
+                    ctrl_gt raw_spd_pu = (CtlScalar(this->sf_speed_calc) / (ctrl_gt)(CtlScalar(this->edge_tick_cnt)));
+                    if (dir < 0)
+                        raw_spd_pu = -raw_spd_pu;
+                    this->spd_est_pu = this->filter_spd.step_filter_iir1(raw_spd_pu);
+                    ctrl_gt center_curr = HALL_CENTER_ANGLE_PU[hall_state];
+                    ctrl_gt margin = CtlScalar(1.0 / 12.0);
+                    if (dir > 0)
+                    {
+                        this->theta_interp_pu = center_curr - margin;
+                    }
+                    else
+                    {
+                        this->theta_interp_pu = center_curr + margin;
+                    }
+                    this->theta_interp_pu =
+                        CtlScalar(CtlScalar(this->theta_interp_pu) - ((int32_t)(this->theta_interp_pu)));
+                }
+                else if (this->prev_hall_state == 0)
+                {
+                    this->theta_interp_pu = HALL_CENTER_ANGLE_PU[hall_state];
+                }
+                this->prev_hall_state = hall_state;
+                this->edge_tick_cnt = {};
+            }
+            else
+            {
+                this->edge_tick_cnt++;
+                this->theta_interp_pu += (this->spd_est_pu * this->sf_w_to_angle);
+                this->theta_interp_pu =
+                    CtlScalar(CtlScalar(this->theta_interp_pu) - ((int32_t)(this->theta_interp_pu)));
+                if (this->edge_tick_cnt > this->timeout_ticks)
+                {
+                    this->spd_est_pu = CtlScalar(0.0);
+                    this->filter_spd.clear_filter_iir1();
+                }
+            }
+            ctrl_gt center_pu = HALL_CENTER_ANGLE_PU[hall_state];
+            ctrl_gt err_from_center = this->theta_interp_pu - center_pu;
+            if (err_from_center > CtlScalar(0.5))
+                err_from_center -= CtlScalar(1.0);
+            if (err_from_center < (-CtlScalar(0.5)))
+                err_from_center += CtlScalar(1.0);
+            ctrl_gt margin = CtlScalar(1.0 / 12.0);
+            err_from_center = control_math<CtlScalar>::saturation_static_inline((err_from_center), (margin), (-margin));
+            this->pos_out.elec_position = CtlScalar(CtlScalar(center_pu + err_from_center + this->hall_offset_pu) -
+                                                    ((int32_t)(center_pu + err_from_center + this->hall_offset_pu)));
+            this->spd_out.speed = this->spd_est_pu;
+        }
+    };
 
     /**
      * @brief Helper: Reconstructs the 1-6 integer state from raw A, B, C signals.
@@ -246,95 +331,6 @@ template <typename CtlScalar = float> struct bldc_hall
         0,
         0};
 
-    /**
-     * @brief Initializes the Hall Observer and calculates scale factors.
-     * @param[out] obs PMSM hall observer instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs, const ctl_pmsm_hall_obs_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > ((parameter_gt)(1.0e-12))) ? init->fs : ((parameter_gt)(10000.0));
-        parameter_gt f_base = init->w_base / ((parameter_gt)(6.283185307179586476925286766559));
-        parameter_gt Ts = ((parameter_gt)(1.0)) / fs_safe;
-        parameter_gt sf_spd = (((parameter_gt)(1.0)) / ((parameter_gt)(6.0))) / (Ts * f_base);
-        parameter_gt sf_w_to_angle = f_base * Ts;
-        parameter_gt hall_offset_pu = init->hall_offset_deg / ((parameter_gt)(360.0));
-        obs->sf_speed_calc = ((ctrl_gt)((CtlScalar)((parameter_gt)(sf_spd))));
-        obs->sf_w_to_angle = ((ctrl_gt)((CtlScalar)((parameter_gt)(sf_w_to_angle))));
-        obs->hall_offset_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(hall_offset_pu))));
-        obs->timeout_ticks = (time_gt)(init->timeout_ms * fs_safe / ((parameter_gt)(1000.0)));
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&obs->filter_spd, fs_safe, init->filter_bw_hz);
-        ctl_clear_pmsm_hall_obs(obs);
-        ctl_disable_pmsm_hall_obs(obs);
-    }
-
-    /**
-     * @brief Executes one high-frequency step of the Hall Observer.
-     * @details Detects Hall edges to calculate speed, interpolates the angle,
-     * and rigorously clamps the output to the current physical 60-degree sector.
-     * @param[in,out] obs Pointer to the Hall Observer instance.
-     * @param[in] hall_state Current 3-bit Hall state (1-6) generated by `ctl_get_hall_state`.
-     */
-    static inline void ctl_step_pmsm_hall_obs(ctl_pmsm_hall_obs_t* obs, byte_gt hall_state)
-    {
-        if (!obs->flag_enable)
-            return;
-        if (hall_state == 0 || hall_state == 7)
-            return;
-        if (hall_state != obs->prev_hall_state)
-        {
-            byte_gt trans_idx = (byte_gt)((obs->prev_hall_state << 3) | hall_state);
-            fast_gt dir = HALL_DIR_MAP[trans_idx];
-            if (dir != 0 && obs->edge_tick_cnt > 0)
-            {
-                ctrl_gt raw_spd_pu = control_math<CtlScalar>::scalar_div((obs->sf_speed_calc),
-                    (((ctrl_gt)((CtlScalar)(obs->edge_tick_cnt)))));
-                if (dir < 0)
-                    raw_spd_pu = -raw_spd_pu;
-                obs->spd_est_pu = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&obs->filter_spd, raw_spd_pu);
-                ctrl_gt center_curr = HALL_CENTER_ANGLE_PU[hall_state];
-                ctrl_gt margin = ((ctrl_gt)((CtlScalar)(1.0 / 12.0)));
-                if (dir > 0)
-                {
-                    obs->theta_interp_pu = center_curr - margin;
-                }
-                else
-                {
-                    obs->theta_interp_pu = center_curr + margin;
-                }
-                obs->theta_interp_pu =
-                    ((CtlScalar)(((CtlScalar)(obs->theta_interp_pu)) - ((int32_t)(obs->theta_interp_pu))));
-            }
-            else if (obs->prev_hall_state == 0)
-            {
-                obs->theta_interp_pu = HALL_CENTER_ANGLE_PU[hall_state];
-            }
-            obs->prev_hall_state = hall_state;
-            obs->edge_tick_cnt = 0;
-        }
-        else
-        {
-            obs->edge_tick_cnt++;
-            obs->theta_interp_pu += control_math<CtlScalar>::scalar_mul((obs->spd_est_pu), (obs->sf_w_to_angle));
-            obs->theta_interp_pu =
-                ((CtlScalar)(((CtlScalar)(obs->theta_interp_pu)) - ((int32_t)(obs->theta_interp_pu))));
-            if (obs->edge_tick_cnt > obs->timeout_ticks)
-            {
-                obs->spd_est_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&obs->filter_spd);
-            }
-        }
-        ctrl_gt center_pu = HALL_CENTER_ANGLE_PU[hall_state];
-        ctrl_gt err_from_center = obs->theta_interp_pu - center_pu;
-        if (err_from_center > ((ctrl_gt)((CtlScalar)(0.5))))
-            err_from_center -= ((ctrl_gt)((CtlScalar)(1.0)));
-        if (err_from_center < (-((ctrl_gt)((CtlScalar)(0.5)))))
-            err_from_center += ((ctrl_gt)((CtlScalar)(1.0)));
-        ctrl_gt margin = ((ctrl_gt)((CtlScalar)(1.0 / 12.0)));
-        err_from_center = control_math<CtlScalar>::saturation_static_inline((err_from_center), (margin), (-margin));
-        obs->pos_out.elec_position = ((CtlScalar)(((CtlScalar)(center_pu + err_from_center + obs->hall_offset_pu)) -
-                                                  ((int32_t)(center_pu + err_from_center + obs->hall_offset_pu))));
-        obs->spd_out.speed = obs->spd_est_pu;
-    }
+    using state = ctl_pmsm_hall_obs_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

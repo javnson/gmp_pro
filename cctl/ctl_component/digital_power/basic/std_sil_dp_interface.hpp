@@ -2,11 +2,12 @@
 /**
  * @file std_sil_dp_interface.hpp
  * @brief Defines the standard data interface for Software-in-the-Loop (SIL) simulation.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/basic/std_sil_dp_interface.h.
+ * @details C++17 control API derived from ctl/component/digital_power/basic/std_sil_dp_interface.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -14,18 +15,17 @@
 namespace cctl::ctl_component
 {
 /** @brief Defines the standard data interface for Software-in-the-Loop (SIL) simulation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct std_sil_dp_interface
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**
      * @brief Packed command and diagnostic payload from controller to simulation host.
      */
-    typedef struct _tag_dp_sil_tx_buf
+    struct dp_sil_tx_buf_t
     {
         /**
          * @brief Master enable signal sent to the simulation.
@@ -43,12 +43,12 @@ template <typename CtlScalar = float> struct std_sil_dp_interface
          * @brief Array of general-purpose monitoring variables.
          */
         CtlScalar monitor[16];
-    } dp_sil_tx_buf_t;
+    };
 
     /**
      * @brief Packed measurement payload from simulation host to controller.
      */
-    typedef struct _tag_dp_sil_rx_buf
+    struct dp_sil_rx_buf_t
     {
         /**
          * @brief Simulation time provided by the host.
@@ -66,6 +66,6 @@ template <typename CtlScalar = float> struct std_sil_dp_interface
          * @brief Array of simulated digital inputs.
          */
         int32_t digital[8];
-    } dp_sil_rx_buf_t;
+    };
 };
 } // namespace cctl::ctl_component

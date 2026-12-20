@@ -2,13 +2,14 @@
 /**
  * @file knob_pos_loop.hpp
  * @brief Implements a haptic knob position loop with discrete detents.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/motion/knob_pos_loop.h.
+ * @details C++17 control API derived from ctl/component/motor_control/motion/knob_pos_loop.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a haptic knob position loop with discrete detents.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct knob_pos_loop
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t; ///< Shared type from divider.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;        ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct knob_pos_loop
     /**
      * @brief Data structure for the haptic knob position loop controller.
      */
-    typedef struct _tag_pmsm_knob_pos_loop
+    struct ctl_pmsm_knob_pos_loop
     {
         /**
          * @brief The current detent index that the knob is snapped to.
@@ -71,120 +71,111 @@ template <typename CtlScalar = float> struct knob_pos_loop
          * @brief The actual feedback angle (fractional part).
          */
         ctrl_gt actual_ang;
-    } ctl_pmsm_knob_pos_loop;
 
-    /**
-     * @brief Set the number of detents per turn, speed clamp and control divider.
-     * @param[out] knob PMSM knob position loop instance.
-     * @param[in] kp Proportional gain.
-     * @param[in] speed_limit Absolute clamp on the speed reference.
-     * @param[in] knob_step Number of detents per mechanical revolution.
-     * @param[in] division Number of interrupt ticks between loop updates.
-     */
-    static inline void ctl_init_knob_pos_loop(ctl_pmsm_knob_pos_loop* knob,
-        ctrl_gt kp,
-        ctrl_gt speed_limit,
-        uint16_t knob_step,
-        uint32_t division)
-    {
-        assert(knob_step > 0 && knob_step <= INT16_MAX);
-        assert(division > 0);
-        knob->knob_step = knob_step;
-        knob->kp = kp;
-        knob->speed_limit = speed_limit;
-        knob->actual_pos = knob->target_pos = 0;
-        knob->output_pos = 0;
-        knob->actual_ang = knob->target_ang = knob->speed_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-        divider<CtlScalar>::ctl_init_divider(&knob->div, division);
-    }
-
-    /**
-     * @brief Executes one step of the haptic knob control logic.
-     * @details This function calculates the nearest detent position and computes a speed
-     * reference to move towards it.
-     * @param[in,out] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
-     */
-    static inline void ctl_step_knob_pos_loop(ctl_pmsm_knob_pos_loop* knob)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&knob->div))
+        /**
+         * @brief Set the number of detents per turn, speed clamp and control divider.
+         * @param[in] kp_arg Proportional gain.
+         * @param[in] speed_limit_arg Absolute clamp on the speed reference.
+         * @param[in] knob_step_arg Number of detents per mechanical revolution.
+         * @param[in] division Number of interrupt ticks between loop updates.
+         */
+        void init_knob_pos_loop(ctrl_gt kp_arg, ctrl_gt speed_limit_arg, uint16_t knob_step_arg, uint32_t division)
         {
-            ctrl_gt step_width = ((ctrl_gt)((CtlScalar)(1.0))) / knob->knob_step;
-            ctrl_gt half_step_width = step_width / 2;
-            knob->output_pos = (int16_t)(knob->actual_ang / step_width);
-            knob->target_ang = knob->output_pos * step_width + half_step_width;
-            knob->target_pos = knob->actual_pos;
-            int32_t delta_pos = knob->target_pos - knob->actual_pos;
-            delta_pos = (delta_pos > 2) ? 2 : delta_pos;
-            delta_pos = (delta_pos < -2) ? -2 : delta_pos;
-            ctrl_gt position_error = ((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (ctrl_gt)delta_pos +
-                                     knob->target_ang - knob->actual_ang;
-            knob->speed_ref = control_math<CtlScalar>::scalar_mul((knob->kp), (position_error));
-            knob->speed_ref = control_math<CtlScalar>::saturation_static_inline((knob->speed_ref),
-                (knob->speed_limit),
-                (-knob->speed_limit));
+            assert(knob_step_arg > 0 && knob_step_arg <= INT16_MAX);
+            assert(division > 0);
+            this->knob_step = knob_step_arg;
+            this->kp = kp_arg;
+            this->speed_limit = speed_limit_arg;
+            this->actual_pos = this->target_pos = {};
+            this->output_pos = {};
+            this->actual_ang = this->target_ang = this->speed_ref = CtlScalar(0.0);
+            this->div.init(division);
         }
-    }
 
-    /**
-     * @brief Inputs the feedback position from a multi-turn encoder.
-     * @param[in,out] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
-     * @param[in] actual_pos The actual position (number of full rotations).
-     * @param[in] actual_ang The actual angle within a rotation (0.0 to 1.0 p.u.).
-     */
-    static inline void ctl_input_knob_pos(ctl_pmsm_knob_pos_loop* knob, int32_t actual_pos, ctrl_gt actual_ang)
-    {
-        knob->actual_pos = actual_pos;
-        knob->actual_ang = actual_ang;
-    }
-
-    /**
-     * @brief Inputs the feedback position from a single-turn encoder.
-     * @details Reconstructs the multi-turn count by detecting angle wrap-arounds.
-     * @param[in,out] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
-     * @param[in] actual_ang The actual angle from the single-turn encoder (0.0 to 1.0 p.u.).
-     */
-    static inline void ctl_input_knob_pos_via_only_ang(ctl_pmsm_knob_pos_loop* knob, ctrl_gt actual_ang)
-    {
-        ctrl_gt delta_ang = actual_ang - knob->actual_ang;
-        knob->actual_ang = actual_ang;
-        if (delta_ang < -((ctrl_gt)((CtlScalar)(0.5))))
+        /**
+         * @brief Executes one step of the haptic knob control logic.
+         * @details This function calculates the nearest detent position and computes a speed
+         * reference to move towards it.
+         */
+        void step_knob_pos_loop()
         {
-            knob->actual_pos += 1;
+            if (this->div.step())
+            {
+                ctrl_gt step_width = CtlScalar(1.0) / this->knob_step;
+                ctrl_gt half_step_width = step_width / 2;
+                this->output_pos = (int16_t)(this->actual_ang / step_width);
+                this->target_ang = this->output_pos * step_width + half_step_width;
+                this->target_pos = this->actual_pos;
+                int32_t delta_pos = this->target_pos - this->actual_pos;
+                delta_pos = (delta_pos > 2) ? 2 : delta_pos;
+                delta_pos = (delta_pos < -2) ? -2 : delta_pos;
+                ctrl_gt position_error = CtlScalar(6.283185307179586476925286766559) * CtlScalar(delta_pos) +
+                                         this->target_ang - this->actual_ang;
+                this->speed_ref = (this->kp * position_error);
+                this->speed_ref = control_math<CtlScalar>::saturation_static_inline((this->speed_ref),
+                    (this->speed_limit),
+                    (-this->speed_limit));
+            }
         }
-        else if (delta_ang > ((ctrl_gt)((CtlScalar)(0.5))))
+
+        /**
+         * @brief Inputs the feedback position from a multi-turn encoder.
+         * @param[in] actual_pos_arg The actual position (number of full rotations).
+         * @param[in] actual_ang_arg The actual angle within a rotation (0.0 to 1.0 p.u.).
+         */
+        void input_knob_pos(int32_t actual_pos_arg, ctrl_gt actual_ang_arg)
         {
-            knob->actual_pos -= 1;
+            this->actual_pos = actual_pos_arg;
+            this->actual_ang = actual_ang_arg;
         }
-    }
 
-    /**
-     * @brief Gets the current detent index.
-     * @param[in] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
-     * @return The index of the current detent.
-     */
-    static inline int16_t ctl_get_knob_index(ctl_pmsm_knob_pos_loop* knob)
-    {
-        return knob->output_pos;
-    }
+        /**
+         * @brief Inputs the feedback position from a single-turn encoder.
+         * @details Reconstructs the multi-turn count by detecting angle wrap-arounds.
+         * @param[in] actual_ang_arg The actual angle from the single-turn encoder (0.0 to 1.0 p.u.).
+         */
+        void input_knob_pos_via_only_ang(ctrl_gt actual_ang_arg)
+        {
+            ctrl_gt delta_ang = actual_ang_arg - this->actual_ang;
+            this->actual_ang = actual_ang_arg;
+            if (delta_ang < -CtlScalar(0.5))
+            {
+                this->actual_pos += 1;
+            }
+            else if (delta_ang > CtlScalar(0.5))
+            {
+                this->actual_pos -= 1;
+            }
+        }
 
-    /**
-     * @brief Gets the calculated target speed reference.
-     * @param[in] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
-     * @return The speed reference output.
-     */
-    static inline ctrl_gt ctl_get_knob_target_speed(ctl_pmsm_knob_pos_loop* knob)
-    {
-        return knob->speed_ref;
-    }
+        /**
+         * @brief Gets the current detent index.
+         * @return The index of the current detent.
+         */
+        int16_t get_knob_index()
+        {
+            return this->output_pos;
+        }
 
-    /**
-     * @brief Gets the target angle (the center of the current detent).
-     * @param[in] knob Pointer to the `ctl_pmsm_knob_pos_loop` object.
-     * @return The target angle in per-unit.
-     */
-    static inline ctrl_gt ctl_get_knob_target_angle(ctl_pmsm_knob_pos_loop* knob)
-    {
-        return knob->target_ang;
-    }
+        /**
+         * @brief Gets the calculated target speed reference.
+         * @return The speed reference output.
+         */
+        ctrl_gt get_knob_target_speed()
+        {
+            return this->speed_ref;
+        }
+
+        /**
+         * @brief Gets the target angle (the center of the current detent).
+         * @return The target angle in per-unit.
+         */
+        ctrl_gt get_knob_target_angle()
+        {
+            return this->target_ang;
+        }
+    };
+
+    using state = ctl_pmsm_knob_pos_loop; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

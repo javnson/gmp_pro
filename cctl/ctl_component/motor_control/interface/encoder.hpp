@@ -2,7 +2,7 @@
 /**
  * @file encoder.hpp
  * @brief Defines structures and functions for handling various types of motor encoders.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/interface/encoder.h.
+ * @details C++17 control API derived from ctl/component/motor_control/interface/encoder.h.
  */
 // Implementation: ctl/component/motor_control/interface/src/ctl_mc_encoder.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Defines structures and functions for handling various types of motor encoders.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct encoder
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t; ///< Shared type from divider.
     using ctl_low_pass_filter_t =
@@ -39,7 +39,7 @@ template <typename CtlScalar = float> struct encoder
     /**
      * @brief Data structure for an absolute position encoder.
      */
-    typedef struct _tag_ctl_pos_encoder_t
+    struct pos_encoder_t
     {
         /**
          * @brief Standard rotation interface for output.
@@ -61,38 +61,52 @@ template <typename CtlScalar = float> struct encoder
          * @brief The base value for a full mechanical revolution (e.g., 2^16 for a 16-bit encoder).
          */
         uint32_t position_base;
-    } pos_encoder_t, ctl_pos_encoder_t;
 
-    /**
-     * @brief Processes a new raw encoder value to calculate mechanical and electrical position.
-     * @param[in,out] enc Pointer to the position encoder structure.
-     * @param[in] raw The new raw value from the encoder hardware.
-     * @return The calculated electrical position in per-unit.
-     */
-    static inline ctrl_gt ctl_step_pos_encoder(pos_encoder_t* enc, uint32_t raw)
-    {
-        enc->raw = raw;
-        enc->encif.position = control_math<CtlScalar>::scalar_div((raw), (enc->position_base));
-        ctrl_gt elec_pos = enc->pole_pairs * (enc->encif.position + ((ctrl_gt)((CtlScalar)(1.0))) - enc->offset);
-        ctrl_gt elec_pos_pu = ((CtlScalar)(((CtlScalar)(elec_pos)) - ((int32_t)(elec_pos))));
-        enc->encif.elec_position = elec_pos_pu;
-        return enc->encif.elec_position;
-    }
+        /**
+         * @brief Processes a new raw encoder value to calculate mechanical and electrical position.
+         * @param[in] raw_arg The new raw value from the encoder hardware.
+         * @return The calculated electrical position in per-unit.
+         */
+        ctrl_gt step(uint32_t raw_arg)
+        {
+            this->raw = raw_arg;
+            this->encif.position = (CtlScalar(raw_arg) / this->position_base);
+            ctrl_gt elec_pos = this->pole_pairs * (this->encif.position + CtlScalar(1.0) - this->offset);
+            ctrl_gt elec_pos_pu = CtlScalar(CtlScalar(elec_pos) - ((int32_t)(elec_pos)));
+            this->encif.elec_position = elec_pos_pu;
+            return this->encif.elec_position;
+        }
 
-    /**
-     * @brief Sets the mechanical offset for the position encoder.
-     * @param[in,out] enc Pointer to the position encoder structure.
-     * @param[in] offset The desired offset in per-unit.
-     */
-    static inline void ctl_set_pos_encoder_offset(pos_encoder_t* enc, ctrl_gt offset)
-    {
-        enc->offset = offset;
-    }
+        /**
+         * @brief Sets the mechanical offset for the position encoder.
+         * @param[in] offset_arg The desired offset in per-unit.
+         */
+        void set_offset(ctrl_gt offset_arg)
+        {
+            this->offset = offset_arg;
+        }
+
+        /**
+         * @brief Initializes the absolute position encoder structure.
+         * @param[in] poles Number of motor pole pairs.
+         * @param[in] position_base_arg The base value for a full mechanical revolution.
+         */
+        void init(uint16_t poles, uint32_t position_base_arg)
+        {
+            this->encif.position = {};
+            this->encif.elec_position = {};
+            this->encif.revolutions = {};
+            this->offset = {};
+            this->pole_pairs = poles;
+            this->position_base = position_base_arg;
+        }
+    };
+    using ctl_pos_encoder_t = pos_encoder_t; ///< Alternate name for the same state.
 
     /**
      * @brief Data structure for a multi-turn position encoder.
      */
-    typedef struct _tag_ctl_pos_multiturn_encoder_t
+    struct pos_multiturn_encoder_t
     {
         /**
          * @brief Standard rotation interface for output.
@@ -114,32 +128,45 @@ template <typename CtlScalar = float> struct encoder
          * @brief The base value for a full mechanical revolution.
          */
         uint32_t position_base;
-    } pos_multiturn_encoder_t, ctl_pos_multiturn_encoder_t;
 
-    /**
-     * @brief Processes a new raw encoder value and an external revolution count.
-     * @param[in,out] enc Pointer to the multi-turn encoder structure.
-     * @param[in] raw The new raw value from the encoder hardware.
-     * @param[in] revolutions The externally tracked revolution count.
-     * @return The calculated electrical position in per-unit.
-     */
-    static inline ctrl_gt ctl_step_multiturn_pos_encoder(pos_multiturn_encoder_t* enc,
-        uint32_t raw,
-        int32_t revolutions)
-    {
-        enc->raw = raw;
-        enc->encif.position = control_math<CtlScalar>::scalar_div((raw), (enc->position_base));
-        ctrl_gt elec_pos = enc->pole_pairs * (enc->encif.position + ((ctrl_gt)((CtlScalar)(1.0))) - enc->offset);
-        ctrl_gt elec_pos_pu = ((CtlScalar)(((CtlScalar)(elec_pos)) - ((int32_t)(elec_pos))));
-        enc->encif.elec_position = elec_pos_pu;
-        enc->encif.revolutions = revolutions;
-        return enc->encif.elec_position;
-    }
+        /**
+         * @brief Processes a new raw encoder value and an external revolution count.
+         * @param[in] raw_arg The new raw value from the encoder hardware.
+         * @param[in] revolutions The externally tracked revolution count.
+         * @return The calculated electrical position in per-unit.
+         */
+        ctrl_gt step_multiturn_pos_encoder(uint32_t raw_arg, int32_t revolutions)
+        {
+            this->raw = raw_arg;
+            this->encif.position = (CtlScalar(raw_arg) / this->position_base);
+            ctrl_gt elec_pos = this->pole_pairs * (this->encif.position + CtlScalar(1.0) - this->offset);
+            ctrl_gt elec_pos_pu = CtlScalar(CtlScalar(elec_pos) - ((int32_t)(elec_pos)));
+            this->encif.elec_position = elec_pos_pu;
+            this->encif.revolutions = revolutions;
+            return this->encif.elec_position;
+        }
+
+        /**
+         * @brief Initializes the multi-turn position encoder structure.
+         * @param[in] poles Number of motor pole pairs.
+         * @param[in] position_base_arg The base value for a full mechanical revolution.
+         */
+        void init_multiturn_pos_encoder(uint16_t poles, uint32_t position_base_arg)
+        {
+            this->encif.position = {};
+            this->encif.elec_position = {};
+            this->encif.revolutions = {};
+            this->offset = {};
+            this->pole_pairs = poles;
+            this->position_base = position_base_arg;
+        }
+    };
+    using ctl_pos_multiturn_encoder_t = pos_multiturn_encoder_t; ///< Alternate name for the same state.
 
     /**
      * @brief Data structure for an auto-turn counting position encoder.
      */
-    typedef struct _tag_ctl_pos_autoturn_encoder_t
+    struct pos_autoturn_encoder_t
     {
         /**
          * @brief Standard rotation interface for output.
@@ -165,58 +192,71 @@ template <typename CtlScalar = float> struct encoder
          * @brief The base value for a full mechanical revolution.
          */
         uint32_t position_base;
-    } pos_autoturn_encoder_t, ctl_pos_autoturn_encoder_t;
 
-    /**
-     * @brief Processes a new raw encoder value and updates the revolution count based on position change.
-     * @param[in,out] enc Pointer to the auto-turn encoder structure.
-     * @param[in] raw The new raw value from the encoder hardware.
-     * @return The calculated electrical position in per-unit.
-     */
-    static inline ctrl_gt ctl_step_autoturn_pos_encoder(pos_autoturn_encoder_t* enc, uint32_t raw)
-    {
-        enc->raw = raw;
-        enc->encif.position = control_math<CtlScalar>::scalar_div((raw), (enc->position_base));
-        ctrl_gt elec_pos = (enc->encif.position + ((ctrl_gt)((CtlScalar)(1.0))) - enc->offset) * enc->pole_pairs;
-        ctrl_gt elec_pos_pu = ((CtlScalar)(((CtlScalar)(elec_pos)) - ((int32_t)(elec_pos))));
-        enc->encif.elec_position = elec_pos_pu;
-        if (enc->encif.position - enc->last_pos > ((ctrl_gt)((CtlScalar)(0.5))))
+        /**
+         * @brief Processes a new raw encoder value and updates the revolution count based on position change.
+         * @param[in] raw_arg The new raw value from the encoder hardware.
+         * @return The calculated electrical position in per-unit.
+         */
+        ctrl_gt step_autoturn_pos_encoder(uint32_t raw_arg)
         {
-            enc->encif.revolutions -= 1;
+            this->raw = raw_arg;
+            this->encif.position = (CtlScalar(raw_arg) / this->position_base);
+            ctrl_gt elec_pos = (this->encif.position + CtlScalar(1.0) - this->offset) * this->pole_pairs;
+            ctrl_gt elec_pos_pu = CtlScalar(CtlScalar(elec_pos) - ((int32_t)(elec_pos)));
+            this->encif.elec_position = elec_pos_pu;
+            if (this->encif.position - this->last_pos > CtlScalar(0.5))
+            {
+                this->encif.revolutions -= 1;
+            }
+            if (this->last_pos - this->encif.position > CtlScalar(0.5))
+            {
+                this->encif.revolutions += 1;
+            }
+            this->last_pos = this->encif.position;
+            return this->encif.elec_position;
         }
-        if (enc->last_pos - enc->encif.position > ((ctrl_gt)((CtlScalar)(0.5))))
+
+        /**
+         * @brief Sets the mechanical offset for the auto-turn encoder from a raw value.
+         * @param[in] raw_arg The raw encoder value that corresponds to the zero position.
+         */
+        void set_autoturn_pos_encoder_offset(uint32_t raw_arg)
         {
-            enc->encif.revolutions += 1;
+            this->offset = ((ctrl_gt)(CtlScalar(CtlScalar(raw_arg) / this->position_base)));
         }
-        enc->last_pos = enc->encif.position;
-        return enc->encif.elec_position;
-    }
 
-    /**
-     * @brief Sets the mechanical offset for the auto-turn encoder from a raw value.
-     * @param[in,out] enc Pointer to the auto-turn encoder structure.
-     * @param[in] raw The raw encoder value that corresponds to the zero position.
-     */
-    static inline void ctl_set_autoturn_pos_encoder_offset(pos_autoturn_encoder_t* enc, uint32_t raw)
-    {
-        enc->offset = ((ctrl_gt)((CtlScalar)((ctrl_gt)raw / enc->position_base)));
-    }
+        /**
+         * @brief Sets the mechanical offset for the auto-turn encoder from a raw value.
+         *
+         * @param[in] _offset Mechanical zero offset in turns.
+         */
+        void set_autoturn_pos_encoder_mech_offset(ctrl_gt _offset)
+        {
+            this->offset = _offset;
+        }
 
-    /**
-     * @brief Sets the mechanical offset for the auto-turn encoder from a raw value.
-     * @param[in,out] enc Pointer to the auto-turn encoder structure.
-     *
-     * @param[in] _offset Mechanical zero offset in turns.
-     */
-    static inline void ctl_set_autoturn_pos_encoder_mech_offset(pos_autoturn_encoder_t* enc, ctrl_gt _offset)
-    {
-        enc->offset = _offset;
-    }
+        /**
+         * @brief Initializes the auto-turn position encoder structure.
+         * @param[in] poles Number of motor pole pairs.
+         * @param[in] position_base_arg The base value for a full mechanical revolution.
+         */
+        void init_autoturn_pos_encoder(uint16_t poles, uint32_t position_base_arg)
+        {
+            this->encif.position = {};
+            this->encif.elec_position = {};
+            this->encif.revolutions = {};
+            this->offset = {};
+            this->pole_pairs = poles;
+            this->position_base = position_base_arg;
+        }
+    };
+    using ctl_pos_autoturn_encoder_t = pos_autoturn_encoder_t; ///< Alternate name for the same state.
 
     /**
      * @brief Data structure for the speed calculator.
      */
-    typedef struct _tag_speed_calculator_t
+    struct spd_calculator_t
     {
         /**
          * @brief Standard velocity interface for output.
@@ -242,153 +282,94 @@ template <typename CtlScalar = float> struct encoder
          * @brief Divider to control the execution frequency of the calculation.
          */
         ctl_divider_t div;
-    } spd_calculator_t, ctl_spd_calculator_t;
 
-    /**
-     * @brief Executes one step of the speed calculation.
-     *
-     * This function should be called periodically. It calculates the speed based on
-     * the change in position since the last call, filters it, and updates the output.
-     * The internal divider determines the actual execution rate.
-     *
-     * @param[in,out] sc Pointer to the speed calculator structure.
-     */
-    static inline void ctl_step_spd_calc(spd_calculator_t* sc)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&sc->div))
+        /**
+         * @brief Executes one step of the speed calculation.
+         *
+         * This function should be called periodically. It calculates the speed based on
+         * the change in position since the last call, filters it, and updates the output.
+         * The internal divider determines the actual execution rate.
+         *
+         */
+        void step_spd_calc()
         {
-            ctrl_gt current_pos = motor_universal_interface<CtlScalar>::ctl_get_encoder_position(sc->pos_encif);
-            ctrl_gt delta = current_pos - sc->old_position;
-            if (delta < -((ctrl_gt)((CtlScalar)(0.5))))
+            if (this->div.step())
             {
-                delta += ((ctrl_gt)((CtlScalar)(1.0)));
+                ctrl_gt current_pos = this->pos_encif->get_encoder_position();
+                ctrl_gt delta = current_pos - this->old_position;
+                if (delta < -CtlScalar(0.5))
+                {
+                    delta += CtlScalar(1.0);
+                }
+                else if (delta > CtlScalar(0.5))
+                {
+                    delta -= CtlScalar(1.0);
+                }
+                ctrl_gt new_spd = (delta * this->scale_factor);
+                this->encif.speed = this->spd_filter.step_lowpass_filter(new_spd);
+                this->old_position = current_pos;
             }
-            else if (delta > ((ctrl_gt)((CtlScalar)(0.5))))
+        }
+
+        /**
+         * @brief Initializes the speed calculator.
+         * @param[in] pos_encif_arg Pointer to the source position encoder interface.
+         * @param[in] control_law_freq Frequency of the main control loop in Hz.
+         * @param[in] speed_calc_div Division factor for the speed calculation frequency (relative to control_law_freq).
+         * @param[in] rated_speed_rpm The rated speed of the motor in RPM, used as the base for per-unit speed.
+         *
+         * @param[in] speed_filter_fc Cutoff frequency for the speed low-pass filter in Hz.
+         */
+        void init(rotation_ift* pos_encif_arg,
+            parameter_gt control_law_freq,
+            uint32_t speed_calc_div,
+            parameter_gt rated_speed_rpm,
+            parameter_gt speed_filter_fc)
+        {
+            uint32_t maximum_div = (uint32_t)rated_speed_rpm / 30;
+            if (speed_calc_div < maximum_div)
             {
-                delta -= ((ctrl_gt)((CtlScalar)(1.0)));
+                maximum_div = speed_calc_div;
             }
-            ctrl_gt new_spd = control_math<CtlScalar>::scalar_mul((delta), (sc->scale_factor));
-            sc->encif.speed = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&sc->spd_filter, new_spd);
-            sc->old_position = current_pos;
+            this->old_position = {};
+            this->encif.speed = {};
+            this->scale_factor = CtlScalar(60.0f * control_law_freq / maximum_div / rated_speed_rpm);
+            this->spd_filter.init_lp_filter(control_law_freq / maximum_div, speed_filter_fc);
+            this->div.init(maximum_div);
+            this->pos_encif = pos_encif_arg;
         }
-    }
 
-    /**
-     * @brief Initializes the absolute position encoder structure.
-     * @param[out] enc Pointer to the position encoder structure.
-     * @param[in] poles Number of motor pole pairs.
-     * @param[in] position_base The base value for a full mechanical revolution.
-     */
-    static inline void ctl_init_pos_encoder(pos_encoder_t* enc, uint16_t poles, uint32_t position_base)
-    {
-        enc->encif.position = 0;
-        enc->encif.elec_position = 0;
-        enc->encif.revolutions = 0;
-        enc->offset = 0;
-        enc->pole_pairs = poles;
-        enc->position_base = position_base;
-    }
-
-    /**
-     * @brief Initializes the multi-turn position encoder structure.
-     * @param[out] enc Pointer to the multi-turn encoder structure.
-     * @param[in] poles Number of motor pole pairs.
-     * @param[in] position_base The base value for a full mechanical revolution.
-     */
-    static inline void ctl_init_multiturn_pos_encoder(pos_multiturn_encoder_t* enc,
-        uint16_t poles,
-        uint32_t position_base)
-    {
-        enc->encif.position = 0;
-        enc->encif.elec_position = 0;
-        enc->encif.revolutions = 0;
-        enc->offset = 0;
-        enc->pole_pairs = poles;
-        enc->position_base = position_base;
-    }
-
-    /**
-     * @brief Initializes the auto-turn position encoder structure.
-     * @param[out] enc Pointer to the auto-turn encoder structure.
-     * @param[in] poles Number of motor pole pairs.
-     * @param[in] position_base The base value for a full mechanical revolution.
-     */
-    static inline void ctl_init_autoturn_pos_encoder(pos_autoturn_encoder_t* enc,
-        uint16_t poles,
-        uint32_t position_base)
-    {
-        enc->encif.position = 0;
-        enc->encif.elec_position = 0;
-        enc->encif.revolutions = 0;
-        enc->offset = 0;
-        enc->pole_pairs = poles;
-        enc->position_base = position_base;
-    }
-
-    /**
-     * @brief Initializes the speed calculator.
-     * @param[out] sc Pointer to the speed calculator structure.
-     * @param[in] pos_encif Pointer to the source position encoder interface.
-     * @param[in] control_law_freq Frequency of the main control loop in Hz.
-     * @param[in] speed_calc_div Division factor for the speed calculation frequency (relative to control_law_freq).
-     * @param[in] rated_speed_rpm The rated speed of the motor in RPM, used as the base for per-unit speed.
-     *
-     * @param[in] speed_filter_fc Cutoff frequency for the speed low-pass filter in Hz.
-     */
-    static inline void ctl_init_spd_calculator(spd_calculator_t* sc,
-        rotation_ift* pos_encif,
-        parameter_gt control_law_freq,
-        uint32_t speed_calc_div,
-        parameter_gt rated_speed_rpm,
-        parameter_gt speed_filter_fc)
-    {
-        uint32_t maximum_div = (uint32_t)rated_speed_rpm / 30;
-        if (speed_calc_div < maximum_div)
+        /**
+         * @brief Initializes the speed calculator.
+         * @param[in] pos_encif_arg Pointer to the source position encoder interface, if pos = elec_pos.
+         * @param[in] control_law_freq Frequency of the main control loop in Hz.
+         * @param[in] speed_calc_div Division factor for the speed calculation frequency (relative to control_law_freq).
+         * @param[in] rated_speed_rpm The rated speed of the motor in RPM, used as the base for per-unit speed.
+         * @param[in] pole_pairs Number of motor pole pairs.
+         * @param[in] speed_filter_fc Cutoff frequency for the speed low-pass filter in Hz.
+         */
+        void init_elecpos(rotation_ift* pos_encif_arg,
+            parameter_gt control_law_freq,
+            uint32_t speed_calc_div,
+            parameter_gt rated_speed_rpm,
+            uint16_t pole_pairs,
+            parameter_gt speed_filter_fc)
         {
-            maximum_div = speed_calc_div;
+            uint32_t maximum_div = (uint32_t)rated_speed_rpm / 30;
+            if (speed_calc_div < maximum_div)
+            {
+                maximum_div = speed_calc_div;
+            }
+            this->old_position = {};
+            this->encif.speed = {};
+            this->scale_factor = CtlScalar(60.0f * control_law_freq / maximum_div / pole_pairs / rated_speed_rpm);
+            this->spd_filter.init_lp_filter(control_law_freq / maximum_div, speed_filter_fc);
+            this->div.init(maximum_div);
+            this->pos_encif = pos_encif_arg;
         }
-        sc->old_position = 0;
-        sc->encif.speed = 0;
-        sc->scale_factor = ((ctrl_gt)((CtlScalar)(60.0f * control_law_freq / maximum_div / rated_speed_rpm)));
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&sc->spd_filter,
-            control_law_freq / maximum_div,
-            speed_filter_fc);
-        divider<CtlScalar>::ctl_init_divider(&sc->div, maximum_div);
-        sc->pos_encif = pos_encif;
-    }
+    };
+    using ctl_spd_calculator_t = spd_calculator_t; ///< Alternate name for the same state.
 
-    /**
-     * @brief Initializes the speed calculator.
-     * @param[out] sc Pointer to the speed calculator structure.
-     * @param[in] pos_encif Pointer to the source position encoder interface, if pos = elec_pos.
-     * @param[in] control_law_freq Frequency of the main control loop in Hz.
-     * @param[in] speed_calc_div Division factor for the speed calculation frequency (relative to control_law_freq).
-     * @param[in] rated_speed_rpm The rated speed of the motor in RPM, used as the base for per-unit speed.
-     * @param[in] pole_pairs Number of motor pole pairs.
-     * @param[in] speed_filter_fc Cutoff frequency for the speed low-pass filter in Hz.
-     */
-    static inline void ctl_init_spd_calculator_elecpos(spd_calculator_t* sc,
-        rotation_ift* pos_encif,
-        parameter_gt control_law_freq,
-        uint32_t speed_calc_div,
-        parameter_gt rated_speed_rpm,
-        uint16_t pole_pairs,
-        parameter_gt speed_filter_fc)
-    {
-        uint32_t maximum_div = (uint32_t)rated_speed_rpm / 30;
-        if (speed_calc_div < maximum_div)
-        {
-            maximum_div = speed_calc_div;
-        }
-        sc->old_position = 0;
-        sc->encif.speed = 0;
-        sc->scale_factor =
-            ((ctrl_gt)((CtlScalar)(60.0f * control_law_freq / maximum_div / pole_pairs / rated_speed_rpm)));
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&sc->spd_filter,
-            control_law_freq / maximum_div,
-            speed_filter_fc);
-        divider<CtlScalar>::ctl_init_divider(&sc->div, maximum_div);
-        sc->pos_encif = pos_encif;
-    }
+    using state = pos_autoturn_encoder_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

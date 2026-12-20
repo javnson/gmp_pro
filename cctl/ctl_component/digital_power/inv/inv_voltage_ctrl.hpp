@@ -2,7 +2,7 @@
 /**
  * @file inv_voltage_ctrl.hpp
  * @brief Capacitor-voltage outer loop for an LC-filtered inverter.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/inv_voltage_ctrl.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/inv_voltage_ctrl.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_voltage_ctrl.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/inv/gfl_core.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Capacitor-voltage outer loop for an LC-filtered inverter.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct inv_voltage_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;       ///< Shared type from continuous_pid.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
@@ -33,18 +33,20 @@ template <typename CtlScalar = float> struct inv_voltage_ctrl
     using gfl_inv_ctrl_t = typename gfl_core<CtlScalar>::gfl_inv_ctrl_t;           ///< Shared type from gfl_core.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;           ///< Shared type from control_math.
 
+    struct inv_voltage_ctrl_init_t;
+
     /**
      * @brief Stand-alone inverter capacitor-voltage controller.
      * @details This is an outer loop. It transforms the attached capacitor voltage
      * with the inner current loop's phasor, regulates d/q voltage with parallel PI
      * controllers, and writes the resulting current reference to the inner loop.
      */
-    typedef struct _tag_inv_voltage_ctrl
+    struct inv_voltage_ctrl_t
     {
         /**
          * @brief Terminal voltage in stationary alpha-beta coordinates in p.u.
          */
-        ctl_vector2_t* vab;
+        const CtlScalar* vab;
         /**
          * @brief Electrical sine and cosine indexed by phasor_sin and phasor_cos.
          */
@@ -109,12 +111,264 @@ template <typename CtlScalar = float> struct inv_voltage_ctrl
          * @brief Nonzero enables individual d-axis and q-axis limits.
          */
         fast_gt flag_enable_square_limit;
-    } inv_voltage_ctrl_t;
+
+        /**
+         * @brief Reset the voltage regulator state and current-command history.
+         */
+        void clear_voltage_inv()
+        {
+            this->pid_vdq[control_math<CtlScalar>::phase_d].clear();
+            this->pid_vdq[control_math<CtlScalar>::phase_q].clear();
+            this->vdq = {};
+            this->idq_pi = {};
+            this->idq_ff_decouple = {};
+            this->idq_unlimited = {};
+            this->idq_out = {};
+        }
+
+        /**
+         * @brief Run one capacitor-voltage tick at fs and publish the limited current command to the sink.
+         * @details Supply the live terminal voltage and phasor before this step. The output goes to idq_sink in p.u. for
+         * the inner current loop. Disabling the loop zeros an attached sink.
+         */
+        void step_voltage_inv_ctrl()
+        {
+            if (!this->flag_enable)
+            {
+                this->idq_pi = {};
+                this->idq_ff_decouple = {};
+                this->idq_unlimited = {};
+                this->idq_out = {};
+                if (this->idq_sink != NULL)
+                    *this->idq_sink = {};
+                return;
+            }
+            assert(this->vab);
+            assert(this->phasor);
+            assert(this->idq_sink);
+            this->vdq = vector<CtlScalar, 2>{{this->vab[0], this->vab[1]}}.rotated(this->phasor->phasor().conj());
+            if (this->flag_enable_decouple)
+            {
+                this->idq_ff_decouple.dat[control_math<CtlScalar>::phase_d] =
+                    -(this->coef_ff_decouple * this->vdq.dat[control_math<CtlScalar>::phase_q]);
+                this->idq_ff_decouple.dat[control_math<CtlScalar>::phase_q] =
+                    (this->coef_ff_decouple * this->vdq.dat[control_math<CtlScalar>::phase_d]);
+            }
+            else
+            {
+                this->idq_ff_decouple = {};
+            }
+            this->idq_pi.dat[control_math<CtlScalar>::phase_d] =
+                this->pid_vdq[control_math<CtlScalar>::phase_d].step_par_raw(
+                    this->vdq_set.dat[control_math<CtlScalar>::phase_d] -
+                    this->vdq.dat[control_math<CtlScalar>::phase_d]);
+            this->idq_pi.dat[control_math<CtlScalar>::phase_q] =
+                this->pid_vdq[control_math<CtlScalar>::phase_q].step_par_raw(
+                    this->vdq_set.dat[control_math<CtlScalar>::phase_q] -
+                    this->vdq.dat[control_math<CtlScalar>::phase_q]);
+            this->idq_unlimited = this->idq_pi + this->idq_ff_decouple;
+            this->idq_out = this->idq_unlimited;
+            if (this->flag_enable_circle_limit)
+                control_math<CtlScalar>::ctl_vector2_sat_circle(&this->idq_out,
+                    &this->idq_out,
+                    this->current_circle_limit);
+            if (this->flag_enable_square_limit)
+                control_math<CtlScalar>::ctl_vector2_sat_square(&this->idq_out,
+                    &this->idq_out,
+                    this->current_square_limit);
+            this->pid_vdq[control_math<CtlScalar>::phase_d].clamping_correction_using_real_output(
+                this->idq_out.dat[control_math<CtlScalar>::phase_d] -
+                this->idq_ff_decouple.dat[control_math<CtlScalar>::phase_d]);
+            this->pid_vdq[control_math<CtlScalar>::phase_q].clamping_correction_using_real_output(
+                this->idq_out.dat[control_math<CtlScalar>::phase_q] -
+                this->idq_ff_decouple.dat[control_math<CtlScalar>::phase_q]);
+            this->pid_vdq[control_math<CtlScalar>::phase_d].out =
+                this->idq_out.dat[control_math<CtlScalar>::phase_d] -
+                this->idq_ff_decouple.dat[control_math<CtlScalar>::phase_d];
+            this->pid_vdq[control_math<CtlScalar>::phase_q].out =
+                this->idq_out.dat[control_math<CtlScalar>::phase_q] -
+                this->idq_ff_decouple.dat[control_math<CtlScalar>::phase_q];
+            *this->idq_sink = this->idq_out;
+        }
+
+        /**
+         * @brief Bind capacitor voltage, reference frame and writable d-q current command.
+         * @param[in] vab_arg Live stationary alpha-beta terminal voltage in p.u.
+         * @param[in] phasor_arg Unit phasor containing sine and cosine of the electrical angle.
+         * @param[out] idq_sink_arg Borrowed storage for the d-q current request in p.u.
+         */
+        void attach_voltage_inv(ctl_vector2_t* vab_arg, ctl_vector2_t* phasor_arg, ctl_vector2_t* idq_sink_arg)
+        {
+            this->vab = vab_arg ? vab_arg->dat : nullptr;
+            this->phasor = phasor_arg;
+            this->idq_sink = idq_sink_arg;
+        }
+
+        /**
+         * @brief Connect the outer loop to the GFL voltage, frame and current-reference ports.
+         * @param[in,out] current GFL core providing feedback and accepting the generated command.
+         */
+        void attach_voltage_inv_to_gfl(gfl_inv_ctrl_t* current)
+        {
+            assert(current);
+            this->vab = current->vab0.dat;
+            this->phasor = &current->phasor;
+            this->idq_sink = &current->idq_set;
+        }
+
+        /**
+         * @brief Set the capacitor-voltage reference for the next voltage-loop sample.
+         * @param[in] vd d-axis voltage command in p.u.
+         * @param[in] vq q-axis voltage command in p.u.
+         */
+        void set_voltage_inv_reference(ctrl_gt vd, ctrl_gt vq)
+        {
+            this->vdq_set.dat[control_math<CtlScalar>::phase_d] = vd;
+            this->vdq_set.dat[control_math<CtlScalar>::phase_q] = vq;
+        }
+
+        /**
+         * @brief Enable the outer voltage loop after attaching feedback and command storage.
+         */
+        void enable_voltage_inv()
+        {
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Inhibit the outer loop and request zero current at the next step.
+         */
+        void disable_voltage_inv()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Enable capacitive cross-coupling feedforward.
+         */
+        void enable_voltage_inv_decouple()
+        {
+            this->flag_enable_decouple = 1;
+        }
+
+        /**
+         * @brief Bypass capacitive cross-coupling feedforward.
+         */
+        void disable_voltage_inv_decouple()
+        {
+            this->flag_enable_decouple = {};
+        }
+
+        /**
+         * @brief Set the maximum d-q current magnitude without changing its enable flag.
+         * @param[in] limit Nonnegative current limit in p.u.
+         */
+        void set_voltage_inv_circle_limit(ctrl_gt limit)
+        {
+            assert(limit >= CtlScalar(0.0));
+            this->current_circle_limit = limit;
+        }
+
+        /**
+         * @brief Set the symmetric per-axis current bound without changing its enable flag.
+         * @param[in] limit Nonnegative current limit in p.u.
+         */
+        void set_voltage_inv_square_limit(ctrl_gt limit)
+        {
+            assert(limit >= CtlScalar(0.0));
+            this->current_square_limit = limit;
+        }
+
+        /**
+         * @brief Enable magnitude limiting before any per-axis clamp.
+         */
+        void enable_voltage_inv_circle_limit()
+        {
+            this->flag_enable_circle_limit = 1;
+        }
+
+        /**
+         * @brief Bypass the current magnitude bound.
+         */
+        void disable_voltage_inv_circle_limit()
+        {
+            this->flag_enable_circle_limit = {};
+        }
+
+        /**
+         * @brief Enable symmetric per-axis clamping after any magnitude limit.
+         */
+        void enable_voltage_inv_square_limit()
+        {
+            this->flag_enable_square_limit = 1;
+        }
+
+        /**
+         * @brief Bypass the individual d-axis and q-axis clamps.
+         */
+        void disable_voltage_inv_square_limit()
+        {
+            this->flag_enable_square_limit = {};
+        }
+
+        /**
+         * @brief Configure capacitor-voltage gains, feedforward and current bounds before enabling the loop.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void update_voltage_inv_coeff(const inv_voltage_ctrl_init_t* init)
+        {
+            parameter_gt kp;
+            parameter_gt ki;
+            parameter_gt integral_limit;
+
+            assert(init);
+            assert(init->fs > 0.0f);
+            assert(init->v_base > 0.0f);
+            assert(init->i_base > 0.0f);
+            assert(init->filter_C > 0.0f);
+            assert(init->current_circle_limit > 0.0f);
+            assert(init->current_square_limit > 0.0f);
+            kp = CtlScalar(6.283185307179586476925286766559) * init->voltage_loop_bw * init->filter_C * init->v_base /
+                 init->i_base;
+            ki = kp * CtlScalar(6.283185307179586476925286766559) * init->voltage_loop_zero;
+            integral_limit = init->current_circle_limit > init->current_square_limit ? init->current_circle_limit
+                                                                                     : init->current_square_limit;
+            this->pid_vdq[control_math<CtlScalar>::phase_d].init(kp, ki, 0.0f, init->fs);
+            this->pid_vdq[control_math<CtlScalar>::phase_q].init(kp, ki, 0.0f, init->fs);
+            this->pid_vdq[control_math<CtlScalar>::phase_d].set_int_limit((ctrl_gt)(CtlScalar(integral_limit)),
+                (ctrl_gt)(CtlScalar(-integral_limit)));
+            this->pid_vdq[control_math<CtlScalar>::phase_q].set_int_limit((ctrl_gt)(CtlScalar(integral_limit)),
+                (ctrl_gt)(CtlScalar(-integral_limit)));
+            this->coef_ff_decouple =
+                ((ctrl_gt)(CtlScalar(CtlScalar(6.283185307179586476925286766559) * init->freq_base * init->filter_C *
+                                     init->v_base / init->i_base)));
+            this->current_circle_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->current_circle_limit))));
+            this->current_square_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->current_square_limit))));
+            this->flag_enable_circle_limit = init->flag_enable_circle_limit;
+            this->flag_enable_square_limit = init->flag_enable_square_limit;
+        }
+
+        /**
+         * @brief Initialize an inactive voltage loop with feedforward enabled and disconnected ports.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init_voltage_inv(const inv_voltage_ctrl_init_t* init)
+        {
+            this->vab = NULL;
+            this->phasor = NULL;
+            this->idq_sink = NULL;
+            this->update_voltage_inv_coeff(init);
+            this->clear_voltage_inv();
+            this->vdq_set = {};
+            this->flag_enable = {};
+            this->flag_enable_decouple = 1;
+        }
+    };
 
     /**
      * @brief Initialization parameters for the stand-alone voltage outer loop.
      */
-    typedef struct _tag_inv_voltage_ctrl_init
+    struct inv_voltage_ctrl_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -160,318 +414,30 @@ template <typename CtlScalar = float> struct inv_voltage_ctrl
          * @brief Nonzero enables individual d-axis and q-axis limits.
          */
         fast_gt flag_enable_square_limit;
-    } inv_voltage_ctrl_init_t;
 
-    /**
-     * @brief Reset the voltage regulator state and current-command history.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_clear_voltage_inv(inv_voltage_ctrl_t* voltage)
-    {
-        continuous_pid<CtlScalar>::ctl_clear_pid(&voltage->pid_vdq[control_math<CtlScalar>::phase_d]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&voltage->pid_vdq[control_math<CtlScalar>::phase_q]);
-        control_math<CtlScalar>::ctl_vector2_clear(&voltage->vdq);
-        control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_pi);
-        control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_ff_decouple);
-        control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_unlimited);
-        control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_out);
-    }
-
-    /**
-     * @brief Run one capacitor-voltage tick at fs and publish the limited current command to the sink.
-     * @details Supply the live terminal voltage and phasor before this step. The output goes to idq_sink in p.u. for
-     * the inner current loop. Disabling the loop zeros an attached sink.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_step_voltage_inv_ctrl(inv_voltage_ctrl_t* voltage)
-    {
-        assert(voltage);
-        if (!voltage->flag_enable)
+        /**
+         * @brief Derive voltage-loop bandwidth, PI zero and current limits from the GFL plant parameters.
+         * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
+         */
+        void auto_tuning_voltage_inv(const gfl_inv_ctrl_init_t* gfl_init)
         {
-            control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_pi);
-            control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_ff_decouple);
-            control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_unlimited);
-            control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_out);
-            if (voltage->idq_sink != NULL)
-                control_math<CtlScalar>::ctl_vector2_clear(voltage->idq_sink);
-            return;
+            assert(gfl_init);
+            assert(gfl_init->fs > 0.0f);
+            assert(gfl_init->grid_filter_C > 0.0f);
+            this->fs = gfl_init->fs;
+            this->freq_base = gfl_init->freq_base;
+            this->v_base = gfl_init->v_base;
+            this->i_base = gfl_init->i_base;
+            this->filter_C = gfl_init->grid_filter_C;
+            this->voltage_loop_bw = gfl_init->current_loop_bw / 5.0f;
+            this->voltage_loop_zero = this->voltage_loop_bw / 5.0f;
+            this->current_circle_limit = 1.0f;
+            this->current_square_limit = 1.0f;
+            this->flag_enable_circle_limit = 1;
+            this->flag_enable_square_limit = {};
         }
-        assert(voltage->vab);
-        assert(voltage->phasor);
-        assert(voltage->idq_sink);
-        control_math<CtlScalar>::ctl_ct_park2(voltage->vab, voltage->phasor, &voltage->vdq);
-        if (voltage->flag_enable_decouple)
-        {
-            voltage->idq_ff_decouple.dat[control_math<CtlScalar>::phase_d] =
-                -control_math<CtlScalar>::scalar_mul((voltage->coef_ff_decouple),
-                    (voltage->vdq.dat[control_math<CtlScalar>::phase_q]));
-            voltage->idq_ff_decouple.dat[control_math<CtlScalar>::phase_q] =
-                control_math<CtlScalar>::scalar_mul((voltage->coef_ff_decouple),
-                    (voltage->vdq.dat[control_math<CtlScalar>::phase_d]));
-        }
-        else
-        {
-            control_math<CtlScalar>::ctl_vector2_clear(&voltage->idq_ff_decouple);
-        }
-        voltage->idq_pi.dat[control_math<CtlScalar>::phase_d] =
-            continuous_pid<CtlScalar>::ctl_step_pid_par_raw(&voltage->pid_vdq[control_math<CtlScalar>::phase_d],
-                voltage->vdq_set.dat[control_math<CtlScalar>::phase_d] -
-                    voltage->vdq.dat[control_math<CtlScalar>::phase_d]);
-        voltage->idq_pi.dat[control_math<CtlScalar>::phase_q] =
-            continuous_pid<CtlScalar>::ctl_step_pid_par_raw(&voltage->pid_vdq[control_math<CtlScalar>::phase_q],
-                voltage->vdq_set.dat[control_math<CtlScalar>::phase_q] -
-                    voltage->vdq.dat[control_math<CtlScalar>::phase_q]);
-        control_math<CtlScalar>::ctl_vector2_add(&voltage->idq_unlimited, &voltage->idq_pi, &voltage->idq_ff_decouple);
-        control_math<CtlScalar>::ctl_vector2_copy(&voltage->idq_out, &voltage->idq_unlimited);
-        if (voltage->flag_enable_circle_limit)
-            control_math<CtlScalar>::ctl_vector2_sat_circle(&voltage->idq_out,
-                &voltage->idq_out,
-                voltage->current_circle_limit);
-        if (voltage->flag_enable_square_limit)
-            control_math<CtlScalar>::ctl_vector2_sat_square(&voltage->idq_out,
-                &voltage->idq_out,
-                voltage->current_square_limit);
-        continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(
-            &voltage->pid_vdq[control_math<CtlScalar>::phase_d],
-            voltage->idq_out.dat[control_math<CtlScalar>::phase_d] -
-                voltage->idq_ff_decouple.dat[control_math<CtlScalar>::phase_d]);
-        continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(
-            &voltage->pid_vdq[control_math<CtlScalar>::phase_q],
-            voltage->idq_out.dat[control_math<CtlScalar>::phase_q] -
-                voltage->idq_ff_decouple.dat[control_math<CtlScalar>::phase_q]);
-        voltage->pid_vdq[control_math<CtlScalar>::phase_d].out =
-            voltage->idq_out.dat[control_math<CtlScalar>::phase_d] -
-            voltage->idq_ff_decouple.dat[control_math<CtlScalar>::phase_d];
-        voltage->pid_vdq[control_math<CtlScalar>::phase_q].out =
-            voltage->idq_out.dat[control_math<CtlScalar>::phase_q] -
-            voltage->idq_ff_decouple.dat[control_math<CtlScalar>::phase_q];
-        control_math<CtlScalar>::ctl_vector2_copy(voltage->idq_sink, &voltage->idq_out);
-    }
+    };
 
-    /**
-     * @brief Bind capacitor voltage, reference frame and writable d-q current command.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in] vab Live stationary alpha-beta terminal voltage in p.u.
-     * @param[in] phasor Unit phasor containing sine and cosine of the electrical angle.
-     * @param[out] idq_sink Borrowed storage for the d-q current request in p.u.
-     */
-    static inline void ctl_attach_voltage_inv(inv_voltage_ctrl_t* voltage,
-        ctl_vector2_t* vab,
-        ctl_vector2_t* phasor,
-        ctl_vector2_t* idq_sink)
-    {
-        assert(voltage);
-        voltage->vab = vab;
-        voltage->phasor = phasor;
-        voltage->idq_sink = idq_sink;
-    }
-
-    /**
-     * @brief Connect the outer loop to the GFL voltage, frame and current-reference ports.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in,out] current GFL core providing feedback and accepting the generated command.
-     */
-    static inline void ctl_attach_voltage_inv_to_gfl(inv_voltage_ctrl_t* voltage, gfl_inv_ctrl_t* current)
-    {
-        assert(current);
-        ctl_attach_voltage_inv(voltage, (ctl_vector2_t*)&current->vab0, &current->phasor, &current->idq_set);
-    }
-
-    /**
-     * @brief Set the capacitor-voltage reference for the next voltage-loop sample.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in] vd d-axis voltage command in p.u.
-     * @param[in] vq q-axis voltage command in p.u.
-     */
-    static inline void ctl_set_voltage_inv_reference(inv_voltage_ctrl_t* voltage, ctrl_gt vd, ctrl_gt vq)
-    {
-        voltage->vdq_set.dat[control_math<CtlScalar>::phase_d] = vd;
-        voltage->vdq_set.dat[control_math<CtlScalar>::phase_q] = vq;
-    }
-
-    /**
-     * @brief Enable the outer voltage loop after attaching feedback and command storage.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_enable_voltage_inv(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable = 1;
-    }
-
-    /**
-     * @brief Inhibit the outer loop and request zero current at the next step.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_disable_voltage_inv(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable = 0;
-    }
-
-    /**
-     * @brief Enable capacitive cross-coupling feedforward.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_enable_voltage_inv_decouple(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable_decouple = 1;
-    }
-
-    /**
-     * @brief Bypass capacitive cross-coupling feedforward.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_disable_voltage_inv_decouple(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable_decouple = 0;
-    }
-
-    /**
-     * @brief Set the maximum d-q current magnitude without changing its enable flag.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in] limit Nonnegative current limit in p.u.
-     */
-    static inline void ctl_set_voltage_inv_circle_limit(inv_voltage_ctrl_t* voltage, ctrl_gt limit)
-    {
-        assert(limit >= ((ctrl_gt)((CtlScalar)(0.0))));
-        voltage->current_circle_limit = limit;
-    }
-
-    /**
-     * @brief Set the symmetric per-axis current bound without changing its enable flag.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in] limit Nonnegative current limit in p.u.
-     */
-    static inline void ctl_set_voltage_inv_square_limit(inv_voltage_ctrl_t* voltage, ctrl_gt limit)
-    {
-        assert(limit >= ((ctrl_gt)((CtlScalar)(0.0))));
-        voltage->current_square_limit = limit;
-    }
-
-    /**
-     * @brief Enable magnitude limiting before any per-axis clamp.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_enable_voltage_inv_circle_limit(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable_circle_limit = 1;
-    }
-
-    /**
-     * @brief Bypass the current magnitude bound.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_disable_voltage_inv_circle_limit(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable_circle_limit = 0;
-    }
-
-    /**
-     * @brief Enable symmetric per-axis clamping after any magnitude limit.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_enable_voltage_inv_square_limit(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable_square_limit = 1;
-    }
-
-    /**
-     * @brief Bypass the individual d-axis and q-axis clamps.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     */
-    static inline void ctl_disable_voltage_inv_square_limit(inv_voltage_ctrl_t* voltage)
-    {
-        voltage->flag_enable_square_limit = 0;
-    }
-
-    /**
-     * @brief Derive voltage-loop bandwidth, PI zero and current limits from the GFL plant parameters.
-     * @param[out] voltage_init Prepared voltage-loop design including capacitor value in F.
-     * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
-     */
-    static inline void ctl_auto_tuning_voltage_inv(inv_voltage_ctrl_init_t* voltage_init,
-        const gfl_inv_ctrl_init_t* gfl_init)
-    {
-        assert(voltage_init);
-        assert(gfl_init);
-        assert(gfl_init->fs > 0.0f);
-        assert(gfl_init->grid_filter_C > 0.0f);
-        voltage_init->fs = gfl_init->fs;
-        voltage_init->freq_base = gfl_init->freq_base;
-        voltage_init->v_base = gfl_init->v_base;
-        voltage_init->i_base = gfl_init->i_base;
-        voltage_init->filter_C = gfl_init->grid_filter_C;
-        voltage_init->voltage_loop_bw = gfl_init->current_loop_bw / 5.0f;
-        voltage_init->voltage_loop_zero = voltage_init->voltage_loop_bw / 5.0f;
-        voltage_init->current_circle_limit = 1.0f;
-        voltage_init->current_square_limit = 1.0f;
-        voltage_init->flag_enable_circle_limit = 1;
-        voltage_init->flag_enable_square_limit = 0;
-    }
-
-    /**
-     * @brief Configure capacitor-voltage gains, feedforward and current bounds before enabling the loop.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_update_voltage_inv_coeff(inv_voltage_ctrl_t* voltage, const inv_voltage_ctrl_init_t* init)
-    {
-        parameter_gt kp;
-        parameter_gt ki;
-        parameter_gt integral_limit;
-        assert(voltage);
-        assert(init);
-        assert(init->fs > 0.0f);
-        assert(init->v_base > 0.0f);
-        assert(init->i_base > 0.0f);
-        assert(init->filter_C > 0.0f);
-        assert(init->current_circle_limit > 0.0f);
-        assert(init->current_square_limit > 0.0f);
-        kp = ((parameter_gt)(6.283185307179586476925286766559)) * init->voltage_loop_bw * init->filter_C *
-             init->v_base / init->i_base;
-        ki = kp * ((parameter_gt)(6.283185307179586476925286766559)) * init->voltage_loop_zero;
-        integral_limit = init->current_circle_limit > init->current_square_limit ? init->current_circle_limit
-                                                                                 : init->current_square_limit;
-        continuous_pid<CtlScalar>::ctl_init_pid(&voltage->pid_vdq[control_math<CtlScalar>::phase_d],
-            kp,
-            ki,
-            0.0f,
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_init_pid(&voltage->pid_vdq[control_math<CtlScalar>::phase_q],
-            kp,
-            ki,
-            0.0f,
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&voltage->pid_vdq[control_math<CtlScalar>::phase_d],
-            ((ctrl_gt)((CtlScalar)(integral_limit))),
-            ((ctrl_gt)((CtlScalar)(-integral_limit))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&voltage->pid_vdq[control_math<CtlScalar>::phase_q],
-            ((ctrl_gt)((CtlScalar)(integral_limit))),
-            ((ctrl_gt)((CtlScalar)(-integral_limit))));
-        voltage->coef_ff_decouple =
-            ((ctrl_gt)((CtlScalar)(((parameter_gt)(6.283185307179586476925286766559)) * init->freq_base *
-                                   init->filter_C * init->v_base / init->i_base)));
-        voltage->current_circle_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->current_circle_limit))));
-        voltage->current_square_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->current_square_limit))));
-        voltage->flag_enable_circle_limit = init->flag_enable_circle_limit;
-        voltage->flag_enable_square_limit = init->flag_enable_square_limit;
-    }
-
-    /**
-     * @brief Initialize an inactive voltage loop with feedforward enabled and disconnected ports.
-     * @param[in,out] voltage Capacitor-voltage controller state.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_voltage_inv(inv_voltage_ctrl_t* voltage, const inv_voltage_ctrl_init_t* init)
-    {
-        assert(voltage);
-        voltage->vab = NULL;
-        voltage->phasor = NULL;
-        voltage->idq_sink = NULL;
-        ctl_update_voltage_inv_coeff(voltage, init);
-        ctl_clear_voltage_inv(voltage);
-        control_math<CtlScalar>::ctl_vector2_clear(&voltage->vdq_set);
-        voltage->flag_enable = 0;
-        voltage->flag_enable_decouple = 1;
-    }
+    using state = inv_voltage_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

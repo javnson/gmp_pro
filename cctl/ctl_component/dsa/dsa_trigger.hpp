@@ -2,7 +2,7 @@
 /**
  * @file dsa_trigger.hpp
  * @brief Provides a basic data acquisition trigger for logging data based on a signal event.
- * @details C++17 floating-point control API derived from ctl/component/dsa/dsa_trigger.h.
+ * @details C++17 control API derived from ctl/component/dsa/dsa_trigger.h.
  */
 // Implementation: ctl/component/dsa/src/dsa_trigger.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a basic data acquisition trigger for logging data based on a signal event.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dsa_trigger
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                           ///< Selected control and coefficient type.
     using addr32_gt = typename control_math<CtlScalar>::addr32_gt;           ///< Shared type from control_math.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t;        ///< Shared type from divider.
@@ -61,7 +61,7 @@ template <typename CtlScalar = float> struct dsa_trigger
     /**
      * @brief Data structure for the DSA trigger module.
      */
-    typedef struct _tag_dsa_trigger
+    struct ctl_dsa_trigger_t
     {
         /**
          * @brief Selected trigger option mode.
@@ -91,99 +91,96 @@ template <typename CtlScalar = float> struct dsa_trigger
          * @brief Force trigger at next step, this variable will auto clear.
          */
         fast_gt flag_is_force_trigger;
-    } ctl_dsa_trigger_t;
 
-    /**
-     * @brief Reset edge history, timeout and any pending software trigger.
-     * @param[in,out] obj Edge detector with its previous sample and AUTO timeout counter.
-     */
-    static inline void ctl_clear_dsa_trigger(ctl_dsa_trigger_t* obj)
-    {
-        obj->prev_input = 0;
-        obj->auto_timer = 0;
-        obj->flag_is_first_step = 0;
-        obj->flag_is_force_trigger = 0;
-    }
-
-    /**
-     * @brief Set the acquisition trigger condition and reset its history.
-     * @param[out] obj Edge detector with its previous sample and AUTO timeout counter.
-     * @param[in] trigger_option Trigger edge or level selection.
-     * @param[in] trigger_level Trigger threshold in sample units.
-     * @param[in] trigger_suppression AUTO timeout in seconds. The timer counts trigger evaluations at the input sample rate.
-     * @param[in] isr_freq Input sampling frequency in Hz before decimation.
-     */
-    static inline void ctl_init_dsa_trigger(ctl_dsa_trigger_t* obj,
-        ctl_dsa_trigger_option_t trigger_option,
-        parameter_gt trigger_level,
-        parameter_gt trigger_suppression,
-        parameter_gt isr_freq)
-    {
-        obj->option = trigger_option;
-        obj->trigger_level = ((ctrl_gt)((CtlScalar)((parameter_gt)(trigger_level))));
-        obj->auto_timeout_ticks = (uint32_t)(trigger_suppression * isr_freq);
-        ctl_clear_dsa_trigger(obj);
-    }
-
-    /**
-     * @brief Evaluates the trigger logic based on the current signal input.
-     * @param[in,out] obj Pointer to the Edge detector with its previous sample and AUTO timeout counter.
-     * @param[in] input The current value of the source signal under observation.
-     * @return fast_gt Returns 1 if a trigger condition (edge or timeout) is met, otherwise 0.
-     */
-    static inline fast_gt ctl_step_dsa_trigger(ctl_dsa_trigger_t* obj, ctrl_gt input)
-    {
-        fast_gt is_triggered = 0;
-        if (obj->option == DSA_TRIGGER_OPTION_CONTINUOUS)
+        /**
+         * @brief Reset edge history, timeout and any pending software trigger.
+         */
+        void clear()
         {
-            is_triggered = 1;
+            this->prev_input = {};
+            this->auto_timer = {};
+            this->flag_is_first_step = {};
+            this->flag_is_force_trigger = {};
         }
-        else
+
+        /**
+         * @brief Set the acquisition trigger condition and reset its history.
+         * @param[in] trigger_option Trigger edge or level selection.
+         * @param[in] trigger_level_arg Trigger threshold in sample units.
+         * @param[in] trigger_suppression AUTO timeout in seconds. The timer counts trigger evaluations at the input sample rate.
+         * @param[in] isr_freq Input sampling frequency in Hz before decimation.
+         */
+        void init(ctl_dsa_trigger_option_t trigger_option,
+            parameter_gt trigger_level_arg,
+            parameter_gt trigger_suppression,
+            parameter_gt isr_freq)
         {
-            if (!obj->flag_is_first_step)
+            this->option = trigger_option;
+            this->trigger_level = CtlScalar(trigger_level_arg);
+            this->auto_timeout_ticks = (uint32_t)(trigger_suppression * isr_freq);
+            this->clear();
+        }
+
+        /**
+         * @brief Evaluates the trigger logic based on the current signal input.
+         * @param[in] input The current value of the source signal under observation.
+         * @return fast_gt Returns 1 if a trigger condition (edge or timeout) is met, otherwise 0.
+         */
+        fast_gt step(ctrl_gt input)
+        {
+            fast_gt is_triggered = 0;
+            if (this->option == DSA_TRIGGER_OPTION_CONTINUOUS)
             {
-                if (obj->option == DSA_TRIGGER_OPTION_RISING_EDGE || obj->option == DSA_TRIGGER_OPTION_RISING_EDGE_AUTO)
-                {
-                    if ((obj->prev_input < obj->trigger_level) && (input >= obj->trigger_level))
-                    {
-                        is_triggered = 1;
-                    }
-                }
-                else if (obj->option == DSA_TRIGGER_OPTION_FALLING_EDGE ||
-                         obj->option == DSA_TRIGGER_OPTION_FALLING_EDGE_AUTO)
-                {
-                    if ((obj->prev_input > obj->trigger_level) && (input <= obj->trigger_level))
-                    {
-                        is_triggered = 1;
-                    }
-                }
-                if (!is_triggered && (obj->option == DSA_TRIGGER_OPTION_RISING_EDGE_AUTO ||
-                                         obj->option == DSA_TRIGGER_OPTION_FALLING_EDGE_AUTO))
-                {
-                    obj->auto_timer++;
-                    if (obj->auto_timer >= obj->auto_timeout_ticks)
-                    {
-                        is_triggered = 1;
-                    }
-                }
+                is_triggered = 1;
             }
             else
             {
-                obj->flag_is_first_step = 0;
+                if (!this->flag_is_first_step)
+                {
+                    if (this->option == DSA_TRIGGER_OPTION_RISING_EDGE ||
+                        this->option == DSA_TRIGGER_OPTION_RISING_EDGE_AUTO)
+                    {
+                        if ((this->prev_input < this->trigger_level) && (input >= this->trigger_level))
+                        {
+                            is_triggered = 1;
+                        }
+                    }
+                    else if (this->option == DSA_TRIGGER_OPTION_FALLING_EDGE ||
+                             this->option == DSA_TRIGGER_OPTION_FALLING_EDGE_AUTO)
+                    {
+                        if ((this->prev_input > this->trigger_level) && (input <= this->trigger_level))
+                        {
+                            is_triggered = 1;
+                        }
+                    }
+                    if (!is_triggered && (this->option == DSA_TRIGGER_OPTION_RISING_EDGE_AUTO ||
+                                             this->option == DSA_TRIGGER_OPTION_FALLING_EDGE_AUTO))
+                    {
+                        this->auto_timer++;
+                        if (this->auto_timer >= this->auto_timeout_ticks)
+                        {
+                            is_triggered = 1;
+                        }
+                    }
+                }
+                else
+                {
+                    this->flag_is_first_step = {};
+                }
+                this->prev_input = input;
             }
-            obj->prev_input = input;
+            if (this->flag_is_force_trigger)
+            {
+                is_triggered = 1;
+                this->flag_is_force_trigger = {};
+            }
+            if (is_triggered)
+            {
+                this->auto_timer = {};
+            }
+            return is_triggered;
         }
-        if (obj->flag_is_force_trigger)
-        {
-            is_triggered = 1;
-            obj->flag_is_force_trigger = 0;
-        }
-        if (is_triggered)
-        {
-            obj->auto_timer = 0;
-        }
-        return is_triggered;
-    }
+    };
 
     /**
      * @brief State machine for the DSA data logger.
@@ -209,7 +206,7 @@ template <typename CtlScalar = float> struct dsa_trigger
     /**
      * @brief Data structure for the DSA data logger module.
      */
-    typedef struct _tag_dsa_logger
+    struct ctl_dsa_logger_t
     {
         /**
          * @brief Current operational state of the logger machine.
@@ -243,263 +240,286 @@ template <typename CtlScalar = float> struct dsa_trigger
          * @brief Mode configuration: if true, holds in COMPLETE state.
          */
         fast_gt flag_single_trigger;
-    } ctl_dsa_logger_t;
 
-    /**
-     * @brief Update the trigger mode and level for a DSA logger.
-     * @param[in,out] logger Logger instance to configure.
-     * @param[in] trigger_option Trigger comparison mode.
-     * @param[in] trigger_level Trigger threshold in controller units.
-     */
-    static inline void ctl_set_dsa_logger_trigger(ctl_dsa_logger_t* logger,
-        ctl_dsa_trigger_option_t trigger_option,
-        parameter_gt trigger_level)
-    {
-        logger->trigger.option = trigger_option;
-        logger->trigger.trigger_level = ((ctrl_gt)((CtlScalar)((parameter_gt)(trigger_level))));
-    }
-
-    /**
-     * @brief Step handler for 1-channel signal logging.
-     * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
-     * @param[in] trig_signal Sample used to evaluate the trigger condition.
-     * @param[in] log_signal Sample to store when the trigger fires or the sampling divider expires.
-     */
-    static inline void ctl_step_dsa_logger_1ch(ctl_dsa_logger_t* logger, ctrl_gt trig_signal, ctrl_gt log_signal)
-    {
-        fast_gt trigger_fired = ctl_step_dsa_trigger(&logger->trigger, trig_signal);
-        switch (logger->sm)
+        /**
+         * @brief Update the trigger mode and level for a DSA logger.
+         * @param[in] trigger_option Trigger comparison mode.
+         * @param[in] trigger_level Trigger threshold in controller units.
+         */
+        void set_trigger(ctl_dsa_trigger_option_t trigger_option, parameter_gt trigger_level)
         {
-        case DSA_LOGGER_READY:
-            if (trigger_fired)
-            {
-                logger->current_position = 0;
-                divider<CtlScalar>::ctl_clear_divider(&logger->divider);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal);
-                logger->current_position++;
-                logger->sm =
-                    (logger->current_position >= logger->channel_capacity) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
-            }
-            break;
-        case DSA_LOGGER_SAMPLING:
-            if (divider<CtlScalar>::ctl_step_divider(&logger->divider))
-            {
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal);
-                logger->current_position++;
-                if (logger->current_position >= logger->channel_capacity)
-                {
-                    logger->sm = DSA_LOGGER_COMPLETE;
-                }
-            }
-            break;
-        case DSA_LOGGER_COMPLETE:
-            if (logger->flag_single_trigger == 0)
-                logger->sm = DSA_LOGGER_READY;
-            break;
-        default:
-            break;
+            this->trigger.option = trigger_option;
+            this->trigger.trigger_level = CtlScalar(trigger_level);
         }
-    }
 
-    /**
-     * @brief Step handler for 2-channel segmented continuous block logging.
-     * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
-     * @param[in] trig_signal Sample used to evaluate the trigger condition.
-     * @param[in] log_signal_ch1 Synchronous sample for channel 1.
-     * @param[in] log_signal_ch2 Synchronous sample for channel 2.
-     */
-    static inline void ctl_step_dsa_logger_2ch(ctl_dsa_logger_t* logger,
-        ctrl_gt trig_signal,
-        ctrl_gt log_signal_ch1,
-        ctrl_gt log_signal_ch2)
-    {
-        fast_gt trigger_fired = ctl_step_dsa_trigger(&logger->trigger, trig_signal);
-        switch (logger->sm)
+        /**
+         * @brief Step handler for 1-channel signal logging.
+         * @param[in] trig_signal Sample used to evaluate the trigger condition.
+         * @param[in] log_signal Sample to store when the trigger fires or the sampling divider expires.
+         */
+        void step_1ch(ctrl_gt trig_signal, ctrl_gt log_signal)
         {
-        case DSA_LOGGER_READY:
-            if (trigger_fired)
+            fast_gt trigger_fired = this->trigger.step(trig_signal);
+            switch (this->sm)
             {
-                logger->current_position = 0;
-                divider<CtlScalar>::ctl_clear_divider(&logger->divider);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal_ch1);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    logger->channel_capacity + logger->current_position,
-                    log_signal_ch2);
-                logger->current_position++;
-                logger->sm =
-                    (logger->current_position >= logger->channel_capacity) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
-            }
-            break;
-        case DSA_LOGGER_SAMPLING:
-            if (divider<CtlScalar>::ctl_step_divider(&logger->divider))
-            {
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal_ch1);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    logger->channel_capacity + logger->current_position,
-                    log_signal_ch2);
-                logger->current_position++;
-                if (logger->current_position >= logger->channel_capacity)
+            case DSA_LOGGER_READY:
+                if (trigger_fired)
                 {
-                    logger->sm = DSA_LOGGER_COMPLETE;
+                    this->current_position = {};
+                    this->divider.clear();
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal);
+                    this->current_position++;
+                    this->sm =
+                        (this->current_position >= this->channel_capacity) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
                 }
+                break;
+            case DSA_LOGGER_SAMPLING:
+                if (this->divider.step())
+                {
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal);
+                    this->current_position++;
+                    if (this->current_position >= this->channel_capacity)
+                    {
+                        this->sm = DSA_LOGGER_COMPLETE;
+                    }
+                }
+                break;
+            case DSA_LOGGER_COMPLETE:
+                if (this->flag_single_trigger == 0)
+                    this->sm = DSA_LOGGER_READY;
+                break;
+            default:
+                break;
             }
-            break;
-        case DSA_LOGGER_COMPLETE:
-            if (logger->flag_single_trigger == 0)
-                logger->sm = DSA_LOGGER_READY;
-            break;
-        default:
-            break;
         }
-    }
 
-    /**
-     * @brief Step handler for 3-channel segmented continuous block logging.
-     * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
-     * @param[in] trig_signal Sample used to evaluate the trigger condition.
-     * @param[in] log_signal_ch1 Synchronous sample for channel 1.
-     * @param[in] log_signal_ch2 Synchronous sample for channel 2.
-     * @param[in] log_signal_ch3 Synchronous sample for channel 3.
-     */
-    static inline void ctl_step_dsa_logger_3ch(ctl_dsa_logger_t* logger,
-        ctrl_gt trig_signal,
-        ctrl_gt log_signal_ch1,
-        ctrl_gt log_signal_ch2,
-        ctrl_gt log_signal_ch3)
-    {
-        fast_gt trigger_fired = ctl_step_dsa_trigger(&logger->trigger, trig_signal);
-        uint32_t ch_cap = logger->channel_capacity;
-        switch (logger->sm)
+        /**
+         * @brief Step handler for 2-channel segmented continuous block logging.
+         * @param[in] trig_signal Sample used to evaluate the trigger condition.
+         * @param[in] log_signal_ch1 Synchronous sample for channel 1.
+         * @param[in] log_signal_ch2 Synchronous sample for channel 2.
+         */
+        void step_2ch(ctrl_gt trig_signal, ctrl_gt log_signal_ch1, ctrl_gt log_signal_ch2)
         {
-        case DSA_LOGGER_READY:
-            if (trigger_fired)
+            fast_gt trigger_fired = this->trigger.step(trig_signal);
+            switch (this->sm)
             {
-                logger->current_position = 0;
-                divider<CtlScalar>::ctl_clear_divider(&logger->divider);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal_ch1);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    ch_cap + logger->current_position,
-                    log_signal_ch2);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    (ch_cap << 1) + logger->current_position,
-                    log_signal_ch3);
-                logger->current_position++;
-                logger->sm = (logger->current_position >= ch_cap) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
-            }
-            break;
-        case DSA_LOGGER_SAMPLING:
-            if (divider<CtlScalar>::ctl_step_divider(&logger->divider))
-            {
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal_ch1);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    ch_cap + logger->current_position,
-                    log_signal_ch2);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    (ch_cap << 1) + logger->current_position,
-                    log_signal_ch3);
-                logger->current_position++;
-                if (logger->current_position >= ch_cap)
+            case DSA_LOGGER_READY:
+                if (trigger_fired)
                 {
-                    logger->sm = DSA_LOGGER_COMPLETE;
+                    this->current_position = {};
+                    this->divider.clear();
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal_ch1);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        this->channel_capacity + this->current_position,
+                        log_signal_ch2);
+                    this->current_position++;
+                    this->sm =
+                        (this->current_position >= this->channel_capacity) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
                 }
+                break;
+            case DSA_LOGGER_SAMPLING:
+                if (this->divider.step())
+                {
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal_ch1);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        this->channel_capacity + this->current_position,
+                        log_signal_ch2);
+                    this->current_position++;
+                    if (this->current_position >= this->channel_capacity)
+                    {
+                        this->sm = DSA_LOGGER_COMPLETE;
+                    }
+                }
+                break;
+            case DSA_LOGGER_COMPLETE:
+                if (this->flag_single_trigger == 0)
+                    this->sm = DSA_LOGGER_READY;
+                break;
+            default:
+                break;
             }
-            break;
-        case DSA_LOGGER_COMPLETE:
-            if (logger->flag_single_trigger == 0)
-                logger->sm = DSA_LOGGER_READY;
-            break;
-        default:
-            break;
         }
-    }
 
-    /**
-     * @brief Step handler for 4-channel segmented continuous block logging.
-     * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
-     * @param[in] trig_signal Sample used to evaluate the trigger condition.
-     * @param[in] log_signal_ch1 Synchronous sample for channel 1.
-     * @param[in] log_signal_ch2 Synchronous sample for channel 2.
-     * @param[in] log_signal_ch3 Synchronous sample for channel 3.
-     * @param[in] log_signal_ch4 Synchronous sample for channel 4.
-     */
-    static inline void ctl_step_dsa_logger_4ch(ctl_dsa_logger_t* logger,
-        ctrl_gt trig_signal,
-        ctrl_gt log_signal_ch1,
-        ctrl_gt log_signal_ch2,
-        ctrl_gt log_signal_ch3,
-        ctrl_gt log_signal_ch4)
-    {
-        fast_gt trigger_fired = ctl_step_dsa_trigger(&logger->trigger, trig_signal);
-        uint32_t ch_cap = logger->channel_capacity;
-        switch (logger->sm)
+        /**
+         * @brief Step handler for 3-channel segmented continuous block logging.
+         * @param[in] trig_signal Sample used to evaluate the trigger condition.
+         * @param[in] log_signal_ch1 Synchronous sample for channel 1.
+         * @param[in] log_signal_ch2 Synchronous sample for channel 2.
+         * @param[in] log_signal_ch3 Synchronous sample for channel 3.
+         */
+        void step_3ch(ctrl_gt trig_signal, ctrl_gt log_signal_ch1, ctrl_gt log_signal_ch2, ctrl_gt log_signal_ch3)
         {
-        case DSA_LOGGER_READY:
-            if (trigger_fired)
+            fast_gt trigger_fired = this->trigger.step(trig_signal);
+            uint32_t ch_cap = this->channel_capacity;
+            switch (this->sm)
             {
-                logger->current_position = 0;
-                divider<CtlScalar>::ctl_clear_divider(&logger->divider);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal_ch1);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    ch_cap + logger->current_position,
-                    log_signal_ch2);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    (ch_cap << 1) + logger->current_position,
-                    log_signal_ch3);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    (ch_cap * 3) + logger->current_position,
-                    log_signal_ch4);
-                logger->current_position++;
-                logger->sm = (logger->current_position >= ch_cap) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
-            }
-            break;
-        case DSA_LOGGER_SAMPLING:
-            if (divider<CtlScalar>::ctl_step_divider(&logger->divider))
-            {
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem, logger->current_position, log_signal_ch1);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    ch_cap + logger->current_position,
-                    log_signal_ch2);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    (ch_cap << 1) + logger->current_position,
-                    log_signal_ch3);
-                control_math<CtlScalar>::ctl_mem_set_1d(&logger->mem,
-                    (ch_cap * 3) + logger->current_position,
-                    log_signal_ch4);
-                logger->current_position++;
-                if (logger->current_position >= ch_cap)
+            case DSA_LOGGER_READY:
+                if (trigger_fired)
                 {
-                    logger->sm = DSA_LOGGER_COMPLETE;
+                    this->current_position = {};
+                    this->divider.clear();
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal_ch1);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        ch_cap + this->current_position,
+                        log_signal_ch2);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        (ch_cap << 1) + this->current_position,
+                        log_signal_ch3);
+                    this->current_position++;
+                    this->sm = (this->current_position >= ch_cap) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
                 }
+                break;
+            case DSA_LOGGER_SAMPLING:
+                if (this->divider.step())
+                {
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal_ch1);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        ch_cap + this->current_position,
+                        log_signal_ch2);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        (ch_cap << 1) + this->current_position,
+                        log_signal_ch3);
+                    this->current_position++;
+                    if (this->current_position >= ch_cap)
+                    {
+                        this->sm = DSA_LOGGER_COMPLETE;
+                    }
+                }
+                break;
+            case DSA_LOGGER_COMPLETE:
+                if (this->flag_single_trigger == 0)
+                    this->sm = DSA_LOGGER_READY;
+                break;
+            default:
+                break;
             }
-            break;
-        case DSA_LOGGER_COMPLETE:
-        default:
-            break;
         }
-    }
 
-    /**
-     * @brief Select single-shot acquisition for the next trigger.
-     * @param[in,out] dsa Trigger, sampling divider and channel-major capture buffer.
-     */
-    static inline void dsa_enable_single_trigger(ctl_dsa_logger_t* dsa)
-    {
-        dsa->flag_single_trigger = 1;
-    }
+        /**
+         * @brief Step handler for 4-channel segmented continuous block logging.
+         * @param[in] trig_signal Sample used to evaluate the trigger condition.
+         * @param[in] log_signal_ch1 Synchronous sample for channel 1.
+         * @param[in] log_signal_ch2 Synchronous sample for channel 2.
+         * @param[in] log_signal_ch3 Synchronous sample for channel 3.
+         * @param[in] log_signal_ch4 Synchronous sample for channel 4.
+         */
+        void step_4ch(ctrl_gt trig_signal,
+            ctrl_gt log_signal_ch1,
+            ctrl_gt log_signal_ch2,
+            ctrl_gt log_signal_ch3,
+            ctrl_gt log_signal_ch4)
+        {
+            fast_gt trigger_fired = this->trigger.step(trig_signal);
+            uint32_t ch_cap = this->channel_capacity;
+            switch (this->sm)
+            {
+            case DSA_LOGGER_READY:
+                if (trigger_fired)
+                {
+                    this->current_position = {};
+                    this->divider.clear();
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal_ch1);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        ch_cap + this->current_position,
+                        log_signal_ch2);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        (ch_cap << 1) + this->current_position,
+                        log_signal_ch3);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        (ch_cap * 3) + this->current_position,
+                        log_signal_ch4);
+                    this->current_position++;
+                    this->sm = (this->current_position >= ch_cap) ? DSA_LOGGER_COMPLETE : DSA_LOGGER_SAMPLING;
+                }
+                break;
+            case DSA_LOGGER_SAMPLING:
+                if (this->divider.step())
+                {
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem, this->current_position, log_signal_ch1);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        ch_cap + this->current_position,
+                        log_signal_ch2);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        (ch_cap << 1) + this->current_position,
+                        log_signal_ch3);
+                    control_math<CtlScalar>::ctl_mem_set_1d(&this->mem,
+                        (ch_cap * 3) + this->current_position,
+                        log_signal_ch4);
+                    this->current_position++;
+                    if (this->current_position >= ch_cap)
+                    {
+                        this->sm = DSA_LOGGER_COMPLETE;
+                    }
+                }
+                break;
+            case DSA_LOGGER_COMPLETE:
+            default:
+                break;
+            }
+        }
 
-    /**
-     * @brief Request automatic rearming for the one-, two- and three-channel loggers.
-     * @param[in,out] dsa Trigger, sampling divider and channel-major capture buffer.
-     */
-    static inline void dsa_disable_single_triigger(ctl_dsa_logger_t* dsa)
-    {
-        dsa->flag_single_trigger = 0;
-    }
+        /**
+         * @brief Select single-shot acquisition for the next trigger.
+         */
+        void dsa_enable_single_trigger()
+        {
+            this->flag_single_trigger = 1;
+        }
+
+        /**
+         * @brief Request automatic rearming for the one-, two- and three-channel loggers.
+         */
+        void dsa_disable_single_triigger()
+        {
+            this->flag_single_trigger = {};
+        }
+
+        /**
+         * @brief Initializes the segmented block layout multi-channel DSA logger module.
+         * @param[in,out] mem_pool Caller-owned storage for recorded samples.
+         * @param[in] capacity Total number of ctrl_gt elements across all channels.
+         * @param[in] channels_arg Number of synchronous channels, from one through four.
+         * @param[in] divider_step Positive input ticks per stored sample after the trigger.
+         * @param[in] trigger_option Trigger edge or level selection.
+         * @param[in] trigger_level Trigger threshold in sample units.
+         * @param[in] trigger_suppression AUTO timeout in seconds. The timer counts trigger evaluations at the input sample rate.
+         * @param[in] isr_freq Input sampling frequency in Hz before decimation.
+         */
+        void init(ctrl_gt* mem_pool,
+            uint32_t capacity,
+            uint16_t channels_arg,
+            uint32_t divider_step,
+            ctl_dsa_trigger_option_t trigger_option,
+            parameter_gt trigger_level,
+            parameter_gt trigger_suppression,
+            parameter_gt isr_freq)
+        {
+            this->sm = DSA_LOGGER_READY;
+            this->divider.init(divider_step);
+            control_math<CtlScalar>::ctl_init_mem_view(&this->mem, mem_pool, capacity);
+            this->trigger.init(trigger_option, trigger_level, trigger_suppression, isr_freq);
+            this->channels = (channels_arg > 4) ? 4 : ((channels_arg == 0) ? 1 : channels_arg);
+            this->channel_capacity = capacity / this->channels;
+            this->current_position = {};
+        }
+
+        /**
+         * @brief Clear the write position, trigger history and divider before waiting for a new event.
+         */
+        void arm()
+        {
+            this->current_position = {};
+            this->divider.clear();
+            this->trigger.clear();
+            this->sm = DSA_LOGGER_READY;
+        }
+    };
 
     /**
      * @brief Data structure for the basic data acquisition trigger.
      */
-    typedef struct _tag_basic_trigger
+    struct basic_trigger_t
     {
         /**
          * @brief The current index for writing into the data buffer.
@@ -517,113 +537,69 @@ template <typename CtlScalar = float> struct dsa_trigger
          * @brief A flag indicating if the trigger is currently active (recording).
          */
         fast_gt flag_triggered;
-    } basic_trigger_t;
 
-    /**
-     * @brief Initializes the basic trigger object.
-     * @param[in,out] trigger Pointer to the `basic_trigger_t` object.
-     * @param[in] cell_size The size of the buffer that will be used for logging.
-     */
-    static inline void dsa_init_basic_trigger(basic_trigger_t* trigger, addr32_gt cell_size)
-    {
-        trigger->target_index = 0;
-        trigger->cell_size = cell_size;
-        trigger->last_data = 0;
-        trigger->flag_triggered = 0;
-    }
-
-    /**
-     * @brief Executes one step of the trigger logic.
-     * @details This function should be called in every control cycle. It checks for the
-     * trigger condition (negative-to-positive zero crossing) and manages the recording process.
-     * @param[in,out] trigger Pointer to the `basic_trigger_t` object.
-     * @param[in] monitor The current value of the signal to be monitored.
-     * @return 1 if the trigger is active (i.e., data should be recorded), 0 otherwise.
-     */
-    static inline fast_gt dsa_step_trigger(basic_trigger_t* trigger, ctrl_gt monitor)
-    {
-        if (trigger->flag_triggered)
+        /**
+         * @brief Initializes the basic trigger object.
+         * @param[in] cell_size_arg The size of the buffer that will be used for logging.
+         */
+        void dsa_init(addr32_gt cell_size_arg)
         {
-            trigger->target_index += 1;
-            if (trigger->target_index > trigger->cell_size)
+            this->target_index = {};
+            this->cell_size = cell_size_arg;
+            this->last_data = {};
+            this->flag_triggered = {};
+        }
+
+        /**
+         * @brief Executes one step of the trigger logic.
+         * @details This function should be called in every control cycle. It checks for the
+         * trigger condition (negative-to-positive zero crossing) and manages the recording process.
+         * @param[in] monitor The current value of the signal to be monitored.
+         * @return 1 if the trigger is active (i.e., data should be recorded), 0 otherwise.
+         */
+        fast_gt dsa_step_trigger(ctrl_gt monitor)
+        {
+            if (this->flag_triggered)
             {
-                trigger->flag_triggered = 0;
-                trigger->target_index = 0;
-                trigger->last_data = monitor;
+                this->target_index += 1;
+                if (this->target_index > this->cell_size)
+                {
+                    this->flag_triggered = {};
+                    this->target_index = {};
+                    this->last_data = monitor;
+                }
             }
-        }
-        else
-        {
-            if (trigger->last_data < 0 && monitor >= 0)
+            else
             {
-                trigger->flag_triggered = 1;
+                if (this->last_data < 0 && monitor >= 0)
+                {
+                    this->flag_triggered = 1;
+                }
+                this->last_data = monitor;
             }
-            trigger->last_data = monitor;
+            return this->flag_triggered;
         }
-        return trigger->flag_triggered;
-    }
 
-    /**
-     * @brief Gets the current array index for data logging.
-     * @warning This function has a side effect: it may reset the `target_index` if it
-     * has overrun the buffer size. This is generally not good practice for a 'get' function.
-     * @param[in] trigger Pointer to the `basic_trigger_t` object.
-     * @return The 0-based index for the logging buffer.
-     */
-    static inline addr32_gt dsa_get_trigger_index(basic_trigger_t* trigger)
-    {
-        if (trigger->target_index > trigger->cell_size)
+        /**
+         * @brief Gets the current array index for data logging.
+         * @warning This function has a side effect: it may reset the `target_index` if it
+         * has overrun the buffer size. This is generally not good practice for a 'get' function.
+         * @return The 0-based index for the logging buffer.
+         */
+        addr32_gt dsa_get_trigger_index()
         {
-            trigger->target_index = 1;
+            if (this->target_index > this->cell_size)
+            {
+                this->target_index = 1;
+            }
+            else if (this->target_index <= 0)
+            {
+                return 0;
+            }
+            return this->target_index - 1;
         }
-        else if (trigger->target_index <= 0)
-        {
-            return 0;
-        }
-        return trigger->target_index - 1;
-    }
+    };
 
-    /**
-     * @brief Initializes the segmented block layout multi-channel DSA logger module.
-     * @param[out] logger Trigger, sampling divider and channel-major capture buffer.
-     * @param[in,out] mem_pool Caller-owned storage for recorded samples.
-     * @param[in] capacity Total number of ctrl_gt elements across all channels.
-     * @param[in] channels Number of synchronous channels, from one through four.
-     * @param[in] divider_step Positive input ticks per stored sample after the trigger.
-     * @param[in] trigger_option Trigger edge or level selection.
-     * @param[in] trigger_level Trigger threshold in sample units.
-     * @param[in] trigger_suppression AUTO timeout in seconds. The timer counts trigger evaluations at the input sample rate.
-     * @param[in] isr_freq Input sampling frequency in Hz before decimation.
-     */
-    static inline void ctl_init_dsa_logger(ctl_dsa_logger_t* logger,
-        ctrl_gt* mem_pool,
-        uint32_t capacity,
-        uint16_t channels,
-        uint32_t divider_step,
-        ctl_dsa_trigger_option_t trigger_option,
-        parameter_gt trigger_level,
-        parameter_gt trigger_suppression,
-        parameter_gt isr_freq)
-    {
-        logger->sm = DSA_LOGGER_READY;
-        divider<CtlScalar>::ctl_init_divider(&logger->divider, divider_step);
-        control_math<CtlScalar>::ctl_init_mem_view(&logger->mem, mem_pool, capacity);
-        ctl_init_dsa_trigger(&logger->trigger, trigger_option, trigger_level, trigger_suppression, isr_freq);
-        logger->channels = (channels > 4) ? 4 : ((channels == 0) ? 1 : channels);
-        logger->channel_capacity = capacity / logger->channels;
-        logger->current_position = 0;
-    }
-
-    /**
-     * @brief Clear the write position, trigger history and divider before waiting for a new event.
-     * @param[in,out] logger Trigger, sampling divider and channel-major capture buffer.
-     */
-    static inline void ctl_arm_dsa_logger(ctl_dsa_logger_t* logger)
-    {
-        logger->current_position = 0;
-        divider<CtlScalar>::ctl_clear_divider(&logger->divider);
-        ctl_clear_dsa_trigger(&logger->trigger);
-        logger->sm = DSA_LOGGER_READY;
-    }
+    using state = ctl_dsa_logger_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

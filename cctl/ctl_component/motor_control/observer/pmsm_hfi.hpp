@@ -2,7 +2,7 @@
 /**
  * @file pmsm_hfi.hpp
  * @brief Implements the Pulsating Sinusoidal High-Frequency Injection (HFI) Observer.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/pmsm_hfi.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/pmsm_hfi.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_pmsm_hfi.c
 #pragma once
@@ -14,6 +14,7 @@
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
 #include <cctl/ctl_component/motor_control/observer/ato_pll.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -21,12 +22,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Pulsating Sinusoidal High-Frequency Injection (HFI) Observer.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_hfi
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_ato_pll_t = typename ato_pll<CtlScalar>::ctl_ato_pll_t; ///< Shared type from ato_pll.
     using ctl_consultant_pmsm_t =
@@ -47,7 +47,7 @@ template <typename CtlScalar = float> struct pmsm_hfi
     /**
      * @brief Raw initialization structure for the HFI Observer.
      */
-    typedef struct _tag_pmsm_hfi_init_t
+    struct ctl_pmsm_hfi_init_t
     {
         /**
          * @brief Injection voltage amplitude (PU).
@@ -85,12 +85,12 @@ template <typename CtlScalar = float> struct pmsm_hfi
          * @brief Scale factor to normalize the demodulated error to roughly 1.0 PU at max error.
          */
         parameter_gt err_gain_sf;
-    } ctl_pmsm_hfi_init_t;
+    };
 
     /**
      * @brief Main state structure for the PMSM HFI controller.
      */
-    typedef struct _tag_pmsm_hfi_t
+    struct ctl_pmsm_hfi_t
     {
         /**
          * @brief Position output.
@@ -148,150 +148,134 @@ template <typename CtlScalar = float> struct pmsm_hfi
          * @brief Nonzero when enable is active.
          */
         fast_gt flag_enable;
-    } ctl_pmsm_hfi_t;
 
-    /**
-     * @brief Reset the PMSM HFI.
-     * @param[in,out] hfi PMSM HFI instance.
-     */
-    static inline void ctl_clear_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
-    {
-        hfi->carrier_angle_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        hfi->v_d_inj_out = ((ctrl_gt)((CtlScalar)(0.0)));
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&hfi->lpf_iq);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&hfi->lpf_demod);
-        ato_pll<CtlScalar>::ctl_clear_ato_pll(&hfi->ato_pll);
-        hfi->pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        hfi->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Enable the PMSM HFI.
-     * @param[in,out] hfi PMSM HFI instance.
-     */
-    static inline void ctl_enable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
-    {
-        hfi->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disable the PMSM HFI.
-     * @param[in,out] hfi PMSM HFI instance.
-     */
-    static inline void ctl_disable_pmsm_hfi(ctl_pmsm_hfi_t* hfi)
-    {
-        hfi->flag_enable = 0;
-        hfi->v_d_inj_out = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Executes one high-frequency step of the Pulsating HFI Observer.
-     * @details Generates the d-axis injection voltage and demodulates the q-axis current.
-     * @param[in,out] hfi Pointer to the HFI instance.
-     * @param[in] i_alpha Measured alpha-axis stator current (PU).
-     * @param[in] i_beta Measured beta-axis stator current (PU).
-     */
-    static inline void ctl_step_pmsm_hfi(ctl_pmsm_hfi_t* hfi, ctrl_gt i_alpha, ctrl_gt i_beta)
-    {
-        if (!hfi->flag_enable)
+        /**
+         * @brief Reset the PMSM HFI.
+         */
+        void clear()
         {
-            hfi->v_d_inj_out = ((ctrl_gt)((CtlScalar)(0.0)));
-            return;
+            this->carrier_angle_pu = CtlScalar(0.0);
+            this->v_d_inj_out = CtlScalar(0.0);
+            this->lpf_iq.clear_filter_iir1();
+            this->lpf_demod.clear_filter_iir1();
+            this->ato_pll.clear();
+            this->pos_out.elec_position = CtlScalar(0.0);
+            this->spd_out.speed = CtlScalar(0.0);
         }
-        hfi->carrier_angle_pu += hfi->sf_carrier_step;
-        hfi->carrier_angle_pu =
-            ((CtlScalar)(((CtlScalar)(hfi->carrier_angle_pu)) - ((int32_t)(hfi->carrier_angle_pu))));
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(hfi->carrier_angle_pu, &hfi->carrier_phasor);
-        hfi->v_d_inj_out = control_math<CtlScalar>::scalar_mul((hfi->v_inj_amp),
-            (hfi->carrier_phasor.dat[control_math<CtlScalar>::phasor_cos]));
-        ctl_vector2_t rotor_phasor;
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(hfi->ato_pll.elec_angle_pu, &rotor_phasor);
-        ctrl_gt i_q_est =
-            -control_math<CtlScalar>::scalar_mul((i_alpha), (rotor_phasor.dat[control_math<CtlScalar>::phasor_sin])) +
-            control_math<CtlScalar>::scalar_mul((i_beta), (rotor_phasor.dat[control_math<CtlScalar>::phasor_cos]));
-        ctrl_gt i_q_lf = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&hfi->lpf_iq, i_q_est);
-        ctrl_gt i_q_hf = i_q_est - i_q_lf;
-        ctrl_gt demod_angle_pu = ((CtlScalar)(((CtlScalar)(hfi->carrier_angle_pu + hfi->sf_delay_comp_pu)) -
-                                              ((int32_t)(hfi->carrier_angle_pu + hfi->sf_delay_comp_pu))));
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(demod_angle_pu, &hfi->demod_phasor);
-        ctrl_gt err_raw =
-            control_math<CtlScalar>::scalar_mul((i_q_hf), (hfi->demod_phasor.dat[control_math<CtlScalar>::phasor_sin]));
-        err_raw = control_math<CtlScalar>::scalar_mul((err_raw), (hfi->sf_err_gain));
-        ctrl_gt err_dc = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&hfi->lpf_demod, err_raw);
-        ato_pll<CtlScalar>::ctl_step_ato_pll(&hfi->ato_pll,
-            control_math<CtlScalar>::scalar_mul((err_dc),
-                (((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))) / 2.0)))));
-        hfi->pos_out.elec_position = hfi->ato_pll.elec_angle_pu;
-        hfi->spd_out.speed = hfi->ato_pll.elec_speed_pu;
-    }
 
-    /**
-     * @brief Initialize the PMSM HFI.
-     * @param[out] hfi PMSM HFI instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_pmsm_hfi(ctl_pmsm_hfi_t* hfi, const ctl_pmsm_hfi_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
-        hfi->v_inj_amp = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->v_inj_pu))));
-        hfi->sf_carrier_step = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->f_inj_hz / fs_safe))));
-        hfi->sf_delay_comp_pu = ((ctrl_gt)((
-            CtlScalar)((parameter_gt)(init->delay_comp_rad / ((parameter_gt)(6.283185307179586476925286766559))))));
-        hfi->sf_err_gain = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->err_gain_sf))));
-        parameter_gt f_iq_lpf = (init->f_lpf_iq_hz > 1.0f) ? init->f_lpf_iq_hz : (init->f_inj_hz / 10.0f);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&hfi->lpf_iq, fs_safe, f_iq_lpf);
-        parameter_gt f_demod_lpf = (init->f_lpf_demod_hz > 1.0f) ? init->f_lpf_demod_hz : (init->f_inj_hz / 5.0f);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&hfi->lpf_demod, fs_safe, f_demod_lpf);
-        ato_pll<CtlScalar>::ctl_init_ato_pll(&hfi->ato_pll,
-            init->ato_bw_hz,
-            1.0f,
-            init->omega_base,
-            fs_safe,
-            0.2f,
-            -0.2f);
-        ctl_clear_pmsm_hfi(hfi);
-        ctl_disable_pmsm_hfi(hfi);
-    }
+        /**
+         * @brief Enable the PMSM HFI.
+         */
+        void enable()
+        {
+            this->flag_enable = 1;
+        }
 
-    /**
-     * @brief Advanced initialization function utilizing the Consultant models.
-     * @details Automatically calculates the optimal error normalization gain based on
-     * the motor's physical saliency (Lq - Ld).
-     * @param[out] hfi PMSM HFI instance.
-     * @param[in] motor Motor parameters in the specified machine model.
-     * @param[in] pu Per-unit bases shared by the controller and the plant.
-     * @param[in] fs Control update rate in Hz.
-     * @param[in] f_inj_hz Injection frequency in Hz.
-     * @param[in] v_inj_v Injection amplitude in V.
-     * @param[in] ato_bw_hz Angle tracking observer bandwidth in Hz.
-     */
-    static inline void ctl_init_pmsm_hfi_consultant(ctl_pmsm_hfi_t* hfi,
-        const ctl_consultant_pmsm_t* motor,
-        const ctl_consultant_pu_pmsm_t* pu,
-        parameter_gt fs,
-        parameter_gt f_inj_hz,
-        parameter_gt v_inj_v,
-        parameter_gt ato_bw_hz)
-    {
-        ctl_pmsm_hfi_init_t bare_init;
-        bare_init.fs = fs;
-        bare_init.f_inj_hz = f_inj_hz;
-        bare_init.v_inj_pu = v_inj_v / pu->V_base;
-        bare_init.ato_bw_hz = ato_bw_hz;
-        bare_init.omega_base = pu->W_base;
-        bare_init.f_lpf_iq_hz = f_inj_hz / 10.0f;
-        bare_init.f_lpf_demod_hz = f_inj_hz / 5.0f;
-        parameter_gt w_h = ((parameter_gt)(6.283185307179586476925286766559)) * f_inj_hz;
-        parameter_gt L_diff = motor->Lq - motor->Ld;
-        if (L_diff < 1e-6f)
-            L_diff = 1e-6f;
-        parameter_gt I_q_hf_max_phy = (v_inj_v * L_diff) / (2.0f * w_h * motor->Ld * motor->Lq);
-        parameter_gt I_q_hf_max_pu = I_q_hf_max_phy / pu->I_base;
-        parameter_gt expected_dc_peak = I_q_hf_max_pu * 0.5f;
-        bare_init.err_gain_sf = 1.0f / expected_dc_peak;
-        parameter_gt T_sample = 1.0f / fs;
-        bare_init.delay_comp_rad = w_h * (1.5f * T_sample);
-        ctl_init_pmsm_hfi(hfi, &bare_init);
-    }
+        /**
+         * @brief Disable the PMSM HFI.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+            this->v_d_inj_out = CtlScalar(0.0);
+        }
+
+        /**
+         * @brief Executes one high-frequency step of the Pulsating HFI Observer.
+         * @details Generates the d-axis injection voltage and demodulates the q-axis current.
+         * @param[in] i_alpha Measured alpha-axis stator current (PU).
+         * @param[in] i_beta Measured beta-axis stator current (PU).
+         */
+        void step(ctrl_gt i_alpha, ctrl_gt i_beta)
+        {
+            if (!this->flag_enable)
+            {
+                this->v_d_inj_out = CtlScalar(0.0);
+                return;
+            }
+            this->carrier_angle_pu += this->sf_carrier_step;
+            this->carrier_angle_pu = CtlScalar(CtlScalar(this->carrier_angle_pu) - ((int32_t)(this->carrier_angle_pu)));
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->carrier_angle_pu, &this->carrier_phasor);
+            this->v_d_inj_out = (this->v_inj_amp * this->carrier_phasor.dat[control_math<CtlScalar>::phasor_cos]);
+            ctl_vector2_t rotor_phasor;
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->ato_pll.elec_angle_pu, &rotor_phasor);
+            ctrl_gt i_q_est = -(i_alpha * rotor_phasor.dat[control_math<CtlScalar>::phasor_sin]) +
+                              (i_beta * rotor_phasor.dat[control_math<CtlScalar>::phasor_cos]);
+            ctrl_gt i_q_lf = this->lpf_iq.step_filter_iir1(i_q_est);
+            ctrl_gt i_q_hf = i_q_est - i_q_lf;
+            ctrl_gt demod_angle_pu = CtlScalar(CtlScalar(this->carrier_angle_pu + this->sf_delay_comp_pu) -
+                                               ((int32_t)(this->carrier_angle_pu + this->sf_delay_comp_pu)));
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(demod_angle_pu, &this->demod_phasor);
+            ctrl_gt err_raw = (i_q_hf * this->demod_phasor.dat[control_math<CtlScalar>::phasor_sin]);
+            err_raw = (err_raw * this->sf_err_gain);
+            ctrl_gt err_dc = this->lpf_demod.step_filter_iir1(err_raw);
+            this->ato_pll.step(
+                (err_dc * CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.159154943091895335768883763373))) / 2.0)));
+            this->pos_out.elec_position = this->ato_pll.elec_angle_pu;
+            this->spd_out.speed = this->ato_pll.elec_speed_pu;
+        }
+
+        /**
+         * @brief Initialize the PMSM HFI.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const ctl_pmsm_hfi_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+            this->v_inj_amp = ((ctrl_gt)(CtlScalar((parameter_gt)(init->v_inj_pu))));
+            this->sf_carrier_step = ((ctrl_gt)(CtlScalar((parameter_gt)(init->f_inj_hz / fs_safe))));
+            this->sf_delay_comp_pu = ((ctrl_gt)(CtlScalar(
+                (parameter_gt)(init->delay_comp_rad / CtlScalar(6.283185307179586476925286766559)))));
+            this->sf_err_gain = ((ctrl_gt)(CtlScalar((parameter_gt)(init->err_gain_sf))));
+            parameter_gt f_iq_lpf = (init->f_lpf_iq_hz > 1.0f) ? init->f_lpf_iq_hz : (init->f_inj_hz / 10.0f);
+            this->lpf_iq.init_filter_iir1_lpf(fs_safe, f_iq_lpf);
+            parameter_gt f_demod_lpf = (init->f_lpf_demod_hz > 1.0f) ? init->f_lpf_demod_hz : (init->f_inj_hz / 5.0f);
+            this->lpf_demod.init_filter_iir1_lpf(fs_safe, f_demod_lpf);
+            this->ato_pll.init(init->ato_bw_hz, 1.0f, init->omega_base, fs_safe, 0.2f, -0.2f);
+            this->clear();
+            this->disable();
+        }
+
+        /**
+         * @brief Advanced initialization function utilizing the Consultant models.
+         * @details Automatically calculates the optimal error normalization gain based on
+         * the motor's physical saliency (Lq - Ld).
+         * @param[in] motor Motor parameters in the specified machine model.
+         * @param[in] pu Per-unit bases shared by the controller and the plant.
+         * @param[in] fs Control update rate in Hz.
+         * @param[in] f_inj_hz Injection frequency in Hz.
+         * @param[in] v_inj_v Injection amplitude in V.
+         * @param[in] ato_bw_hz Angle tracking observer bandwidth in Hz.
+         */
+        void init_consultant(const ctl_consultant_pmsm_t* motor,
+            const ctl_consultant_pu_pmsm_t* pu,
+            parameter_gt fs,
+            parameter_gt f_inj_hz,
+            parameter_gt v_inj_v,
+            parameter_gt ato_bw_hz)
+        {
+            ctl_pmsm_hfi_init_t bare_init;
+            bare_init.fs = fs;
+            bare_init.f_inj_hz = f_inj_hz;
+            bare_init.v_inj_pu = v_inj_v / pu->V_base;
+            bare_init.ato_bw_hz = ato_bw_hz;
+            bare_init.omega_base = pu->W_base;
+            bare_init.f_lpf_iq_hz = f_inj_hz / 10.0f;
+            bare_init.f_lpf_demod_hz = f_inj_hz / 5.0f;
+            parameter_gt w_h = CtlScalar(6.283185307179586476925286766559) * f_inj_hz;
+            parameter_gt L_diff = motor->Lq - motor->Ld;
+            if (L_diff < 1e-6f)
+                L_diff = 1e-6f;
+            parameter_gt I_q_hf_max_phy = (v_inj_v * L_diff) / (2.0f * w_h * motor->Ld * motor->Lq);
+            parameter_gt I_q_hf_max_pu = I_q_hf_max_phy / pu->I_base;
+            parameter_gt expected_dc_peak = I_q_hf_max_pu * 0.5f;
+            bare_init.err_gain_sf = 1.0f / expected_dc_peak;
+            parameter_gt T_sample = 1.0f / fs;
+            bare_init.delay_comp_rad = w_h * (1.5f * T_sample);
+            this->init(&bare_init);
+        }
+    };
+
+    using state = ctl_pmsm_hfi_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

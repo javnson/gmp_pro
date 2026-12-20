@@ -2,11 +2,13 @@
 /**
  * @file control_math.hpp
  * @brief Typed arithmetic, vectors, coordinates and memory views.
- * @details C++17 floating-point control API derived from ctl/math_block/gmp_math.h.
+ * @details C++17 control API derived from ctl/math_block/gmp_math.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/complex.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <climits>
 #include <cmath>
 #include <cstdarg>
@@ -19,12 +21,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Typed arithmetic, vectors, coordinates and memory views.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct control_math
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**
@@ -142,224 +143,10 @@ template <typename CtlScalar = float> struct control_math
      */
     typedef double real_gt;
 
-    /**
-     * @brief Data structure for representing a complex number.
-     */
-    typedef struct _tag_complex_t
-    {
-        /**
-         * @brief The real part of the complex number.
-         */
-        ctrl_gt real;
-        /**
-         * @brief The imaginary part of the complex number.
-         */
-        ctrl_gt imag;
-    } ctl_complex_t;
+    using ctl_complex_t = complex<CtlScalar>; ///< Complex phasor in the control domain.
 
-    /**
-     * @brief Adds two complex numbers.
-     * @param[in] a The first complex number.
-     * @param[in] b The second complex number.
-     * @return The result of the addition (a + b).
-     */
-    static inline ctl_complex_t ctl_cadd(ctl_complex_t a, ctl_complex_t b)
-    {
-        ctl_complex_t result;
-        result.real = a.real + b.real;
-        result.imag = a.imag + b.imag;
-        return result;
-    }
-
-    /**
-     * @brief Subtracts one complex number from another.
-     * @param[in] a The minuend.
-     * @param[in] b The subtrahend.
-     * @return The result of the subtraction (a - b).
-     */
-    static inline ctl_complex_t ctl_csub(ctl_complex_t a, ctl_complex_t b)
-    {
-        ctl_complex_t result;
-        result.real = a.real - b.real;
-        result.imag = a.imag - b.imag;
-        return result;
-    }
-
-    /**
-     * @brief Multiplies two complex numbers.
-     *
-     * The multiplication is performed as:
-     * @f[
-     * (a_r + j a_i)(b_r + j b_i) = (a_r b_r - a_i b_i) + j(a_r b_i + a_i b_r)
-     * @f]
-     *
-     * @param[in] a The first complex number.
-     * @param[in] b The second complex number.
-     * @return The result of the multiplication (a * b).
-     */
-    static inline ctl_complex_t ctl_cmul(ctl_complex_t a, ctl_complex_t b)
-    {
-        ctl_complex_t result;
-        result.real = a.real * b.real - a.imag * b.imag;
-        result.imag = a.real * b.imag + a.imag * b.real;
-        return result;
-    }
-
-    /**
-     * @brief Divides one complex number by another.
-     *
-     * The division is performed as:
-     * @f[
-     * \frac{a}{b} = \frac{a \cdot b^*}{|b|^2}
-     * @f]
-     *
-     * @param[in] a The numerator.
-     * @param[in] b The denominator.
-     * @return The result of the division (a / b). Returns {0, 0} if the denominator is zero.
-     */
-    static inline ctl_complex_t ctl_cdiv(ctl_complex_t a, ctl_complex_t b)
-    {
-        ctl_complex_t result;
-        ctrl_gt den = b.real * b.real + b.imag * b.imag;
-        if (den == 0)
-        {
-            result.real = 0;
-            result.imag = 0;
-            return result;
-        }
-        result.real = (a.real * b.real + a.imag * b.imag) / den;
-        result.imag = (a.imag * b.real - a.real * b.imag) / den;
-        return result;
-    }
-
-    /**
-     * @brief Computes the complex conjugate of a number.
-     * @param[in] a The input complex number.
-     * @return The complex conjugate of a.
-     */
-    static inline ctl_complex_t ctl_cconj(ctl_complex_t a)
-    {
-        ctl_complex_t result;
-        result.real = a.real;
-        result.imag = -a.imag;
-        return result;
-    }
-
-    /**
-     * @brief Computes the squared magnitude (modulus) of a complex number.
-     * This is computationally cheaper than `ctl_cabs` as it avoids a square root.
-     * @param[in] a The input complex number.
-     * @return The squared magnitude (|a|^2).
-     */
-    static inline ctrl_gt ctl_cabs_sq(ctl_complex_t a)
-    {
-        return a.real * a.real + a.imag * a.imag;
-    }
-
-    /**
-     * @brief Computes the magnitude (modulus or absolute value) of a complex number.
-     * @param[in] a The input complex number.
-     * @return The magnitude (|a|).
-     */
-    static inline ctrl_gt ctl_cabs(ctl_complex_t a)
-    {
-        return std::sqrt((ctl_cabs_sq(a)));
-    }
-
-    /**
-     * @brief Data structure for representing a 2D vector.
-     */
-    typedef struct _tag_ctl_vector2_t
-    {
-        /**
-         * @brief Array storing the x (dat[0]) and y (dat[1]) components of the vector.
-         */
-        ctrl_gt dat[2];
-    } ctl_vector2_t, vector2_gt;
-
-    /**
-     * @brief Clears a 2D vector, setting its components to zero.
-     * @param[out] vec Pointer to the vector to be cleared.
-     */
-    static inline void ctl_vector2_clear(ctl_vector2_t* vec)
-    {
-        vec->dat[0] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        vec->dat[1] = ((ctrl_gt)((CtlScalar)(0.0f)));
-    }
-
-    /**
-     * @brief Copies the contents of one 2D vector to another.
-     * @param[out] dup Pointer to the destination vector.
-     * @param[in] vec Pointer to the source vector.
-     */
-    static inline void ctl_vector2_copy(ctl_vector2_t* dup, const ctl_vector2_t* vec)
-    {
-        dup->dat[0] = vec->dat[0];
-        dup->dat[1] = vec->dat[1];
-    }
-
-    /**
-     * @brief Adds two 2D vectors.
-     * @param[out] result return the result of vector (a + b).
-     * @param[in] a The first vector.
-     * @param[in] b The second vector.
-     */
-    static inline void ctl_vector2_add(ctl_vector2_t* result, const ctl_vector2_t* a, const ctl_vector2_t* b)
-    {
-        result->dat[0] = a->dat[0] + b->dat[0];
-        result->dat[1] = a->dat[1] + b->dat[1];
-    }
-
-    /**
-     * @brief Subtracts one 2D vector from another.
-     * @param[out] result return the result of vector (a - b).
-     * @param[in] a The minuend vector.
-     * @param[in] b The subtrahend vector.
-     */
-    static inline void ctl_vector2_sub(ctl_vector2_t* result, const ctl_vector2_t* a, const ctl_vector2_t* b)
-    {
-        result->dat[0] = a->dat[0] - b->dat[0];
-        result->dat[1] = a->dat[1] - b->dat[1];
-    }
-
-    /**
-     * @brief Multiplies a 2D vector by a scalar value.
-     * @param[out] result return the result of vector (scalar * vec).
-     * @param[in] vec The vector to be scaled.
-     * @param[in] scalar The scalar value.
-     */
-    static inline void ctl_vector2_scale(ctl_vector2_t* result, const ctl_vector2_t* vec, ctrl_gt scalar)
-    {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(vec->dat[0]) * (scalar)));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(vec->dat[1]) * (scalar)));
-    }
-
-    /**
-     * @brief Calculates the dot product of two 2D vectors.
-     * @f[
-     * a \cdot b = a_x b_x + a_y b_y
-     * @f]
-     * @param[in] a The first vector.
-     * @param[in] b The second vector.
-     * @return The dot product.
-     */
-    static inline ctrl_gt ctl_vector2_dot(const ctl_vector2_t* a, const ctl_vector2_t* b)
-    {
-        return ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[0]))) +
-               ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[1])));
-    }
-
-    /**
-     * @brief Calculates the squared magnitude (length) of a 2D vector.
-     * This is computationally cheaper than `ctl_vector2_mag` as it avoids a square root.
-     * @param[in] vec The input vector.
-     * @return The squared magnitude of the vector.
-     */
-    static inline ctrl_gt ctl_vector2_mag_sq(const ctl_vector2_t* vec)
-    {
-        return ((CtlScalar)((CtlScalar)(vec->dat[0]) * (vec->dat[0]))) +
-               ((CtlScalar)((CtlScalar)(vec->dat[1]) * (vec->dat[1])));
-    }
+    using ctl_vector2_t = vector<CtlScalar, 2>; ///< Ordered axis values.
+    using vector2_gt = ctl_vector2_t;           ///< Equivalent vector spelling.
 
     /**
      * @brief Calculates the magnitude (length) of a 2D vector.
@@ -368,7 +155,7 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline ctrl_gt ctl_vector2_mag(const ctl_vector2_t* vec)
     {
-        return std::sqrt((ctl_vector2_mag_sq(vec)));
+        return std::sqrt((vec->squared_norm()));
     }
 
     /**
@@ -379,49 +166,15 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_vector2_normalize(ctl_vector2_t* result, const ctl_vector2_t* vec)
     {
         ctrl_gt mag = ctl_vector2_mag(vec);
-        if (mag > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (mag > CtlScalar(1.0e-12))
         {
-            result->dat[0] = ((CtlScalar)((CtlScalar)(vec->dat[0]) / (mag)));
-            result->dat[1] = ((CtlScalar)((CtlScalar)(vec->dat[1]) / (mag)));
+            result->dat[0] = CtlScalar(CtlScalar(vec->dat[0]) / (mag));
+            result->dat[1] = CtlScalar(CtlScalar(vec->dat[1]) / (mag));
         }
         else
         {
-            ctl_vector2_clear(result);
+            *result = {};
         }
-    }
-
-    /**
-     * @brief Saturates a 2D vector using a squared circle radius.
-     * @details Vectors outside the circle are scaled without changing direction.
-     * The scale is calculated as
-     * `radius_sq * isqrt(radius_sq * magnitude_sq)`, combining square root and
-     * reciprocal operations. `result` may alias `vec`.
-     * @param[out] result The saturated vector.
-     * @param[in] vec The input vector.
-     * @param[in] radius_sq Non-negative squared circle radius.
-     */
-    static inline void ctl_vector2_sat_circle_sq(ctl_vector2_t* result, const ctl_vector2_t* vec, ctrl_gt radius_sq)
-    {
-        ctrl_gt x = vec->dat[0];
-        ctrl_gt y = vec->dat[1];
-        ctrl_gt mag_sq;
-        assert(radius_sq >= ((ctrl_gt)((CtlScalar)(0.0f))));
-        mag_sq = ((CtlScalar)((CtlScalar)(x) * (x))) + ((CtlScalar)((CtlScalar)(y) * (y)));
-        if (mag_sq > radius_sq)
-        {
-            if (radius_sq > ((ctrl_gt)((CtlScalar)(1.0e-12))))
-            {
-                ctrl_gt scale = ((CtlScalar)((CtlScalar)(radius_sq) *
-                                             ((1.0 / std::sqrt((((CtlScalar)((CtlScalar)(radius_sq) * (mag_sq)))))))));
-                result->dat[0] = ((CtlScalar)((CtlScalar)(x) * (scale)));
-                result->dat[1] = ((CtlScalar)((CtlScalar)(y) * (scale)));
-                return;
-            }
-            ctl_vector2_clear(result);
-            return;
-        }
-        result->dat[0] = x;
-        result->dat[1] = y;
     }
 
     /**
@@ -444,26 +197,26 @@ template <typename CtlScalar = float> struct control_math
         ctrl_gt x = vec->dat[0];
         ctrl_gt y = vec->dat[1];
         ctrl_gt mag_sq;
-        assert(radius_sq >= ((ctrl_gt)((CtlScalar)(0.0f))));
-        mag_sq = ((CtlScalar)((CtlScalar)(x) * (x))) + ((CtlScalar)((CtlScalar)(y) * (y)));
+        assert(radius_sq >= CtlScalar(0.0f));
+        mag_sq = CtlScalar(CtlScalar(x) * (x)) + CtlScalar(CtlScalar(y) * (y));
         if (mag_sq > radius_sq)
         {
             ctrl_gt ratio;
             ctrl_gt scale;
-            if (radius_sq <= ((ctrl_gt)((CtlScalar)(1.0e-12))))
+            if (radius_sq <= CtlScalar(1.0e-12))
             {
-                ctl_vector2_clear(result);
+                *result = {};
                 return;
             }
-            ratio = ((CtlScalar)((CtlScalar)(mag_sq) / (radius_sq)));
-            if (ratio >= ((ctrl_gt)((CtlScalar)(3.0f))))
+            ratio = CtlScalar(CtlScalar(mag_sq) / (radius_sq));
+            if (ratio >= CtlScalar(3.0f))
             {
-                ctl_vector2_clear(result);
+                *result = {};
                 return;
             }
-            scale = ((ctrl_gt)((CtlScalar)(1.5))) - ((CtlScalar)((CtlScalar)(ratio) / 2.0));
-            result->dat[0] = ((CtlScalar)((CtlScalar)(x) * (scale)));
-            result->dat[1] = ((CtlScalar)((CtlScalar)(y) * (scale)));
+            scale = CtlScalar(1.5) - CtlScalar(CtlScalar(ratio) / 2.0);
+            result->dat[0] = CtlScalar(CtlScalar(x) * (scale));
+            result->dat[1] = CtlScalar(CtlScalar(y) * (scale));
             return;
         }
         result->dat[0] = x;
@@ -481,29 +234,8 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_vector2_sat_circle(ctl_vector2_t* result, const ctl_vector2_t* vec, ctrl_gt radius)
     {
-        assert(radius >= ((ctrl_gt)((CtlScalar)(0.0f))));
-        ctl_vector2_sat_circle_sq(result, vec, ((CtlScalar)((CtlScalar)(radius) * (radius))));
-    }
-
-    /**
-     * @brief Saturates each component of a 2D vector to an axis-aligned rectangle.
-     * @details `result` may alias any input vector.
-     * @param[out] result The saturated vector.
-     * @param[in] vec The input vector.
-     * @param[in] limit_max Per-axis upper limits.
-     * @param[in] limit_min Per-axis lower limits.
-     */
-    static inline void ctl_vector2_sat_rect(ctl_vector2_t* result,
-        const ctl_vector2_t* vec,
-        const ctl_vector2_t* limit_max,
-        const ctl_vector2_t* limit_min)
-    {
-        ctrl_gt x = vec->dat[0];
-        ctrl_gt y = vec->dat[1];
-        assert(limit_max->dat[0] >= limit_min->dat[0]);
-        assert(limit_max->dat[1] >= limit_min->dat[1]);
-        result->dat[0] = saturation_static_inline((x), (limit_max->dat[0]), (limit_min->dat[0]));
-        result->dat[1] = saturation_static_inline((y), (limit_max->dat[1]), (limit_min->dat[1]));
+        assert(radius >= CtlScalar(0.0f));
+        *result = vec->limited_squared(CtlScalar(CtlScalar(radius) * (radius)));
     }
 
     /**
@@ -518,7 +250,7 @@ template <typename CtlScalar = float> struct control_math
     {
         ctrl_gt x = vec->dat[0];
         ctrl_gt y = vec->dat[1];
-        assert(limit >= ((ctrl_gt)((CtlScalar)(0.0f))));
+        assert(limit >= CtlScalar(0.0f));
         result->dat[0] = saturation_static_inline((x), (limit), (-limit));
         result->dat[1] = saturation_static_inline((y), (limit), (-limit));
     }
@@ -529,13 +261,13 @@ template <typename CtlScalar = float> struct control_math
      * | dat[0]  dat[1] |
      * | dat[2]  dat[3] |
      */
-    typedef struct _tag_ctl_matrix2_t
+    struct ctl_matrix2_t
     {
         /**
          * @brief Elements in CTL component order, indexed from zero.
          */
         ctrl_gt dat[4];
-    } ctl_matrix2_t;
+    };
 
     /**
      * @brief Gets an element from the matrix at the specified row and column.
@@ -567,10 +299,10 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix2_clear(ctl_matrix2_t* matrix)
     {
-        matrix->dat[0] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        matrix->dat[1] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        matrix->dat[2] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        matrix->dat[3] = ((ctrl_gt)((CtlScalar)(0.0f)));
+        matrix->dat[0] = CtlScalar(0.0f);
+        matrix->dat[1] = CtlScalar(0.0f);
+        matrix->dat[2] = CtlScalar(0.0f);
+        matrix->dat[3] = CtlScalar(0.0f);
     }
 
     /**
@@ -579,10 +311,10 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix2_set_identity(ctl_matrix2_t* matrix)
     {
-        matrix->dat[0] = ((ctrl_gt)((CtlScalar)(1.0f)));
-        matrix->dat[1] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        matrix->dat[2] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        matrix->dat[3] = ((ctrl_gt)((CtlScalar)(1.0f)));
+        matrix->dat[0] = CtlScalar(1.0f);
+        matrix->dat[1] = CtlScalar(0.0f);
+        matrix->dat[2] = CtlScalar(0.0f);
+        matrix->dat[3] = CtlScalar(1.0f);
     }
 
     /**
@@ -634,10 +366,10 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix2_scale(ctl_matrix2_t* result, const ctl_matrix2_t* mat, ctrl_gt scalar)
     {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(mat->dat[0]) * (scalar)));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(mat->dat[1]) * (scalar)));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(mat->dat[2]) * (scalar)));
-        result->dat[3] = ((CtlScalar)((CtlScalar)(mat->dat[3]) * (scalar)));
+        result->dat[0] = CtlScalar(CtlScalar(mat->dat[0]) * (scalar));
+        result->dat[1] = CtlScalar(CtlScalar(mat->dat[1]) * (scalar));
+        result->dat[2] = CtlScalar(CtlScalar(mat->dat[2]) * (scalar));
+        result->dat[3] = CtlScalar(CtlScalar(mat->dat[3]) * (scalar));
     }
 
     /**
@@ -648,14 +380,10 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix2_mul(ctl_matrix2_t* result, const ctl_matrix2_t* a, const ctl_matrix2_t* b)
     {
-        result->dat[0] =
-            ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[0]))) + ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[2])));
-        result->dat[1] =
-            ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[1]))) + ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[3])));
-        result->dat[2] =
-            ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[0]))) + ((CtlScalar)((CtlScalar)(a->dat[3]) * (b->dat[2])));
-        result->dat[3] =
-            ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[1]))) + ((CtlScalar)((CtlScalar)(a->dat[3]) * (b->dat[3])));
+        result->dat[0] = CtlScalar(CtlScalar(a->dat[0]) * (b->dat[0])) + CtlScalar(CtlScalar(a->dat[1]) * (b->dat[2]));
+        result->dat[1] = CtlScalar(CtlScalar(a->dat[0]) * (b->dat[1])) + CtlScalar(CtlScalar(a->dat[1]) * (b->dat[3]));
+        result->dat[2] = CtlScalar(CtlScalar(a->dat[2]) * (b->dat[0])) + CtlScalar(CtlScalar(a->dat[3]) * (b->dat[2]));
+        result->dat[3] = CtlScalar(CtlScalar(a->dat[2]) * (b->dat[1])) + CtlScalar(CtlScalar(a->dat[3]) * (b->dat[3]));
     }
 
     /**
@@ -666,10 +394,10 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix2_mul_vector(ctl_vector2_t* result, const ctl_matrix2_t* mat, const ctl_vector2_t* vec)
     {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(mat->dat[0]) * (vec->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[1]) * (vec->dat[1])));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(mat->dat[2]) * (vec->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[3]) * (vec->dat[1])));
+        result->dat[0] =
+            CtlScalar(CtlScalar(mat->dat[0]) * (vec->dat[0])) + CtlScalar(CtlScalar(mat->dat[1]) * (vec->dat[1]));
+        result->dat[1] =
+            CtlScalar(CtlScalar(mat->dat[2]) * (vec->dat[0])) + CtlScalar(CtlScalar(mat->dat[3]) * (vec->dat[1]));
     }
 
     /**
@@ -682,8 +410,7 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline ctrl_gt ctl_matrix2_det(const ctl_matrix2_t* mat)
     {
-        return ((CtlScalar)((CtlScalar)(mat->dat[0]) * (mat->dat[3]))) -
-               ((CtlScalar)((CtlScalar)(mat->dat[1]) * (mat->dat[2])));
+        return CtlScalar(CtlScalar(mat->dat[0]) * (mat->dat[3])) - CtlScalar(CtlScalar(mat->dat[1]) * (mat->dat[2]));
     }
 
     /**
@@ -694,16 +421,16 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_matrix2_inv(ctl_matrix2_t* result, const ctl_matrix2_t* mat)
     {
         ctrl_gt det = ctl_matrix2_det(mat);
-        if (abs_static_inline(det) < ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (abs_static_inline(det) < CtlScalar(1.0e-12))
         {
             ctl_matrix2_clear(result);
             return;
         }
-        ctrl_gt inv_det = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.0f)))) / (det)));
-        result->dat[0] = ((CtlScalar)((CtlScalar)(mat->dat[3]) * (inv_det)));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(-mat->dat[1]) * (inv_det)));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(-mat->dat[2]) * (inv_det)));
-        result->dat[3] = ((CtlScalar)((CtlScalar)(mat->dat[0]) * (inv_det)));
+        ctrl_gt inv_det = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.0f))) / (det));
+        result->dat[0] = CtlScalar(CtlScalar(mat->dat[3]) * (inv_det));
+        result->dat[1] = CtlScalar(CtlScalar(-mat->dat[1]) * (inv_det));
+        result->dat[2] = CtlScalar(CtlScalar(-mat->dat[2]) * (inv_det));
+        result->dat[3] = CtlScalar(CtlScalar(mat->dat[0]) * (inv_det));
     }
 
     /**
@@ -759,23 +486,23 @@ template <typename CtlScalar = float> struct control_math
     {
         ctrl_gt trace = ctl_matrix2_trace(mat);
         ctrl_gt det = ctl_matrix2_det(mat);
-        ctrl_gt discriminant = ((CtlScalar)((CtlScalar)(trace) * (trace))) -
-                               ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(4.0f)))) * (det)));
-        if (discriminant >= ((ctrl_gt)((CtlScalar)(0.0f))))
+        ctrl_gt discriminant =
+            CtlScalar(CtlScalar(trace) * (trace)) - CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(4.0f))) * (det));
+        if (discriminant >= CtlScalar(0.0f))
         {
             ctrl_gt sqrt_discriminant = std::sqrt((discriminant));
-            eigenvalue1->real = ((CtlScalar)((CtlScalar)(trace + sqrt_discriminant) / 2.0));
-            eigenvalue1->imag = ((ctrl_gt)((CtlScalar)(0.0f)));
-            eigenvalue2->real = ((CtlScalar)((CtlScalar)(trace - sqrt_discriminant) / 2.0));
-            eigenvalue2->imag = ((ctrl_gt)((CtlScalar)(0.0f)));
+            eigenvalue1->real(CtlScalar(CtlScalar(trace + sqrt_discriminant) / 2.0));
+            eigenvalue1->imag(CtlScalar(0.0f));
+            eigenvalue2->real(CtlScalar(CtlScalar(trace - sqrt_discriminant) / 2.0));
+            eigenvalue2->imag(CtlScalar(0.0f));
         }
         else
         {
             ctrl_gt sqrt_abs_discriminant = std::sqrt((-discriminant));
-            eigenvalue1->real = ((CtlScalar)((CtlScalar)(trace) / 2.0));
-            eigenvalue1->imag = ((CtlScalar)((CtlScalar)(sqrt_abs_discriminant) / 2.0));
-            eigenvalue2->real = ((CtlScalar)((CtlScalar)(trace) / 2.0));
-            eigenvalue2->imag = -((CtlScalar)((CtlScalar)(sqrt_abs_discriminant) / 2.0));
+            eigenvalue1->real(CtlScalar(CtlScalar(trace) / 2.0));
+            eigenvalue1->imag(CtlScalar(CtlScalar(sqrt_abs_discriminant) / 2.0));
+            eigenvalue2->real(CtlScalar(CtlScalar(trace) / 2.0));
+            eigenvalue2->imag(-CtlScalar(CtlScalar(sqrt_abs_discriminant) / 2.0));
         }
     }
 
@@ -796,61 +523,42 @@ template <typename CtlScalar = float> struct control_math
         ctrl_gt b = mat->dat[1];
         ctrl_gt c = mat->dat[2];
         ctrl_gt d = mat->dat[3];
-        if (abs_static_inline(c) > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (abs_static_inline(c) > CtlScalar(1.0e-12))
         {
             eigenvector1->dat[0] = eigenvalues->dat[0] - d;
             eigenvector1->dat[1] = c;
         }
-        else if (abs_static_inline(b) > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        else if (abs_static_inline(b) > CtlScalar(1.0e-12))
         {
             eigenvector1->dat[0] = b;
             eigenvector1->dat[1] = eigenvalues->dat[0] - a;
         }
         else
         {
-            eigenvector1->dat[0] = ((ctrl_gt)((CtlScalar)(1.0f)));
-            eigenvector1->dat[1] = ((ctrl_gt)((CtlScalar)(0.0f)));
+            eigenvector1->dat[0] = CtlScalar(1.0f);
+            eigenvector1->dat[1] = CtlScalar(0.0f);
         }
-        if (abs_static_inline(c) > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (abs_static_inline(c) > CtlScalar(1.0e-12))
         {
             eigenvector2->dat[0] = eigenvalues->dat[1] - d;
             eigenvector2->dat[1] = c;
         }
-        else if (abs_static_inline(b) > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        else if (abs_static_inline(b) > CtlScalar(1.0e-12))
         {
             eigenvector2->dat[0] = b;
             eigenvector2->dat[1] = eigenvalues->dat[1] - a;
         }
         else
         {
-            eigenvector2->dat[0] = ((ctrl_gt)((CtlScalar)(0.0f)));
-            eigenvector2->dat[1] = ((ctrl_gt)((CtlScalar)(1.0f)));
+            eigenvector2->dat[0] = CtlScalar(0.0f);
+            eigenvector2->dat[1] = CtlScalar(1.0f);
         }
         ctl_vector2_normalize(eigenvector1, eigenvector1);
         ctl_vector2_normalize(eigenvector2, eigenvector2);
     }
 
-    /**
-     * @brief Data structure for representing a 3D vector.
-     */
-    typedef struct _tag_ctl_vector3_t
-    {
-        /**
-         * @brief Array storing the x (dat[0]), y (dat[1]), and z (dat[2]) components.
-         */
-        ctrl_gt dat[3];
-    } ctl_vector3_t, vector3_gt;
-
-    /**
-     * @brief Clears a 3D vector, setting its components to zero.
-     * @param[out] vec Pointer to the vector to be cleared.
-     */
-    static inline void ctl_vector3_clear(ctl_vector3_t* vec)
-    {
-        vec->dat[0] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        vec->dat[1] = ((ctrl_gt)((CtlScalar)(0.0f)));
-        vec->dat[2] = ((ctrl_gt)((CtlScalar)(0.0f)));
-    }
+    using ctl_vector3_t = vector<CtlScalar, 3>; ///< Ordered axis values.
+    using vector3_gt = ctl_vector3_t;           ///< Equivalent vector spelling.
 
     /**
      * @brief Sets all components of a 3D vector to a single scalar value.
@@ -865,73 +573,6 @@ template <typename CtlScalar = float> struct control_math
     }
 
     /**
-     * @brief Copies the contents of one 3D vector to another.
-     * @param[out] dup Pointer to the destination vector.
-     * @param[in] vec Pointer to the source vector.
-     */
-    static inline void ctl_vector3_copy(ctl_vector3_t* dup, const ctl_vector3_t* vec)
-    {
-        dup->dat[0] = vec->dat[0];
-        dup->dat[1] = vec->dat[1];
-        dup->dat[2] = vec->dat[2];
-    }
-
-    /**
-     * @brief Adds two 3D vectors.
-     * @param[out] result The resulting vector (a + b).
-     * @param[in] a The first vector.
-     * @param[in] b The second vector.
-     */
-    static inline void ctl_vector3_add(ctl_vector3_t* result, const ctl_vector3_t* a, const ctl_vector3_t* b)
-    {
-        result->dat[0] = a->dat[0] + b->dat[0];
-        result->dat[1] = a->dat[1] + b->dat[1];
-        result->dat[2] = a->dat[2] + b->dat[2];
-    }
-
-    /**
-     * @brief Subtracts one 3D vector from another.
-     * @param[out] result The resulting vector (a - b).
-     * @param[in] a The minuend vector.
-     * @param[in] b The subtrahend vector.
-     */
-    static inline void ctl_vector3_sub(ctl_vector3_t* result, const ctl_vector3_t* a, const ctl_vector3_t* b)
-    {
-        result->dat[0] = a->dat[0] - b->dat[0];
-        result->dat[1] = a->dat[1] - b->dat[1];
-        result->dat[2] = a->dat[2] - b->dat[2];
-    }
-
-    /**
-     * @brief Multiplies a 3D vector by a scalar value.
-     * @param[out] result The resulting scaled vector.
-     * @param[in] vec The vector to be scaled.
-     * @param[in] scalar The scalar value.
-     */
-    static inline void ctl_vector3_scale(ctl_vector3_t* result, const ctl_vector3_t* vec, ctrl_gt scalar)
-    {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(vec->dat[0]) * (scalar)));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(vec->dat[1]) * (scalar)));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(vec->dat[2]) * (scalar)));
-    }
-
-    /**
-     * @brief Calculates the dot product of two 3D vectors.
-     * @f[
-     * a \cdot b = a_x b_x + a_y b_y + a_z b_z
-     * @f]
-     * @param[in] a The first vector.
-     * @param[in] b The second vector.
-     * @return The dot product.
-     */
-    static inline ctrl_gt ctl_vector3_dot(const ctl_vector3_t* a, const ctl_vector3_t* b)
-    {
-        return ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[0]))) +
-               ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[1]))) +
-               ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[2])));
-    }
-
-    /**
      * @brief Calculates the cross product of two 3D vectors.
      * @f[
      * a \times b = \begin{pmatrix} a_y b_z - a_z b_y \\ a_z b_x - a_x b_z \\ a_x b_y - a_y b_x \end{pmatrix}
@@ -942,25 +583,9 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_vector3_cross(ctl_vector3_t* result, const ctl_vector3_t* a, const ctl_vector3_t* b)
     {
-        result->dat[0] =
-            ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[2]))) - ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[1])));
-        result->dat[1] =
-            ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[0]))) - ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[2])));
-        result->dat[2] =
-            ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[1]))) - ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[0])));
-    }
-
-    /**
-     * @brief Calculates the squared magnitude (length) of a 3D vector.
-     * This is computationally cheaper than `ctl_vector3_mag` as it avoids a square root.
-     * @param[in] vec The input vector.
-     * @return The squared magnitude of the vector.
-     */
-    static inline ctrl_gt ctl_vector3_mag_sq(const ctl_vector3_t* vec)
-    {
-        return ((CtlScalar)((CtlScalar)(vec->dat[0]) * (vec->dat[0]))) +
-               ((CtlScalar)((CtlScalar)(vec->dat[1]) * (vec->dat[1]))) +
-               ((CtlScalar)((CtlScalar)(vec->dat[2]) * (vec->dat[2])));
+        result->dat[0] = CtlScalar(CtlScalar(a->dat[1]) * (b->dat[2])) - CtlScalar(CtlScalar(a->dat[2]) * (b->dat[1]));
+        result->dat[1] = CtlScalar(CtlScalar(a->dat[2]) * (b->dat[0])) - CtlScalar(CtlScalar(a->dat[0]) * (b->dat[2]));
+        result->dat[2] = CtlScalar(CtlScalar(a->dat[0]) * (b->dat[1])) - CtlScalar(CtlScalar(a->dat[1]) * (b->dat[0]));
     }
 
     /**
@@ -970,7 +595,7 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline ctrl_gt ctl_vector3_mag(const ctl_vector3_t* vec)
     {
-        return std::sqrt((ctl_vector3_mag_sq(vec)));
+        return std::sqrt((vec->squared_norm()));
     }
 
     /**
@@ -981,15 +606,15 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_vector3_normalize(ctl_vector3_t* result, const ctl_vector3_t* vec)
     {
         ctrl_gt mag = ctl_vector3_mag(vec);
-        if (mag > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (mag > CtlScalar(1.0e-12))
         {
-            result->dat[0] = ((CtlScalar)((CtlScalar)(vec->dat[0]) / (mag)));
-            result->dat[1] = ((CtlScalar)((CtlScalar)(vec->dat[1]) / (mag)));
-            result->dat[2] = ((CtlScalar)((CtlScalar)(vec->dat[2]) / (mag)));
+            result->dat[0] = CtlScalar(CtlScalar(vec->dat[0]) / (mag));
+            result->dat[1] = CtlScalar(CtlScalar(vec->dat[1]) / (mag));
+            result->dat[2] = CtlScalar(CtlScalar(vec->dat[2]) / (mag));
         }
         else
         {
-            ctl_vector3_clear(result);
+            *result = {};
         }
     }
 
@@ -1000,13 +625,13 @@ template <typename CtlScalar = float> struct control_math
      * | dat[3]  dat[4]  dat[5] |
      * | dat[6]  dat[7]  dat[8] |
      */
-    typedef struct _tag_ctl_matrix3_t
+    struct ctl_matrix3_t
     {
         /**
          * @brief Elements in CTL component order, indexed from zero.
          */
         ctrl_gt dat[9];
-    } ctl_matrix3_t;
+    };
 
     /**
      * @brief Gets an element from the matrix at the specified row and column.
@@ -1041,7 +666,7 @@ template <typename CtlScalar = float> struct control_math
         int i;
         for (i = 0; i < 9; ++i)
         {
-            matrix->dat[i] = ((ctrl_gt)((CtlScalar)(0.0f)));
+            matrix->dat[i] = CtlScalar(0.0f);
         }
     }
 
@@ -1052,9 +677,9 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_matrix3_set_identity(ctl_matrix3_t* matrix)
     {
         ctl_matrix3_clear(matrix);
-        matrix->dat[0] = ((ctrl_gt)((CtlScalar)(1.0f)));
-        matrix->dat[4] = ((ctrl_gt)((CtlScalar)(1.0f)));
-        matrix->dat[8] = ((ctrl_gt)((CtlScalar)(1.0f)));
+        matrix->dat[0] = CtlScalar(1.0f);
+        matrix->dat[4] = CtlScalar(1.0f);
+        matrix->dat[8] = CtlScalar(1.0f);
     }
 
     /**
@@ -1112,7 +737,7 @@ template <typename CtlScalar = float> struct control_math
         int i;
         for (i = 0; i < 9; ++i)
         {
-            result->dat[i] = ((CtlScalar)((CtlScalar)(mat->dat[i]) * (scalar)));
+            result->dat[i] = CtlScalar(CtlScalar(mat->dat[i]) * (scalar));
         }
     }
 
@@ -1124,33 +749,24 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix3_mul(ctl_matrix3_t* result, const ctl_matrix3_t* a, const ctl_matrix3_t* b)
     {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[3]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[6])));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[1]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[4]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[7])));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[2]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[5]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[8])));
-        result->dat[3] = ((CtlScalar)((CtlScalar)(a->dat[3]) * (b->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[4]) * (b->dat[3]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[5]) * (b->dat[6])));
-        result->dat[4] = ((CtlScalar)((CtlScalar)(a->dat[3]) * (b->dat[1]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[4]) * (b->dat[4]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[5]) * (b->dat[7])));
-        result->dat[5] = ((CtlScalar)((CtlScalar)(a->dat[3]) * (b->dat[2]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[4]) * (b->dat[5]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[5]) * (b->dat[8])));
-        result->dat[6] = ((CtlScalar)((CtlScalar)(a->dat[6]) * (b->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[7]) * (b->dat[3]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[8]) * (b->dat[6])));
-        result->dat[7] = ((CtlScalar)((CtlScalar)(a->dat[6]) * (b->dat[1]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[7]) * (b->dat[4]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[8]) * (b->dat[7])));
-        result->dat[8] = ((CtlScalar)((CtlScalar)(a->dat[6]) * (b->dat[2]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[7]) * (b->dat[5]))) +
-                         ((CtlScalar)((CtlScalar)(a->dat[8]) * (b->dat[8])));
+        result->dat[0] = CtlScalar(CtlScalar(a->dat[0]) * (b->dat[0])) + CtlScalar(CtlScalar(a->dat[1]) * (b->dat[3])) +
+                         CtlScalar(CtlScalar(a->dat[2]) * (b->dat[6]));
+        result->dat[1] = CtlScalar(CtlScalar(a->dat[0]) * (b->dat[1])) + CtlScalar(CtlScalar(a->dat[1]) * (b->dat[4])) +
+                         CtlScalar(CtlScalar(a->dat[2]) * (b->dat[7]));
+        result->dat[2] = CtlScalar(CtlScalar(a->dat[0]) * (b->dat[2])) + CtlScalar(CtlScalar(a->dat[1]) * (b->dat[5])) +
+                         CtlScalar(CtlScalar(a->dat[2]) * (b->dat[8]));
+        result->dat[3] = CtlScalar(CtlScalar(a->dat[3]) * (b->dat[0])) + CtlScalar(CtlScalar(a->dat[4]) * (b->dat[3])) +
+                         CtlScalar(CtlScalar(a->dat[5]) * (b->dat[6]));
+        result->dat[4] = CtlScalar(CtlScalar(a->dat[3]) * (b->dat[1])) + CtlScalar(CtlScalar(a->dat[4]) * (b->dat[4])) +
+                         CtlScalar(CtlScalar(a->dat[5]) * (b->dat[7]));
+        result->dat[5] = CtlScalar(CtlScalar(a->dat[3]) * (b->dat[2])) + CtlScalar(CtlScalar(a->dat[4]) * (b->dat[5])) +
+                         CtlScalar(CtlScalar(a->dat[5]) * (b->dat[8]));
+        result->dat[6] = CtlScalar(CtlScalar(a->dat[6]) * (b->dat[0])) + CtlScalar(CtlScalar(a->dat[7]) * (b->dat[3])) +
+                         CtlScalar(CtlScalar(a->dat[8]) * (b->dat[6]));
+        result->dat[7] = CtlScalar(CtlScalar(a->dat[6]) * (b->dat[1])) + CtlScalar(CtlScalar(a->dat[7]) * (b->dat[4])) +
+                         CtlScalar(CtlScalar(a->dat[8]) * (b->dat[7]));
+        result->dat[8] = CtlScalar(CtlScalar(a->dat[6]) * (b->dat[2])) + CtlScalar(CtlScalar(a->dat[7]) * (b->dat[5])) +
+                         CtlScalar(CtlScalar(a->dat[8]) * (b->dat[8]));
     }
 
     /**
@@ -1161,15 +777,15 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_matrix3_mul_vector(ctl_vector3_t* result, const ctl_matrix3_t* mat, const ctl_vector3_t* vec)
     {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(mat->dat[0]) * (vec->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[1]) * (vec->dat[1]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[2]) * (vec->dat[2])));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(mat->dat[3]) * (vec->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[4]) * (vec->dat[1]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[5]) * (vec->dat[2])));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(mat->dat[6]) * (vec->dat[0]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[7]) * (vec->dat[1]))) +
-                         ((CtlScalar)((CtlScalar)(mat->dat[8]) * (vec->dat[2])));
+        result->dat[0] = CtlScalar(CtlScalar(mat->dat[0]) * (vec->dat[0])) +
+                         CtlScalar(CtlScalar(mat->dat[1]) * (vec->dat[1])) +
+                         CtlScalar(CtlScalar(mat->dat[2]) * (vec->dat[2]));
+        result->dat[1] = CtlScalar(CtlScalar(mat->dat[3]) * (vec->dat[0])) +
+                         CtlScalar(CtlScalar(mat->dat[4]) * (vec->dat[1])) +
+                         CtlScalar(CtlScalar(mat->dat[5]) * (vec->dat[2]));
+        result->dat[2] = CtlScalar(CtlScalar(mat->dat[6]) * (vec->dat[0])) +
+                         CtlScalar(CtlScalar(mat->dat[7]) * (vec->dat[1])) +
+                         CtlScalar(CtlScalar(mat->dat[8]) * (vec->dat[2]));
     }
 
     /**
@@ -1179,12 +795,12 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline ctrl_gt ctl_matrix3_det(const ctl_matrix3_t* mat)
     {
-        return ((CtlScalar)((CtlScalar)(mat->dat[0]) * (((CtlScalar)((CtlScalar)(mat->dat[4]) * (mat->dat[8]))) -
-                                                           ((CtlScalar)((CtlScalar)(mat->dat[5]) * (mat->dat[7])))))) -
-               ((CtlScalar)((CtlScalar)(mat->dat[1]) * (((CtlScalar)((CtlScalar)(mat->dat[3]) * (mat->dat[8]))) -
-                                                           ((CtlScalar)((CtlScalar)(mat->dat[5]) * (mat->dat[6])))))) +
-               ((CtlScalar)((CtlScalar)(mat->dat[2]) * (((CtlScalar)((CtlScalar)(mat->dat[3]) * (mat->dat[7]))) -
-                                                           ((CtlScalar)((CtlScalar)(mat->dat[4]) * (mat->dat[6]))))));
+        return CtlScalar(CtlScalar(mat->dat[0]) * (CtlScalar(CtlScalar(mat->dat[4]) * (mat->dat[8])) -
+                                                      CtlScalar(CtlScalar(mat->dat[5]) * (mat->dat[7])))) -
+               CtlScalar(CtlScalar(mat->dat[1]) * (CtlScalar(CtlScalar(mat->dat[3]) * (mat->dat[8])) -
+                                                      CtlScalar(CtlScalar(mat->dat[5]) * (mat->dat[6])))) +
+               CtlScalar(CtlScalar(mat->dat[2]) * (CtlScalar(CtlScalar(mat->dat[3]) * (mat->dat[7])) -
+                                                      CtlScalar(CtlScalar(mat->dat[4]) * (mat->dat[6]))));
     }
 
     /**
@@ -1195,39 +811,39 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_matrix3_inv(ctl_matrix3_t* result, const ctl_matrix3_t* mat)
     {
         ctrl_gt det = ctl_matrix3_det(mat);
-        if (abs_static_inline(det) < ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (abs_static_inline(det) < CtlScalar(1.0e-12))
         {
             ctl_matrix3_clear(result);
             return;
         }
-        ctrl_gt inv_det = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.0f)))) / (det)));
-        result->dat[0] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[4]) * (mat->dat[8]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[5]) * (mat->dat[7])))) *
-                                      (inv_det)));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[2]) * (mat->dat[7]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[1]) * (mat->dat[8])))) *
-                                      (inv_det)));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[1]) * (mat->dat[5]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[2]) * (mat->dat[4])))) *
-                                      (inv_det)));
-        result->dat[3] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[5]) * (mat->dat[6]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[3]) * (mat->dat[8])))) *
-                                      (inv_det)));
-        result->dat[4] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[0]) * (mat->dat[8]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[2]) * (mat->dat[6])))) *
-                                      (inv_det)));
-        result->dat[5] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[2]) * (mat->dat[3]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[0]) * (mat->dat[5])))) *
-                                      (inv_det)));
-        result->dat[6] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[3]) * (mat->dat[7]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[4]) * (mat->dat[6])))) *
-                                      (inv_det)));
-        result->dat[7] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[1]) * (mat->dat[6]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[0]) * (mat->dat[7])))) *
-                                      (inv_det)));
-        result->dat[8] = ((CtlScalar)((CtlScalar)(((CtlScalar)((CtlScalar)(mat->dat[0]) * (mat->dat[4]))) -
-                                                  ((CtlScalar)((CtlScalar)(mat->dat[1]) * (mat->dat[3])))) *
-                                      (inv_det)));
+        ctrl_gt inv_det = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.0f))) / (det));
+        result->dat[0] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[4]) * (mat->dat[8])) -
+                                             CtlScalar(CtlScalar(mat->dat[5]) * (mat->dat[7]))) *
+                                   (inv_det));
+        result->dat[1] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[2]) * (mat->dat[7])) -
+                                             CtlScalar(CtlScalar(mat->dat[1]) * (mat->dat[8]))) *
+                                   (inv_det));
+        result->dat[2] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[1]) * (mat->dat[5])) -
+                                             CtlScalar(CtlScalar(mat->dat[2]) * (mat->dat[4]))) *
+                                   (inv_det));
+        result->dat[3] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[5]) * (mat->dat[6])) -
+                                             CtlScalar(CtlScalar(mat->dat[3]) * (mat->dat[8]))) *
+                                   (inv_det));
+        result->dat[4] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[0]) * (mat->dat[8])) -
+                                             CtlScalar(CtlScalar(mat->dat[2]) * (mat->dat[6]))) *
+                                   (inv_det));
+        result->dat[5] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[2]) * (mat->dat[3])) -
+                                             CtlScalar(CtlScalar(mat->dat[0]) * (mat->dat[5]))) *
+                                   (inv_det));
+        result->dat[6] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[3]) * (mat->dat[7])) -
+                                             CtlScalar(CtlScalar(mat->dat[4]) * (mat->dat[6]))) *
+                                   (inv_det));
+        result->dat[7] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[1]) * (mat->dat[6])) -
+                                             CtlScalar(CtlScalar(mat->dat[0]) * (mat->dat[7]))) *
+                                   (inv_det));
+        result->dat[8] = CtlScalar(CtlScalar(CtlScalar(CtlScalar(mat->dat[0]) * (mat->dat[4])) -
+                                             CtlScalar(CtlScalar(mat->dat[1]) * (mat->dat[3]))) *
+                                   (inv_det));
     }
 
     /**
@@ -1258,28 +874,8 @@ template <typename CtlScalar = float> struct control_math
         return mat->dat[0] + mat->dat[4] + mat->dat[8];
     }
 
-    /**
-     * @brief Data structure for representing a 4D vector.
-     */
-    typedef struct _tag_ctl_vector4_t
-    {
-        /**
-         * @brief Array storing the x, y, z, and w components of the vector.
-         */
-        ctrl_gt dat[4];
-    } ctl_vector4_t, vector4_gt;
-
-    /**
-     * @brief Clears a 4D vector, setting its components to zero.
-     * @param[out] vec Pointer to the vector to be cleared.
-     */
-    static inline void ctl_vector4_clear(ctl_vector4_t* vec)
-    {
-        vec->dat[0] = 0;
-        vec->dat[1] = 0;
-        vec->dat[2] = 0;
-        vec->dat[3] = 0;
-    }
+    using ctl_vector4_t = vector<CtlScalar, 4>; ///< Ordered axis values.
+    using vector4_gt = ctl_vector4_t;           ///< Equivalent vector spelling.
 
     /**
      * @brief Sets all components of a 4D vector to a single scalar value.
@@ -1295,99 +891,13 @@ template <typename CtlScalar = float> struct control_math
     }
 
     /**
-     * @brief Copies the contents of one 4D vector to another.
-     * @param[out] dup Pointer to the destination vector.
-     * @param[in] vec Pointer to the source vector.
-     */
-    static inline void ctl_vector4_copy(ctl_vector4_t* dup, ctl_vector4_t* vec)
-    {
-        dup->dat[0] = vec->dat[0];
-        dup->dat[1] = vec->dat[1];
-        dup->dat[2] = vec->dat[2];
-        dup->dat[3] = vec->dat[3];
-    }
-
-    /**
-     * @brief Adds two 4D vectors.
-     * @param[in] a The first vector.
-     * @param[in] b The second vector.
-     * @param[out] result The resulting vector (a + b).
-     */
-    static inline void ctl_vector4_add(ctl_vector4_t* result, ctl_vector4_t* a, ctl_vector4_t* b)
-    {
-        result->dat[0] = a->dat[0] + b->dat[0];
-        result->dat[1] = a->dat[1] + b->dat[1];
-        result->dat[2] = a->dat[2] + b->dat[2];
-        result->dat[3] = a->dat[3] + b->dat[3];
-    }
-
-    /**
-     * @brief Subtracts one 4D vector from another.
-     * @param[in] a The minuend vector.
-     * @param[in] b The subtrahend vector.
-     * @param[out] result The resulting vector (a - b).
-     */
-    static inline void ctl_vector4_sub(ctl_vector4_t* result, ctl_vector4_t* a, ctl_vector4_t* b)
-    {
-        result->dat[0] = a->dat[0] - b->dat[0];
-        result->dat[1] = a->dat[1] - b->dat[1];
-        result->dat[2] = a->dat[2] - b->dat[2];
-        result->dat[3] = a->dat[3] - b->dat[3];
-    }
-
-    /**
-     * @brief Multiplies a 4D vector by a scalar value.
-     * @param[in] vec The vector to be scaled.
-     * @param[in] scalar The scalar value.
-     * @param[out] result The resulting scaled vector.
-     */
-    static inline void ctl_vector4_scale(ctl_vector4_t* result, ctl_vector4_t* vec, ctrl_gt scalar)
-    {
-        result->dat[0] = ((CtlScalar)((CtlScalar)(vec->dat[0]) * (scalar)));
-        result->dat[1] = ((CtlScalar)((CtlScalar)(vec->dat[1]) * (scalar)));
-        result->dat[2] = ((CtlScalar)((CtlScalar)(vec->dat[2]) * (scalar)));
-        result->dat[3] = ((CtlScalar)((CtlScalar)(vec->dat[3]) * (scalar)));
-    }
-
-    /**
-     * @brief Calculates the dot product of two 4D vectors.
-     * @f[
-     * a \cdot b = a_x b_x + a_y b_y + a_z b_z + a_w b_w
-     * @f]
-     * @param[in] a The first vector.
-     * @param[in] b The second vector.
-     * @return The dot product.
-     */
-    static inline ctrl_gt ctl_vector4_dot(ctl_vector4_t* a, ctl_vector4_t* b)
-    {
-        return ((CtlScalar)((CtlScalar)(a->dat[0]) * (b->dat[0]))) +
-               ((CtlScalar)((CtlScalar)(a->dat[1]) * (b->dat[1]))) +
-               ((CtlScalar)((CtlScalar)(a->dat[2]) * (b->dat[2]))) +
-               ((CtlScalar)((CtlScalar)(a->dat[3]) * (b->dat[3])));
-    }
-
-    /**
-     * @brief Calculates the squared magnitude (length) of a 4D vector.
-     * This is computationally cheaper than `ctl_vector4_mag` as it avoids a square root.
-     * @param[in] vec The input vector.
-     * @return The squared magnitude of the vector.
-     */
-    static inline ctrl_gt ctl_vector4_mag_sq(ctl_vector4_t* vec)
-    {
-        return ((CtlScalar)((CtlScalar)(vec->dat[0]) * (vec->dat[0]))) +
-               ((CtlScalar)((CtlScalar)(vec->dat[1]) * (vec->dat[1]))) +
-               ((CtlScalar)((CtlScalar)(vec->dat[2]) * (vec->dat[2]))) +
-               ((CtlScalar)((CtlScalar)(vec->dat[3]) * (vec->dat[3])));
-    }
-
-    /**
      * @brief Calculates the magnitude (length) of a 4D vector.
      * @param[in] vec The input vector.
      * @return The magnitude of the vector.
      */
     static inline ctrl_gt ctl_vector4_mag(ctl_vector4_t* vec)
     {
-        return std::sqrt((ctl_vector4_mag_sq(vec)));
+        return std::sqrt((vec->squared_norm()));
     }
 
     /**
@@ -1398,28 +908,28 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_vector4_normalize(ctl_vector4_t* result, ctl_vector4_t* vec)
     {
         ctrl_gt mag = ctl_vector4_mag(vec);
-        if (mag > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (mag > CtlScalar(1.0e-12))
         {
-            result->dat[0] = ((CtlScalar)((CtlScalar)(vec->dat[0]) / (mag)));
-            result->dat[1] = ((CtlScalar)((CtlScalar)(vec->dat[1]) / (mag)));
-            result->dat[2] = ((CtlScalar)((CtlScalar)(vec->dat[2]) / (mag)));
-            result->dat[3] = ((CtlScalar)((CtlScalar)(vec->dat[3]) / (mag)));
+            result->dat[0] = CtlScalar(CtlScalar(vec->dat[0]) / (mag));
+            result->dat[1] = CtlScalar(CtlScalar(vec->dat[1]) / (mag));
+            result->dat[2] = CtlScalar(CtlScalar(vec->dat[2]) / (mag));
+            result->dat[3] = CtlScalar(CtlScalar(vec->dat[3]) / (mag));
         }
         else
-            ctl_vector4_clear(result);
+            *result = {};
     }
 
     /**
      * @brief Data structure for representing a 4x4 matrix.
      * The elements are stored in row-major order.
      */
-    typedef struct _tag_ctl_matrix4_t
+    struct ctl_matrix4_t
     {
         /**
          * @brief Elements in CTL component order, indexed from zero.
          */
         ctrl_gt dat[16];
-    } ctl_matrix4_t;
+    };
 
     /**
      * @brief Gets an element from the matrix at the specified row and column.
@@ -1453,7 +963,7 @@ template <typename CtlScalar = float> struct control_math
     {
         int i;
         for (i = 0; i < 16; ++i)
-            matrix->dat[i] = 0;
+            matrix->dat[i] = {};
     }
 
     /**
@@ -1613,12 +1123,12 @@ template <typename CtlScalar = float> struct control_math
     {
         ctl_matrix4_t result;
         ctrl_gt det = ctl_matrix4_det(mat);
-        if (abs_static_inline(det) < ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (abs_static_inline(det) < CtlScalar(1.0e-12))
         {
             ctl_matrix4_clear(&result);
             return result;
         }
-        ctrl_gt inv_det = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.0)))) / (det)));
+        ctrl_gt inv_det = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.0))) / (det));
         result.dat[0] = (mat.dat[5] * (mat.dat[10] * mat.dat[15] - mat.dat[11] * mat.dat[14]) -
                             mat.dat[6] * (mat.dat[9] * mat.dat[15] - mat.dat[11] * mat.dat[13]) +
                             mat.dat[7] * (mat.dat[9] * mat.dat[14] - mat.dat[10] * mat.dat[13])) *
@@ -1718,7 +1228,7 @@ template <typename CtlScalar = float> struct control_math
     /**
      * @brief Data structure for representing a quaternion (w, x, y, z).
      */
-    typedef struct _tag_quaternion_t
+    struct ctl_quaternion_t
     {
         /**
          * @brief The scalar (real) part of the quaternion.
@@ -1736,7 +1246,7 @@ template <typename CtlScalar = float> struct control_math
          * @brief The k (vector) part of the quaternion.
          */
         ctrl_gt z;
-    } ctl_quaternion_t;
+    };
 
     /**
      * @brief Adds two quaternions.
@@ -1841,7 +1351,7 @@ template <typename CtlScalar = float> struct control_math
     {
         ctl_quaternion_t result = {0, 0, 0, 0};
         ctrl_gt norm = ctl_qnorm(q);
-        if (norm > ((ctrl_gt)((CtlScalar)(1.0e-12))))
+        if (norm > CtlScalar(1.0e-12))
         {
             result.w = q.w / norm;
             result.x = q.x / norm;
@@ -1964,8 +1474,8 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_set_phasor_via_angle(const ctrl_gt angle, ctl_vector2_t* phasor)
     {
-        phasor->dat[phasor_sin] = std::sin(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (angle));
-        phasor->dat[phasor_cos] = std::cos(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (angle));
+        phasor->dat[phasor_sin] = std::sin(CtlScalar(6.283185307179586476925286766559) * (angle));
+        phasor->dat[phasor_cos] = std::cos(CtlScalar(6.283185307179586476925286766559) * (angle));
     }
 
     /**
@@ -1978,13 +1488,13 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_ct_clarke(const ctl_vector3_t* abc, ctl_vector3_t* ab)
     {
-        ab->dat[phase_alpha] = ((
-            CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.666666666666666666666666666667)))) *
-                       (abc->dat[phase_A] - ((CtlScalar)((CtlScalar)(abc->dat[phase_B] + abc->dat[phase_C]) / 2.0)))));
-        ab->dat[phase_beta] = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.577350269189625764509148780502)))) *
-                                           ((abc->dat[phase_B] - abc->dat[phase_C]))));
-        ab->dat[phase_0] = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.333333333333333333333333333333)))) *
-                                        (abc->dat[phase_A] + abc->dat[phase_B] + abc->dat[phase_C])));
+        ab->dat[phase_alpha] =
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.666666666666666666666666666667))) *
+                      (abc->dat[phase_A] - CtlScalar(CtlScalar(abc->dat[phase_B] + abc->dat[phase_C]) / 2.0)));
+        ab->dat[phase_beta] = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.577350269189625764509148780502))) *
+                                        ((abc->dat[phase_B] - abc->dat[phase_C])));
+        ab->dat[phase_0] = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.333333333333333333333333333333))) *
+                                     (abc->dat[phase_A] + abc->dat[phase_B] + abc->dat[phase_C]));
     }
 
     /**
@@ -1997,9 +1507,8 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_ct_clarke_2ph(const ctl_vector2_t* ab0, ctl_vector2_t* ab)
     {
         ab->dat[phase_alpha] = ab0->dat[phase_A];
-        ab->dat[phase_beta] =
-            ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.577350269189625764509148780502)))) *
-                         ((ab0->dat[phase_A] + ((CtlScalar)((CtlScalar)(ab0->dat[phase_B]) * 2.0))))));
+        ab->dat[phase_beta] = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.577350269189625764509148780502))) *
+                                        ((ab0->dat[phase_A] + CtlScalar(CtlScalar(ab0->dat[phase_B]) * 2.0))));
     }
 
     /**
@@ -2011,11 +1520,10 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_ct_clarke_from_line(const ctl_vector2_t* u_line, ctl_vector2_t* ab)
     {
-        ab->dat[phase_alpha] =
-            ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.333333333333333333333333333333)))) *
-                         (((CtlScalar)((CtlScalar)(u_line->dat[phase_UAB]) * 2.0)) + u_line->dat[phase_UBC])));
-        ab->dat[phase_beta] = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.577350269189625764509148780502)))) *
-                                           (u_line->dat[phase_UBC])));
+        ab->dat[phase_alpha] = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.333333333333333333333333333333))) *
+                                         (CtlScalar(CtlScalar(u_line->dat[phase_UAB]) * 2.0) + u_line->dat[phase_UBC]));
+        ab->dat[phase_beta] =
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.577350269189625764509148780502))) * (u_line->dat[phase_UBC]));
     }
 
     /**
@@ -2028,9 +1536,9 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_ct_iclarke(const ctl_vector3_t* ab0, ctl_vector3_t* abc)
     {
-        ctrl_gt neg_half_alpha = -((CtlScalar)((CtlScalar)(ab0->dat[phase_alpha]) / 2.0));
-        ctrl_gt beta_term = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753)))) *
-                                         (ab0->dat[phase_beta])));
+        ctrl_gt neg_half_alpha = -CtlScalar(CtlScalar(ab0->dat[phase_alpha]) / 2.0);
+        ctrl_gt beta_term =
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.866025403784438646763723170753))) * (ab0->dat[phase_beta]));
         abc->dat[phase_A] = ab0->dat[phase_alpha] + ab0->dat[phase_0];
         abc->dat[phase_B] = neg_half_alpha + beta_term + ab0->dat[phase_0];
         abc->dat[phase_C] = neg_half_alpha - beta_term + ab0->dat[phase_0];
@@ -2046,9 +1554,9 @@ template <typename CtlScalar = float> struct control_math
      */
     static inline void ctl_ct_iclarke2(const ctl_vector2_t* ab, ctl_vector3_t* abc)
     {
-        ctrl_gt neg_half_alpha = -((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) / 2.0));
-        ctrl_gt beta_term = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753)))) *
-                                         (ab->dat[phase_beta])));
+        ctrl_gt neg_half_alpha = -CtlScalar(CtlScalar(ab->dat[phase_alpha]) / 2.0);
+        ctrl_gt beta_term =
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.866025403784438646763723170753))) * (ab->dat[phase_beta]));
         abc->dat[phase_A] = ab->dat[phase_alpha];
         abc->dat[phase_B] = neg_half_alpha + beta_term;
         abc->dat[phase_C] = neg_half_alpha - beta_term;
@@ -2064,138 +1572,11 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_ct_iclarke_to_line(const ctl_vector3_t* ab, ctl_vector2_t* u_line)
     {
         u_line->dat[phase_UAB] = ab->dat[phase_alpha];
-        u_line->dat[phase_UBC] =
-            ((CtlScalar)((CtlScalar)(-ab->dat[phase_alpha] +
-                                     ((CtlScalar)((CtlScalar)((
-                                                      (ctrl_gt)((CtlScalar)(1.732050807568877293527446341506)))) *
-                                                  (ab->dat[phase_beta])))) /
-                         2.0));
-    }
-
-    /**
-     * @brief Performs the Park transformation from a stationary (alpha-beta) to a rotating (dq) reference frame.
-     * @f[ i_d = i_\alpha \cos(\theta) + i_\beta \sin(\theta) @f]
-     * @f[ i_q = -i_\alpha \sin(\theta) + i_\beta \cos(\theta) @f]
-     * @f[ i_0 = i_0 @f]
-     * @param[in] ab Pointer to the input alpha-beta-0 vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] dq0 Pointer to the output dq0 vector.
-     */
-    static inline void ctl_ct_park(const ctl_vector3_t* ab, const ctl_vector2_t* phasor, ctl_vector3_t* dq0)
-    {
-        dq0->dat[phase_d] = ((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_cos]))) +
-                            ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_sin])));
-        dq0->dat[phase_q] = -((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_sin]))) +
-                            ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_cos])));
-        dq0->dat[phase_0] = ab->dat[phase_0];
-    }
-
-    /**
-     * @brief Performs the Park transformation for 2D vectors (alpha-beta to dq).
-     * @param[in] ab Pointer to the input alpha-beta vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] dq Pointer to the output dq vector.
-     */
-    static inline void ctl_ct_park2(const ctl_vector2_t* ab, const ctl_vector2_t* phasor, ctl_vector2_t* dq)
-    {
-        dq->dat[phase_d] = ((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_cos]))) +
-                           ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_sin])));
-        dq->dat[phase_q] = -((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_sin]))) +
-                           ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_cos])));
-    }
-
-    /**
-     * @brief Performs the inverse Park transformation from a rotating (dq) to a stationary (alpha-beta) reference frame.
-     * @f[ i_\alpha = i_d \cos(\theta) - i_q \sin(\theta) @f]
-     * @f[ i_\beta = i_d \sin(\theta) + i_q \cos(\theta) @f]
-     * @f[ i_0 = i_0 @f]
-     * @param[in] dq0 Pointer to the input dq0 vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] ab Pointer to the output alpha-beta-0 vector.
-     */
-    static inline void ctl_ct_ipark(const ctl_vector3_t* dq0, const ctl_vector2_t* phasor, ctl_vector3_t* ab)
-    {
-        ab->dat[phase_alpha] = ((CtlScalar)((CtlScalar)(dq0->dat[phase_d]) * (phasor->dat[phasor_cos]))) -
-                               ((CtlScalar)((CtlScalar)(dq0->dat[phase_q]) * (phasor->dat[phasor_sin])));
-        ab->dat[phase_beta] = ((CtlScalar)((CtlScalar)(dq0->dat[phase_d]) * (phasor->dat[phasor_sin]))) +
-                              ((CtlScalar)((CtlScalar)(dq0->dat[phase_q]) * (phasor->dat[phasor_cos])));
-        ab->dat[phase_0] = dq0->dat[phase_0];
-    }
-
-    /**
-     * @brief Performs the inverse Park transformation for 2D vectors (dq to alpha-beta).
-     * @param[in] dq Pointer to the input dq vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] ab Pointer to the output alpha-beta vector.
-     */
-    static inline void ctl_ct_ipark2(const ctl_vector2_t* dq, const ctl_vector2_t* phasor, ctl_vector2_t* ab)
-    {
-        ab->dat[phase_alpha] = ((CtlScalar)((CtlScalar)(dq->dat[phase_d]) * (phasor->dat[phasor_cos]))) -
-                               ((CtlScalar)((CtlScalar)(dq->dat[phase_q]) * (phasor->dat[phasor_sin])));
-        ab->dat[phase_beta] = ((CtlScalar)((CtlScalar)(dq->dat[phase_d]) * (phasor->dat[phasor_sin]))) +
-                              ((CtlScalar)((CtlScalar)(dq->dat[phase_q]) * (phasor->dat[phasor_cos])));
-    }
-
-    /**
-     * @brief Performs the negative sequence Park transformation.
-     * @f[ i_d = i_\alpha \cos(\theta) - i_\beta \sin(\theta) @f]
-     * @f[ i_q = i_\alpha \sin(\theta) + i_\beta \cos(\theta) @f]
-     * @param[in] ab Pointer to the input alpha-beta-0 vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] dq0_neg Pointer to the output negative sequence dq0 vector.
-     */
-    static inline void ctl_ct_park_neg(const ctl_vector3_t* ab, const ctl_vector2_t* phasor, ctl_vector3_t* dq0_neg)
-    {
-        dq0_neg->dat[phase_d] = ((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_cos]))) -
-                                ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_sin])));
-        dq0_neg->dat[phase_q] = ((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_sin]))) +
-                                ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_cos])));
-        dq0_neg->dat[phase_0] = ab->dat[phase_0];
-    }
-
-    /**
-     * @brief Performs the negative sequence Park transformation for 2D vectors.
-     * @param[in] ab Pointer to the input alpha-beta vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] dq0 Pointer to the output negative sequence dq vector.
-     */
-    static inline void ctl_ct_park2_neg(const ctl_vector2_t* ab, const ctl_vector2_t* phasor, ctl_vector2_t* dq0)
-    {
-        dq0->dat[phase_d] = ((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_cos]))) -
-                            ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_sin])));
-        dq0->dat[phase_q] = ((CtlScalar)((CtlScalar)(ab->dat[phase_alpha]) * (phasor->dat[phasor_sin]))) +
-                            ((CtlScalar)((CtlScalar)(ab->dat[phase_beta]) * (phasor->dat[phasor_cos])));
-    }
-
-    /**
-     * @brief Performs the negative sequence inverse Park transformation.
-     * @f[ i_\alpha = i_d \cos(\theta) + i_q \sin(\theta) @f]
-     * @f[ i_\beta = -i_d \sin(\theta) + i_q \cos(\theta) @f]
-     * @param[in] dq0 Pointer to the input dq0 vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] ab Pointer to the output alpha-beta-0 vector.
-     */
-    static inline void ctl_ct_ipark_neg(const ctl_vector3_t* dq0, const ctl_vector2_t* phasor, ctl_vector3_t* ab)
-    {
-        ab->dat[phase_alpha] = ((CtlScalar)((CtlScalar)(dq0->dat[phase_d]) * (phasor->dat[phasor_cos]))) +
-                               ((CtlScalar)((CtlScalar)(dq0->dat[phase_q]) * (phasor->dat[phasor_sin])));
-        ab->dat[phase_beta] = -((CtlScalar)((CtlScalar)(dq0->dat[phase_d]) * (phasor->dat[phasor_sin]))) +
-                              ((CtlScalar)((CtlScalar)(dq0->dat[phase_q]) * (phasor->dat[phasor_cos])));
-        ab->dat[phase_0] = dq0->dat[phase_0];
-    }
-
-    /**
-     * @brief Performs the negative sequence inverse Park transformation for 2D vectors.
-     * @param[in] dq Pointer to the input dq vector.
-     * @param[in] phasor Pointer to the phasor vector (sin, cos of the angle).
-     * @param[out] ab Pointer to the output alpha-beta vector.
-     */
-    static inline void ctl_ct_ipark2_neg(const ctl_vector2_t* dq, const ctl_vector2_t* phasor, ctl_vector2_t* ab)
-    {
-        ab->dat[phase_alpha] = ((CtlScalar)((CtlScalar)(dq->dat[phase_d]) * (phasor->dat[phasor_cos]))) +
-                               ((CtlScalar)((CtlScalar)(dq->dat[phase_q]) * (phasor->dat[phasor_sin])));
-        ab->dat[phase_beta] = -((CtlScalar)((CtlScalar)(dq->dat[phase_d]) * (phasor->dat[phasor_sin]))) +
-                              ((CtlScalar)((CtlScalar)(dq->dat[phase_q]) * (phasor->dat[phasor_cos])));
+        u_line->dat[phase_UBC] = CtlScalar(
+            CtlScalar(
+                -ab->dat[phase_alpha] +
+                CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.732050807568877293527446341506))) * (ab->dat[phase_beta]))) /
+            2.0);
     }
 
     /**
@@ -2209,9 +1590,8 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_ct_svpwm_calc(const ctl_vector3_t* ab0, ctl_vector3_t* Tabc)
     {
         ctrl_gt Ua, Ub, Uc, Umax, Umin, Ucom;
-        ctrl_gt Ualpha_tmp = -((CtlScalar)((CtlScalar)(ab0->dat[phase_alpha]) / 2.0));
-        ctrl_gt Ubeta_tmp = ((CtlScalar)((CtlScalar)(ab0->dat[phase_beta]) *
-                                         (((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753))))));
+        ctrl_gt Ualpha_tmp = -CtlScalar(CtlScalar(ab0->dat[phase_alpha]) / 2.0);
+        ctrl_gt Ubeta_tmp = CtlScalar(CtlScalar(ab0->dat[phase_beta]) * (CtlScalar(0.866025403784438646763723170753)));
         Ua = ab0->dat[phase_alpha];
         Ub = Ualpha_tmp + Ubeta_tmp;
         Uc = Ualpha_tmp - Ubeta_tmp;
@@ -2229,10 +1609,10 @@ template <typename CtlScalar = float> struct control_math
             Umax = Uc;
         else if (Uc < Umin)
             Umin = Uc;
-        Ucom = ((CtlScalar)((CtlScalar)(Umax + Umin) / 2.0));
-        Tabc->dat[phase_A] = Ua - Ucom + ((ctrl_gt)((CtlScalar)(0.5)));
-        Tabc->dat[phase_B] = Ub - Ucom + ((ctrl_gt)((CtlScalar)(0.5)));
-        Tabc->dat[phase_C] = Uc - Ucom + ((ctrl_gt)((CtlScalar)(0.5)));
+        Ucom = CtlScalar(CtlScalar(Umax + Umin) / 2.0);
+        Tabc->dat[phase_A] = Ua - Ucom + CtlScalar(0.5);
+        Tabc->dat[phase_B] = Ub - Ucom + CtlScalar(0.5);
+        Tabc->dat[phase_C] = Uc - Ucom + CtlScalar(0.5);
     }
 
     /**
@@ -2246,9 +1626,8 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_ct_svpwm(const ctl_vector3_t* ab0, ctl_vector3_t* Tabc)
     {
         ctrl_gt Ua, Ub, Uc, Umax, Umin, Ucom;
-        ctrl_gt Ualpha_tmp = -((CtlScalar)((CtlScalar)(ab0->dat[phase_alpha]) / 2.0));
-        ctrl_gt Ubeta_tmp = ((CtlScalar)((CtlScalar)(ab0->dat[phase_beta]) *
-                                         (((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753))))));
+        ctrl_gt Ualpha_tmp = -CtlScalar(CtlScalar(ab0->dat[phase_alpha]) / 2.0);
+        ctrl_gt Ubeta_tmp = CtlScalar(CtlScalar(ab0->dat[phase_beta]) * (CtlScalar(0.866025403784438646763723170753)));
         Ua = ab0->dat[phase_alpha];
         Ub = Ualpha_tmp + Ubeta_tmp;
         Uc = Ualpha_tmp - Ubeta_tmp;
@@ -2266,7 +1645,7 @@ template <typename CtlScalar = float> struct control_math
             Umax = Uc;
         else if (Uc < Umin)
             Umin = Uc;
-        Ucom = ((CtlScalar)((CtlScalar)(Umax + Umin) / 2.0));
+        Ucom = CtlScalar(CtlScalar(Umax + Umin) / 2.0);
         Tabc->dat[phase_A] = Ua - Ucom;
         Tabc->dat[phase_B] = Ub - Ucom;
         Tabc->dat[phase_C] = Uc - Ucom;
@@ -2283,21 +1662,18 @@ template <typename CtlScalar = float> struct control_math
         uint16_t N;
         ctrl_gt Uabc[3] = {0};
         Uabc[0] = ab0->dat[phase_beta];
-        Uabc[1] = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753)))) *
-                               (ab0->dat[phase_alpha]))) -
-                  ((CtlScalar)((CtlScalar)(ab0->dat[phase_beta]) / 2.0));
-        Uabc[2] = -((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753)))) *
-                                (ab0->dat[phase_alpha]))) -
-                  ((CtlScalar)((CtlScalar)(ab0->dat[phase_beta]) / 2.0));
+        Uabc[1] =
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.866025403784438646763723170753))) * (ab0->dat[phase_alpha])) -
+            CtlScalar(CtlScalar(ab0->dat[phase_beta]) / 2.0);
+        Uabc[2] =
+            -CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.866025403784438646763723170753))) * (ab0->dat[phase_alpha])) -
+            CtlScalar(CtlScalar(ab0->dat[phase_beta]) / 2.0);
         N = ((Uabc[0] > 0)) + ((Uabc[1] > 0) << 1) + ((Uabc[2] > 0) << 2);
-        X = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.732050807568877293527446341506)))) *
-                         (ab0->dat[phase_beta])));
-        Y = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.5)))) * (ab0->dat[phase_alpha]))) +
-            ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753)))) *
-                         (ab0->dat[phase_beta])));
-        Z = -((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.5)))) * (ab0->dat[phase_alpha]))) +
-            ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(0.866025403784438646763723170753)))) *
-                         (ab0->dat[phase_beta])));
+        X = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.732050807568877293527446341506))) * (ab0->dat[phase_beta]));
+        Y = CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.5))) * (ab0->dat[phase_alpha])) +
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.866025403784438646763723170753))) * (ab0->dat[phase_beta]));
+        Z = -CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(1.5))) * (ab0->dat[phase_alpha])) +
+            CtlScalar(CtlScalar((ctrl_gt)(CtlScalar(0.866025403784438646763723170753))) * (ab0->dat[phase_beta]));
         switch (N)
         {
         case 1:
@@ -2329,17 +1705,17 @@ template <typename CtlScalar = float> struct control_math
             T2 = 0;
             break;
         }
-        if ((T1 + T2) > ((ctrl_gt)((CtlScalar)(1.0))))
+        if ((T1 + T2) > CtlScalar(1.0))
         {
-            T1 = ((CtlScalar)((CtlScalar)(T1) / ((T1 + T2))));
-            T2 = ((ctrl_gt)((CtlScalar)(1.0))) - T1;
+            T1 = CtlScalar(CtlScalar(T1) / ((T1 + T2)));
+            T2 = CtlScalar(1.0) - T1;
         }
-        Ta = ((CtlScalar)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.0))) - T1 - T2) / 4.0));
-        Tb = Ta + ((CtlScalar)((CtlScalar)(T1) / 2.0));
-        Tc = Tb + ((CtlScalar)((CtlScalar)(T2) / 2.0));
-        Ta = -((CtlScalar)((CtlScalar)(Ta) * 2.0)) + ((ctrl_gt)((CtlScalar)(0.5)));
-        Tb = -((CtlScalar)((CtlScalar)(Tb) * 2.0)) + ((ctrl_gt)((CtlScalar)(0.5)));
-        Tc = -((CtlScalar)((CtlScalar)(Tc) * 2.0)) + ((ctrl_gt)((CtlScalar)(0.5)));
+        Ta = CtlScalar(CtlScalar(CtlScalar(1.0) - T1 - T2) / 4.0);
+        Tb = Ta + CtlScalar(CtlScalar(T1) / 2.0);
+        Tc = Tb + CtlScalar(CtlScalar(T2) / 2.0);
+        Ta = -CtlScalar(CtlScalar(Ta) * 2.0) + CtlScalar(0.5);
+        Tb = -CtlScalar(CtlScalar(Tb) * 2.0) + CtlScalar(0.5);
+        Tc = -CtlScalar(CtlScalar(Tc) * 2.0) + CtlScalar(0.5);
         switch (N)
         {
         case 1:
@@ -2373,7 +1749,7 @@ template <typename CtlScalar = float> struct control_math
             Tabc->dat[phase_C] = Ta;
             break;
         default:
-            ctl_vector3_clear(Tabc);
+            *Tabc = {};
             break;
         }
     }
@@ -2396,8 +1772,8 @@ template <typename CtlScalar = float> struct control_math
         ctrl_gt vmin;
         ctrl_gt vcom;
         ctl_ct_iclarke(ab0, &vabc);
-        vmax = ((ctrl_gt)((CtlScalar)(0.0f)));
-        vmin = ((ctrl_gt)((CtlScalar)(0.0f)));
+        vmax = CtlScalar(0.0f);
+        vmin = CtlScalar(0.0f);
         if (vabc.dat[phase_A] > vmax)
             vmax = vabc.dat[phase_A];
         if (vabc.dat[phase_A] < vmin)
@@ -2410,7 +1786,7 @@ template <typename CtlScalar = float> struct control_math
             vmax = vabc.dat[phase_C];
         if (vabc.dat[phase_C] < vmin)
             vmin = vabc.dat[phase_C];
-        vcom = ((CtlScalar)((CtlScalar)(vmax + vmin) / 2.0));
+        vcom = CtlScalar(CtlScalar(vmax + vmin) / 2.0);
         Tabcn->dat[phase_A] = vabc.dat[phase_A] - vcom;
         Tabcn->dat[phase_B] = vabc.dat[phase_B] - vcom;
         Tabcn->dat[phase_C] = vabc.dat[phase_C] - vcom;
@@ -2428,16 +1804,16 @@ template <typename CtlScalar = float> struct control_math
     static inline void ctl_ct_svpwm_3d_calc(const ctl_vector3_t* ab0, ctl_vector4_t* Tabcn)
     {
         ctl_ct_svpwm_3d(ab0, Tabcn);
-        Tabcn->dat[phase_A] += ((ctrl_gt)((CtlScalar)(0.5)));
-        Tabcn->dat[phase_B] += ((ctrl_gt)((CtlScalar)(0.5)));
-        Tabcn->dat[phase_C] += ((ctrl_gt)((CtlScalar)(0.5)));
-        Tabcn->dat[phase_N] += ((ctrl_gt)((CtlScalar)(0.5)));
+        Tabcn->dat[phase_A] += CtlScalar(0.5);
+        Tabcn->dat[phase_B] += CtlScalar(0.5);
+        Tabcn->dat[phase_C] += CtlScalar(0.5);
+        Tabcn->dat[phase_N] += CtlScalar(0.5);
     }
 
     /**
      * @brief Data structure for the memory view manager.
      */
-    typedef struct _tag_ctl_mem_view
+    struct ctl_mem_view_t
     {
         /**
          * @brief Pointer to the 1D continuous memory block.
@@ -2447,7 +1823,7 @@ template <typename CtlScalar = float> struct control_math
          * @brief Total maximum capacity of the buffer (number of elements).
          */
         uint32_t capacity;
-    } ctl_mem_view_t;
+    };
 
     /**
      * @brief Initializes the memory view manager.
@@ -2487,7 +1863,7 @@ template <typename CtlScalar = float> struct control_math
         {
             return obj->buffer[idx];
         }
-        return ((ctrl_gt)((CtlScalar)(0.0f)));
+        return CtlScalar(0.0f);
     }
 
     /**
@@ -2527,7 +1903,7 @@ template <typename CtlScalar = float> struct control_math
         {
             return obj->buffer[pos];
         }
-        return ((ctrl_gt)((CtlScalar)(0.0f)));
+        return CtlScalar(0.0f);
     }
 
     /**
@@ -2578,55 +1954,7 @@ template <typename CtlScalar = float> struct control_math
         {
             return obj->buffer[pos];
         }
-        return ((ctrl_gt)((CtlScalar)(0.0f)));
-    }
-
-    /**
-     * @brief Evaluate a sum using the CTL control-domain casts.
-     * @tparam R Arithmetic type of the right operand.
-     * @param[in] a Left operand in the control domain.
-     * @param[in] b Right operand.
-     * @return The sum cast back to the selected scalar.
-     */
-    template <class R> static constexpr CtlScalar scalar_add(CtlScalar a, R b)
-    {
-        return static_cast<CtlScalar>(a + b);
-    }
-
-    /**
-     * @brief Evaluate a difference using the CTL control-domain casts.
-     * @tparam R Arithmetic type of the right operand.
-     * @param[in] a Left operand in the control domain.
-     * @param[in] b Right operand.
-     * @return The difference cast back to the selected scalar.
-     */
-    template <class R> static constexpr CtlScalar scalar_sub(CtlScalar a, R b)
-    {
-        return static_cast<CtlScalar>(a - b);
-    }
-
-    /**
-     * @brief Evaluate a product using the CTL control-domain casts.
-     * @tparam R Arithmetic type of the right operand.
-     * @param[in] a Left operand in the control domain.
-     * @param[in] b Right operand.
-     * @return The product cast back to the selected scalar.
-     */
-    template <class R> static constexpr CtlScalar scalar_mul(CtlScalar a, R b)
-    {
-        return static_cast<CtlScalar>(a * b);
-    }
-
-    /**
-     * @brief Evaluate a quotient using the CTL control-domain casts.
-     * @tparam R Arithmetic type of the right operand.
-     * @param[in] a Left operand in the control domain.
-     * @param[in] b Right operand. Must be nonzero.
-     * @return The quotient cast back to the selected scalar.
-     */
-    template <class R> static constexpr CtlScalar scalar_div(CtlScalar a, R b)
-    {
-        return static_cast<CtlScalar>(a / b);
+        return CtlScalar(0.0f);
     }
 };
 } // namespace cctl::ctl_component

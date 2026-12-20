@@ -2,7 +2,7 @@
 /**
  * @file pwm_channel.hpp
  * @brief Provides modules for processing and scaling PWM channel outputs.
- * @details C++17 floating-point control API derived from ctl/component/interface/pwm_channel.h.
+ * @details C++17 control API derived from ctl/component/interface/pwm_channel.h.
  */
 // Implementation: ctl/component/interface/src/ctl_component_interface.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/interface/interface_base.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides modules for processing and scaling PWM channel outputs.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pwm_channel
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
     using ctl_vector3_t = typename control_math<CtlScalar>::ctl_vector3_t; ///< Shared type from control_math.
@@ -36,7 +36,7 @@ template <typename CtlScalar = float> struct pwm_channel
     /**
      * @brief Data structure for a single PWM channel.
      */
-    typedef struct _tag_pwm_channel
+    struct pwm_channel_t
     {
         /**
          * @brief INPUT: Raw duty cycle data from the control algorithm (per-unit).
@@ -54,78 +54,84 @@ template <typename CtlScalar = float> struct pwm_channel
          * @brief OUTPUT: The calculated raw compare value for the PWM timer.
          */
         pwm_gt value;
-    } pwm_channel_t;
 
-    /**
-     * @brief Calculates the PWM compare value from a per-unit input.
-     * @details The output is saturated between 0 and `full_scale`.
-     * Assumes the input `raw` is a unipolar value from 0.0 to 1.0.
-     * @param[in,out] pwm_obj Pointer to the PWM channel object.
-     * @param[in] raw Normalized duty command from 0 to 1 p.u.
-     * @return Compare register value in timer ticks.
-     */
-    static inline pwm_gt ctl_step_pwm_channel(pwm_channel_t* pwm_obj, ctrl_gt raw)
-    {
-        if (raw <= 0)
-            pwm_obj->raw.value = 0;
-        else
-            pwm_obj->raw.value = raw;
-        pwm_obj->value =
-            ((pwm_gt)((CtlScalar)(pwm_obj->raw.value) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-        pwm_obj->value = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value)),
-            ((CtlScalar)(pwm_obj->full_scale)),
-            ((CtlScalar)(0))));
-        return pwm_obj->value;
-    }
+        /**
+         * @brief Calculates the PWM compare value from a per-unit input.
+         * @details The output is saturated between 0 and `full_scale`.
+         * Assumes the input `raw` is a unipolar value from 0.0 to 1.0.
+         * @param[in] raw_arg Normalized duty command from 0 to 1 p.u.
+         * @return Compare register value in timer ticks.
+         */
+        pwm_gt step(ctrl_gt raw_arg)
+        {
+            if (raw_arg <= 0)
+                this->raw.value = {};
+            else
+                this->raw.value = raw_arg;
+            this->value = ((pwm_gt)(CtlScalar(this->raw.value) * CtlScalar(this->full_scale))) + this->phase;
+            this->value = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value),
+                CtlScalar(this->full_scale),
+                CtlScalar(0)));
+            return this->value;
+        }
 
-    /**
-     * @brief Calculates the PWM compare value with wrapping (modulo) behavior.
-     * @details Useful for applications requiring phase wrapping, like resolvers.
-     * @param[in,out] pwm_obj Pointer to the PWM channel object.
-     * @param[in] raw Normalized duty command from 0 to 1 p.u.
-     * @return The calculated PWM compare value, wrapped by `full_scale`.
-     */
-    static inline pwm_gt ctl_step_pwm_channel_warp(pwm_channel_t* pwm_obj, ctrl_gt raw)
-    {
-        pwm_obj->raw.value = raw;
-        pwm_obj->value =
-            ((pwm_gt)((CtlScalar)(pwm_obj->raw.value) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-        pwm_obj->value = pwm_obj->value % pwm_obj->full_scale;
-        return pwm_obj->value;
-    }
+        /**
+         * @brief Calculates the PWM compare value with wrapping (modulo) behavior.
+         * @details Useful for applications requiring phase wrapping, like resolvers.
+         * @param[in] raw_arg Normalized duty command from 0 to 1 p.u.
+         * @return The calculated PWM compare value, wrapped by `full_scale`.
+         */
+        pwm_gt step_warp(ctrl_gt raw_arg)
+        {
+            this->raw.value = raw_arg;
+            this->value = ((pwm_gt)(CtlScalar(this->raw.value) * CtlScalar(this->full_scale))) + this->phase;
+            this->value = this->value % this->full_scale;
+            return this->value;
+        }
 
-    /**
-     * @brief Calculates the inverted (complementary) PWM compare value.
-     * @details Output = full_scale - (raw * full_scale). Useful for complementary PWM pairs.
-     * @param[in,out] pwm_obj Pointer to the PWM channel object.
-     * @param[in] raw Normalized duty command from 0 to 1 p.u.
-     * @return The calculated inverted PWM compare value.
-     */
-    static inline pwm_gt ctl_step_pwm_channel_inv(pwm_channel_t* pwm_obj, ctrl_gt raw)
-    {
-        pwm_obj->raw.value = raw;
-        pwm_obj->value =
-            pwm_obj->full_scale - ((pwm_gt)((CtlScalar)(pwm_obj->raw.value) * (CtlScalar)(pwm_obj->full_scale)));
-        pwm_obj->value = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value)),
-            ((CtlScalar)(pwm_obj->full_scale)),
-            ((CtlScalar)(0))));
-        return pwm_obj->value;
-    }
+        /**
+         * @brief Calculates the inverted (complementary) PWM compare value.
+         * @details Output = full_scale - (raw * full_scale). Useful for complementary PWM pairs.
+         * @param[in] raw_arg Normalized duty command from 0 to 1 p.u.
+         * @return The calculated inverted PWM compare value.
+         */
+        pwm_gt step_inv(ctrl_gt raw_arg)
+        {
+            this->raw.value = raw_arg;
+            this->value = this->full_scale - ((pwm_gt)(CtlScalar(this->raw.value) * CtlScalar(this->full_scale)));
+            this->value = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value),
+                CtlScalar(this->full_scale),
+                CtlScalar(0)));
+            return this->value;
+        }
 
-    /**
-     * @brief Gets a pointer to the control port interface of the PWM channel.
-     * @param[in] pwm Pointer to the PWM channel object.
-     * @return Pointer to the `pwm_ift` control port.
-     */
-    static inline pwm_ift* ctl_get_pwm_channel_ctrl_port(pwm_channel_t* pwm)
-    {
-        return &pwm->raw;
-    }
+        /**
+         * @brief Gets a pointer to the control port interface of the PWM channel.
+         * @return Pointer to the `pwm_ift` control port.
+         */
+        pwm_ift* get_ctrl_port()
+        {
+            return &this->raw;
+        }
+
+        /**
+         * @brief Initialize the PWM channel.
+         * @param[in] phase_arg Phase offset added to the compare value in timer ticks.
+         * @param[in] full_scale_arg Positive timer period in ticks corresponding to 1 p.u. duty.
+         */
+        void init(pwm_gt phase_arg, pwm_gt full_scale_arg)
+        {
+            this->raw.value = {};
+            this->value = {};
+            this->full_scale = full_scale_arg;
+            this->phase = phase_arg;
+        }
+    };
 
     /**
      * @brief Data structure for a dual PWM channel.
      */
-    typedef struct _tag_pwm_dual_channel
+    struct pwm_dual_channel_t
     {
         /**
          * @brief INPUT: Raw duty cycle data for two channels (per-unit).
@@ -143,79 +149,90 @@ template <typename CtlScalar = float> struct pwm_channel
          * @brief OUTPUT: The calculated raw compare values for the two PWM channels.
          */
         pwm_gt value[2];
-    } pwm_dual_channel_t;
 
-    /**
-     * @brief Calculates the compare values for a dual PWM channel.
-     * @param[in,out] pwm_obj Pointer to the dual PWM channel object.
-     * @param[in] raw Pointer to a 2D vector containing the raw per-unit duty cycles.
-     */
-    static inline void ctl_step_pwm_dual_channel(pwm_dual_channel_t* pwm_obj, ctl_vector2_t* raw)
-    {
-        int i;
-        for (i = 0; i < 2; ++i)
+        /**
+         * @brief Calculates the compare values for a dual PWM channel.
+         * @param[in] raw_arg Pointer to a 2D vector containing the raw per-unit duty cycles.
+         */
+        void step(ctl_vector2_t* raw_arg)
         {
-            pwm_obj->raw.value.dat[i] = raw->dat[i];
-            pwm_obj->value[i] =
-                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-            pwm_obj->value[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value[i])),
-                    ((CtlScalar)(pwm_obj->full_scale)),
-                    ((CtlScalar)(0))));
+            int i;
+            for (i = 0; i < 2; ++i)
+            {
+                this->raw.value.dat[i] = raw_arg->dat[i];
+                this->value[i] =
+                    ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale))) + this->phase;
+                this->value[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value[i]),
+                    CtlScalar(this->full_scale),
+                    CtlScalar(0)));
+            }
         }
-    }
 
-    /**
-     * @brief Calculates the compare values for a dual PWM channel with wrapping behavior.
-     * @param[in,out] pwm_obj Pointer to the dual PWM channel object.
-     * @param[in] raw Pointer to a 2D vector containing the raw per-unit duty cycles.
-     */
-    static inline void ctl_step_pwm_dual_channel_warp(pwm_dual_channel_t* pwm_obj, ctl_vector2_t* raw)
-    {
-        int i;
-        for (i = 0; i < 2; ++i)
+        /**
+         * @brief Calculates the compare values for a dual PWM channel with wrapping behavior.
+         * @param[in] raw_arg Pointer to a 2D vector containing the raw per-unit duty cycles.
+         */
+        void step_warp(ctl_vector2_t* raw_arg)
         {
-            pwm_obj->raw.value.dat[i] = raw->dat[i];
-            pwm_obj->value[i] =
-                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-            pwm_obj->value[i] = pwm_obj->value[i] % pwm_obj->full_scale;
+            int i;
+            for (i = 0; i < 2; ++i)
+            {
+                this->raw.value.dat[i] = raw_arg->dat[i];
+                this->value[i] =
+                    ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale))) + this->phase;
+                this->value[i] = this->value[i] % this->full_scale;
+            }
         }
-    }
 
-    /**
-     * @brief Calculates the inverted compare values for a dual PWM channel.
-     * @param[in,out] pwm_obj Pointer to the dual PWM channel object.
-     * @param[in] raw Pointer to a 2D vector containing the raw per-unit duty cycles.
-     */
-    static inline void ctl_step_pwm_dual_channel_inv(pwm_dual_channel_t* pwm_obj, ctl_vector2_t* raw)
-    {
-        int i;
-        for (i = 0; i < 2; ++i)
+        /**
+         * @brief Calculates the inverted compare values for a dual PWM channel.
+         * @param[in] raw_arg Pointer to a 2D vector containing the raw per-unit duty cycles.
+         */
+        void step_inv(ctl_vector2_t* raw_arg)
         {
-            pwm_obj->raw.value.dat[i] = raw->dat[i];
-            pwm_obj->value[i] = pwm_obj->full_scale -
-                                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale)));
-            pwm_obj->value[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value[i])),
-                    ((CtlScalar)(pwm_obj->full_scale)),
-                    ((CtlScalar)(0))));
+            int i;
+            for (i = 0; i < 2; ++i)
+            {
+                this->raw.value.dat[i] = raw_arg->dat[i];
+                this->value[i] =
+                    this->full_scale - ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale)));
+                this->value[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value[i]),
+                    CtlScalar(this->full_scale),
+                    CtlScalar(0)));
+            }
         }
-    }
 
-    /**
-     * @brief Gets a pointer to the control port interface of the dual PWM channel.
-     * @param[in] pwm Pointer to the dual PWM channel object.
-     * @return Pointer to the `dual_pwm_ift` control port.
-     */
-    static inline dual_pwm_ift* ctl_get_dual_pwm_channel_ctrl_port(pwm_dual_channel_t* pwm)
-    {
-        return &pwm->raw;
-    }
+        /**
+         * @brief Gets a pointer to the control port interface of the dual PWM channel.
+         * @return Pointer to the `dual_pwm_ift` control port.
+         */
+        dual_pwm_ift* get_dual_pwm_channel_ctrl_port()
+        {
+            return &this->raw;
+        }
+
+        /**
+         * @brief Initialize the PWM dual channel.
+         * @param[in] phase_arg Phase offset added to the compare value in timer ticks.
+         * @param[in] full_scale_arg Positive timer period in ticks corresponding to 1 p.u. duty.
+         */
+        void init(pwm_gt phase_arg, pwm_gt full_scale_arg)
+        {
+            fast_gt i;
+            for (i = 0; i < 2; ++i)
+            {
+                this->raw.value.dat[i] = {};
+                this->value[i] = {};
+            }
+            this->full_scale = full_scale_arg;
+            this->phase = phase_arg;
+        }
+    };
 
     /**
      * @brief Data structure for a three-phase PWM channel.
      */
-    typedef struct _tag_pwm_tri_channel
+    struct pwm_tri_channel_t
     {
         /**
          * @brief INPUT: Raw duty cycle data for three channels (per-unit).
@@ -233,141 +250,102 @@ template <typename CtlScalar = float> struct pwm_channel
          * @brief OUTPUT: The calculated raw compare values for the three PWM channels.
          */
         pwm_gt value[3];
-    } pwm_tri_channel_t;
 
-    /**
-     * @brief Calculates the compare values for a three-phase PWM channel, without input raw.
-     * @param[in,out] pwm_obj PWM tri channel instance.
-     */
-    static inline void ctl_calc_pwm_tri_channel(pwm_tri_channel_t* pwm_obj)
-    {
-        int i;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Calculates the compare values for a three-phase PWM channel, without input raw.
+         */
+        void calc()
         {
-            pwm_obj->value[i] =
-                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-            pwm_obj->value[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value[i])),
-                    ((CtlScalar)(pwm_obj->full_scale)),
-                    ((CtlScalar)(0))));
+            int i;
+            for (i = 0; i < 3; ++i)
+            {
+                this->value[i] =
+                    ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale))) + this->phase;
+                this->value[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value[i]),
+                    CtlScalar(this->full_scale),
+                    CtlScalar(0)));
+            }
         }
-    }
 
-    /**
-     * @brief Calculates the compare values for a three-phase PWM channel.
-     * @param[in,out] pwm_obj Pointer to the triple PWM channel object.
-     * @param[in] raw Pointer to a 3D vector containing the raw per-unit duty cycles.
-     */
-    static inline void ctl_step_pwm_tri_channel(pwm_tri_channel_t* pwm_obj, ctl_vector3_t* raw)
-    {
-        int i;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Calculates the compare values for a three-phase PWM channel.
+         * @param[in] raw_arg Pointer to a 3D vector containing the raw per-unit duty cycles.
+         */
+        void step(ctl_vector3_t* raw_arg)
         {
-            pwm_obj->raw.value.dat[i] = raw->dat[i];
-            pwm_obj->value[i] =
-                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-            pwm_obj->value[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value[i])),
-                    ((CtlScalar)(pwm_obj->full_scale)),
-                    ((CtlScalar)(0))));
+            int i;
+            for (i = 0; i < 3; ++i)
+            {
+                this->raw.value.dat[i] = raw_arg->dat[i];
+                this->value[i] =
+                    ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale))) + this->phase;
+                this->value[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value[i]),
+                    CtlScalar(this->full_scale),
+                    CtlScalar(0)));
+            }
         }
-    }
 
-    /**
-     * @brief Calculates the compare values for a three-phase PWM channel with wrapping behavior.
-     * @param[in,out] pwm_obj Pointer to the triple PWM channel object.
-     * @param[in] raw Pointer to a 3D vector containing the raw per-unit duty cycles.
-     */
-    static inline void ctl_step_pwm_tri_channel_warp(pwm_tri_channel_t* pwm_obj, ctl_vector3_t* raw)
-    {
-        int i;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Calculates the compare values for a three-phase PWM channel with wrapping behavior.
+         * @param[in] raw_arg Pointer to a 3D vector containing the raw per-unit duty cycles.
+         */
+        void step_warp(ctl_vector3_t* raw_arg)
         {
-            pwm_obj->raw.value.dat[i] = raw->dat[i];
-            pwm_obj->value[i] =
-                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale))) + pwm_obj->phase;
-            pwm_obj->value[i] = pwm_obj->value[i] % pwm_obj->full_scale;
+            int i;
+            for (i = 0; i < 3; ++i)
+            {
+                this->raw.value.dat[i] = raw_arg->dat[i];
+                this->value[i] =
+                    ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale))) + this->phase;
+                this->value[i] = this->value[i] % this->full_scale;
+            }
         }
-    }
 
-    /**
-     * @brief Calculates the inverted compare values for a three-phase PWM channel.
-     * @param[in,out] pwm_obj Pointer to the triple PWM channel object.
-     * @param[in] raw Pointer to a 3D vector containing the raw per-unit duty cycles.
-     */
-    static inline void ctl_step_pwm_tri_channel_inv(pwm_tri_channel_t* pwm_obj, ctl_vector3_t* raw)
-    {
-        int i;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Calculates the inverted compare values for a three-phase PWM channel.
+         * @param[in] raw_arg Pointer to a 3D vector containing the raw per-unit duty cycles.
+         */
+        void step_inv(ctl_vector3_t* raw_arg)
         {
-            pwm_obj->raw.value.dat[i] = raw->dat[i];
-            pwm_obj->value[i] = pwm_obj->full_scale -
-                                ((pwm_gt)((CtlScalar)(pwm_obj->raw.value.dat[i]) * (CtlScalar)(pwm_obj->full_scale)));
-            pwm_obj->value[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->value[i])),
-                    ((CtlScalar)(pwm_obj->full_scale)),
-                    ((CtlScalar)(0))));
+            int i;
+            for (i = 0; i < 3; ++i)
+            {
+                this->raw.value.dat[i] = raw_arg->dat[i];
+                this->value[i] =
+                    this->full_scale - ((pwm_gt)(CtlScalar(this->raw.value.dat[i]) * CtlScalar(this->full_scale)));
+                this->value[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->value[i]),
+                    CtlScalar(this->full_scale),
+                    CtlScalar(0)));
+            }
         }
-    }
 
-    /**
-     * @brief Gets a pointer to the control port interface of the triple PWM channel.
-     * @param[in] pwm Pointer to the triple PWM channel object.
-     * @return Pointer to the `tri_pwm_ift` control port.
-     */
-    static inline tri_pwm_ift* ctl_get_tri_pwm_channel_ctrl_port(pwm_tri_channel_t* pwm)
-    {
-        return &pwm->raw;
-    }
-
-    /**
-     * @brief Initialize the PWM channel.
-     * @param[out] pwm_obj PWM channel instance.
-     * @param[in] phase Phase offset added to the compare value in timer ticks.
-     * @param[in] full_scale Positive timer period in ticks corresponding to 1 p.u. duty.
-     */
-    static inline void ctl_init_pwm_channel(pwm_channel_t* pwm_obj, pwm_gt phase, pwm_gt full_scale)
-    {
-        pwm_obj->raw.value = 0;
-        pwm_obj->value = 0;
-        pwm_obj->full_scale = full_scale;
-        pwm_obj->phase = phase;
-    }
-
-    /**
-     * @brief Initialize the PWM dual channel.
-     * @param[out] pwm_obj PWM dual channel instance.
-     * @param[in] phase Phase offset added to the compare value in timer ticks.
-     * @param[in] full_scale Positive timer period in ticks corresponding to 1 p.u. duty.
-     */
-    static inline void ctl_init_pwm_dual_channel(pwm_dual_channel_t* pwm_obj, pwm_gt phase, pwm_gt full_scale)
-    {
-        fast_gt i;
-        for (i = 0; i < 2; ++i)
+        /**
+         * @brief Gets a pointer to the control port interface of the triple PWM channel.
+         * @return Pointer to the `tri_pwm_ift` control port.
+         */
+        tri_pwm_ift* get_tri_pwm_channel_ctrl_port()
         {
-            pwm_obj->raw.value.dat[i] = 0;
-            pwm_obj->value[i] = 0;
+            return &this->raw;
         }
-        pwm_obj->full_scale = full_scale;
-        pwm_obj->phase = phase;
-    }
 
-    /**
-     * @brief Initialize the PWM tri channel.
-     * @param[out] pwm_obj PWM tri channel instance.
-     * @param[in] phase Phase offset added to the compare value in timer ticks.
-     * @param[in] full_scale Positive timer period in ticks corresponding to 1 p.u. duty.
-     */
-    static inline void ctl_init_pwm_tri_channel(pwm_tri_channel_t* pwm_obj, pwm_gt phase, pwm_gt full_scale)
-    {
-        int i;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Initialize the PWM tri channel.
+         * @param[in] phase_arg Phase offset added to the compare value in timer ticks.
+         * @param[in] full_scale_arg Positive timer period in ticks corresponding to 1 p.u. duty.
+         */
+        void init(pwm_gt phase_arg, pwm_gt full_scale_arg)
         {
-            pwm_obj->raw.value.dat[i] = 0;
-            pwm_obj->value[i] = 0;
+            int i;
+            for (i = 0; i < 3; ++i)
+            {
+                this->raw.value.dat[i] = {};
+                this->value[i] = {};
+            }
+            this->full_scale = full_scale_arg;
+            this->phase = phase_arg;
         }
-        pwm_obj->full_scale = full_scale;
-        pwm_obj->phase = phase;
-    }
+    };
+
+    using state = pwm_tri_channel_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

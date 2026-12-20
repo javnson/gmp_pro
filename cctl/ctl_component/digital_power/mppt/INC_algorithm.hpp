@@ -2,7 +2,7 @@
 /**
  * @file INC_algorithm.hpp
  * @brief Implements the Incremental Conductance (INC) MPPT algorithm.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/mppt/INC_algorithm.h.
+ * @details C++17 control API derived from ctl/component/digital_power/mppt/INC_algorithm.h.
  */
 // Implementation: ctl/component/digital_power/mppt/src/ctl_dp_mppt_inc.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/interface/interface_base.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Incremental Conductance (INC) MPPT algorithm.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct INC_algorithm
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift;         ///< Shared type from interface_base.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
@@ -45,7 +45,7 @@ template <typename CtlScalar = float> struct INC_algorithm
      *
      * Reference: https://ww2.mathworks.cn/discovery/mppt-algorithm.html
      */
-    typedef struct _tag_mppt_inc_algo
+    struct mppt_inc_algo_t
     {
         /**
          * @brief ADC interface for the panel voltage.
@@ -87,119 +87,112 @@ template <typename CtlScalar = float> struct INC_algorithm
          * @brief Master enable flag for the MPPT algorithm.
          */
         fast_gt flag_enable_mppt;
-    } mppt_inc_algo_t;
 
-    /**
-     * @brief Clears the internal states of the INC MPPT algorithm.
-     *
-     * @param[in,out] _mppt MPPT inc algo instance.
-     */
-    static inline void ctl_clear_mppt_inc_algo(mppt_inc_algo_t* _mppt)
-    {
-        _mppt->last_voltage = 0;
-        _mppt->last_current = 0;
-        _mppt->current_power = 0;
-    }
-
-    /**
-     * @brief Executes one step of the Incremental Conductance MPPT algorithm.
-     * @details This function should be called periodically. It calculates the incremental
-     * and instantaneous conductance to determine the direction of voltage change needed
-     * to track the maximum power point.
-     * @param[in,out] _mppt_obj Pointer to the MPPT algorithm instance.
-     * @return PV voltage command on the same base as the voltage feedback.
-     */
-    static inline ctrl_gt ctl_step_mppt_inc_algo(mppt_inc_algo_t* _mppt_obj)
-    {
-        ctrl_gt current_voltage = _mppt_obj->adc_u->value;
-        ctrl_gt current_current = _mppt_obj->adc_i->value;
-        if (_mppt_obj->flag_enable_mppt)
+        /**
+         * @brief Clears the internal states of the INC MPPT algorithm.
+         *
+         */
+        void clear()
         {
-            ctrl_gt delta_voltage = current_voltage - _mppt_obj->last_voltage;
-            ctrl_gt delta_current = current_current - _mppt_obj->last_current;
-            if (delta_voltage == 0)
-            {
-                if (delta_current > 0)
-                {
-                    _mppt_obj->v_ref += _mppt_obj->voltage_increment;
-                }
-                else if (delta_current < 0)
-                {
-                    _mppt_obj->v_ref -= _mppt_obj->voltage_increment;
-                }
-            }
-            else
-            {
-                ctrl_gt inc_cond =
-                    current_current + control_math<CtlScalar>::scalar_mul(
-                                          (control_math<CtlScalar>::scalar_div((delta_current), (delta_voltage))),
-                                          (current_voltage));
-                if (inc_cond > 0)
-                {
-                    _mppt_obj->v_ref += _mppt_obj->voltage_increment;
-                }
-                else if (inc_cond < 0)
-                {
-                    _mppt_obj->v_ref -= _mppt_obj->voltage_increment;
-                }
-            }
-            _mppt_obj->v_ref = control_math<CtlScalar>::saturation_static_inline((_mppt_obj->v_ref),
-                (_mppt_obj->max_voltage_limit),
-                (_mppt_obj->min_voltage_limit));
+            this->last_voltage = {};
+            this->last_current = {};
+            this->current_power = {};
         }
-        _mppt_obj->last_voltage = current_voltage;
-        _mppt_obj->last_current = current_current;
-        return _mppt_obj->v_ref;
-    }
 
-    /**
-     * @brief Enables the MPPT algorithm.
-     * @param[in,out] _mppt_obj Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_enable_mppt_inc_algo(mppt_inc_algo_t* _mppt_obj)
-    {
-        _mppt_obj->flag_enable_mppt = 1;
-    }
+        /**
+         * @brief Executes one step of the Incremental Conductance MPPT algorithm.
+         * @details This function should be called periodically. It calculates the incremental
+         * and instantaneous conductance to determine the direction of voltage change needed
+         * to track the maximum power point.
+         * @return PV voltage command on the same base as the voltage feedback.
+         */
+        ctrl_gt step()
+        {
+            ctrl_gt current_voltage = this->adc_u->value;
+            ctrl_gt current_current = this->adc_i->value;
+            if (this->flag_enable_mppt)
+            {
+                ctrl_gt delta_voltage = current_voltage - this->last_voltage;
+                ctrl_gt delta_current = current_current - this->last_current;
+                if (delta_voltage == 0)
+                {
+                    if (delta_current > 0)
+                    {
+                        this->v_ref += this->voltage_increment;
+                    }
+                    else if (delta_current < 0)
+                    {
+                        this->v_ref -= this->voltage_increment;
+                    }
+                }
+                else
+                {
+                    ctrl_gt inc_cond = current_current + ((CtlScalar(delta_current) / delta_voltage) * current_voltage);
+                    if (inc_cond > 0)
+                    {
+                        this->v_ref += this->voltage_increment;
+                    }
+                    else if (inc_cond < 0)
+                    {
+                        this->v_ref -= this->voltage_increment;
+                    }
+                }
+                this->v_ref = control_math<CtlScalar>::saturation_static_inline((this->v_ref),
+                    (this->max_voltage_limit),
+                    (this->min_voltage_limit));
+            }
+            this->last_voltage = current_voltage;
+            this->last_current = current_current;
+            return this->v_ref;
+        }
 
-    /**
-     * @brief Disables the MPPT algorithm.
-     * @param[in,out] _mppt_obj Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_disable_mppt_inc_algo(mppt_inc_algo_t* _mppt_obj)
-    {
-        _mppt_obj->flag_enable_mppt = 0;
-    }
+        /**
+         * @brief Enables the MPPT algorithm.
+         */
+        void enable()
+        {
+            this->flag_enable_mppt = 1;
+        }
 
-    /**
-     * @brief Initializes the Incremental Conductance MPPT algorithm module.
-     * @param[out] _mppt_obj Pointer to the MPPT algorithm instance.
-     * @param[in] u_in Pointer to the voltage ADC interface.
-     * @param[in] i_in Pointer to the current ADC interface.
-     * @param[in] voltage_0 Initial PV voltage reference in the measurement voltage base.
-     * @param[in] voltage_step Perturbation magnitude in the voltage measurement unit.
-     * @param[in] max_voltage Upper PV reference clamp in the voltage measurement unit.
-     * @param[in] min_voltage Lower PV reference clamp in the voltage measurement unit.
-     */
-    static inline void ctl_init_mppt_inc_algo(mppt_inc_algo_t* _mppt_obj,
-        adc_ift* u_in,
-        adc_ift* i_in,
-        parameter_gt voltage_0,
-        parameter_gt voltage_step,
-        parameter_gt max_voltage,
-        parameter_gt min_voltage)
-    {
-        _mppt_obj->adc_u = u_in;
-        _mppt_obj->adc_i = i_in;
-        _mppt_obj->v_ref = voltage_0;
-        _mppt_obj->voltage_increment = voltage_step;
-        _mppt_obj->max_voltage_limit = max_voltage;
-        _mppt_obj->min_voltage_limit = min_voltage;
-        _mppt_obj->last_voltage = 0;
-        _mppt_obj->last_current = 0;
-        _mppt_obj->current_power = 0;
-        _mppt_obj->flag_enable_mppt = 0;
-        ctl_clear_mppt_inc_algo(_mppt_obj);
-        ctl_disable_mppt_inc_algo(_mppt_obj);
-    }
+        /**
+         * @brief Disables the MPPT algorithm.
+         */
+        void disable()
+        {
+            this->flag_enable_mppt = {};
+        }
+
+        /**
+         * @brief Initializes the Incremental Conductance MPPT algorithm module.
+         * @param[in] u_in Pointer to the voltage ADC interface.
+         * @param[in] i_in Pointer to the current ADC interface.
+         * @param[in] voltage_0 Initial PV voltage reference in the measurement voltage base.
+         * @param[in] voltage_step Perturbation magnitude in the voltage measurement unit.
+         * @param[in] max_voltage Upper PV reference clamp in the voltage measurement unit.
+         * @param[in] min_voltage Lower PV reference clamp in the voltage measurement unit.
+         */
+        void init(adc_ift* u_in,
+            adc_ift* i_in,
+            parameter_gt voltage_0,
+            parameter_gt voltage_step,
+            parameter_gt max_voltage,
+            parameter_gt min_voltage)
+        {
+            this->adc_u = u_in;
+            this->adc_i = i_in;
+            this->v_ref = voltage_0;
+            this->voltage_increment = voltage_step;
+            this->max_voltage_limit = max_voltage;
+            this->min_voltage_limit = min_voltage;
+            this->last_voltage = {};
+            this->last_current = {};
+            this->current_power = {};
+            this->flag_enable_mppt = {};
+            this->clear();
+            this->disable();
+        }
+    };
+
+    using state = mppt_inc_algo_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

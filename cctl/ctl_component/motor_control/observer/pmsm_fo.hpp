@@ -2,7 +2,7 @@
 /**
  * @file pmsm_fo.hpp
  * @brief Implements the State-Feedback Flux Observer (FO) for PMSM.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/pmsm_fo.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/pmsm_fo.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_pmsm_fo.c
 #pragma once
@@ -14,6 +14,7 @@
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
 #include <cctl/ctl_component/motor_control/observer/ato_pll.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -21,12 +22,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the State-Feedback Flux Observer (FO) for PMSM.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_fo
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_ato_pll_t = typename ato_pll<CtlScalar>::ctl_ato_pll_t; ///< Shared type from ato_pll.
     using ctl_consultant_pmsm_t =
@@ -48,7 +48,7 @@ template <typename CtlScalar = float> struct pmsm_fo
      * @details Used when supplying bare physical parameters directly rather than
      * using the high-level Consultant objects.
      */
-    typedef struct _tag_pmsm_fo_init_t
+    struct ctl_pmsm_fo_init_t
     {
         /**
          * @brief Stator phase resistance (Ohm).
@@ -102,14 +102,14 @@ template <typename CtlScalar = float> struct pmsm_fo
          * @brief Anti-windup saturation limit for estimated Back-EMF (PU).
          */
         parameter_gt e_max_limit_pu;
-    } ctl_pmsm_fo_init_t;
+    };
 
     /**
      * @brief Main state structure for the PMSM FO controller.
      * @details Encapsulates all state variables, PID trackers, pre-calculated constants,
      * scale factors, and safety mechanisms required for the observer.
      */
-    typedef struct _tag_pmsm_fo_t
+    struct ctl_pmsm_fo_t
     {
         /**
          * @brief Standard position interface providing estimated electrical angle.
@@ -175,213 +175,182 @@ template <typename CtlScalar = float> struct pmsm_fo
          * @brief Status flag: 1 if tracking is stable, 0 if observer has diverged.
          */
         fast_gt flag_observer_locked;
-    } ctl_pmsm_fo_t;
 
-    /**
-     * @brief Safely clears all history states, integrators, and health flags.
-     * @details Does not alter the enable/disable state. Ensures a bumpless restart
-     * when switching from closed-loop sensor mode to sensorless mode.
-     * @param[in,out] fo Pointer to the FO instance.
-     */
-    static inline void ctl_clear_pmsm_fo(ctl_pmsm_fo_t* fo)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->i_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->e_est);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_emf[0]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_emf[1]);
-        ato_pll<CtlScalar>::ctl_clear_ato_pll(&fo->ato_pll);
-        fo->diverge_cnt = 0;
-        fo->flag_observer_locked = 0;
-        fo->pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Enables the FO execution.
-     * @param[in,out] fo Pointer to the FO instance.
-     */
-    static inline void ctl_enable_pmsm_fo(ctl_pmsm_fo_t* fo)
-    {
-        fo->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disables the FO execution.
-     * @param[in,out] fo Pointer to the FO instance.
-     */
-    static inline void ctl_disable_pmsm_fo(ctl_pmsm_fo_t* fo)
-    {
-        fo->flag_enable = 0;
-    }
-
-    /**
-     * @brief Executes one high-frequency step of the State-Feedback Flux Observer.
-     * @details Solves the physics-accurate difference equations, applies the PI
-     * state-feedback tracking law to estimate Back-EMF, assesses tracking health,
-     * and updates the Angle Tracking Observer (ATO).
-     * @param[in,out] fo Pointer to the FO instance.
-     * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
-     * @param[in] v_beta Applied beta-axis stator voltage (PU).
-     * @param[in] i_alpha Measured alpha-axis stator current (PU).
-     * @param[in] i_beta Measured beta-axis stator current (PU).
-     */
-    static inline void ctl_step_pmsm_fo(ctl_pmsm_fo_t* fo,
-        ctrl_gt v_alpha,
-        ctrl_gt v_beta,
-        ctrl_gt i_alpha,
-        ctrl_gt i_beta)
-    {
-        if (!fo->flag_enable)
-            return;
-        ctrl_gt wr_tick = control_math<CtlScalar>::scalar_mul((fo->ato_pll.elec_speed_pu), (fo->sf_w_to_rad_tick));
-        ctrl_gt cross_term = control_math<CtlScalar>::scalar_mul((wr_tick), (fo->k3));
-        ctrl_gt delta_i_alpha = control_math<CtlScalar>::scalar_mul((fo->k1), (v_alpha - fo->e_est.dat[0])) -
-                                control_math<CtlScalar>::scalar_mul((fo->k2), (fo->i_est.dat[0])) -
-                                control_math<CtlScalar>::scalar_mul((cross_term), (fo->i_est.dat[1]));
-        ctrl_gt delta_i_beta = control_math<CtlScalar>::scalar_mul((fo->k1), (v_beta - fo->e_est.dat[1])) -
-                               control_math<CtlScalar>::scalar_mul((fo->k2), (fo->i_est.dat[1])) +
-                               control_math<CtlScalar>::scalar_mul((cross_term), (fo->i_est.dat[0]));
-        fo->i_est.dat[0] += delta_i_alpha;
-        fo->i_est.dat[1] += delta_i_beta;
-        ctrl_gt err_alpha = fo->i_est.dat[0] - i_alpha;
-        ctrl_gt err_beta = fo->i_est.dat[1] - i_beta;
-        fo->e_est.dat[0] = continuous_pid<CtlScalar>::ctl_step_pid_par(&fo->pi_emf[0], err_alpha);
-        fo->e_est.dat[1] = continuous_pid<CtlScalar>::ctl_step_pid_par(&fo->pi_emf[1], err_beta);
-        ctrl_gt abs_err_alpha = (err_alpha > ((ctrl_gt)((CtlScalar)(0.0)))) ? err_alpha : -err_alpha;
-        ctrl_gt abs_err_beta = (err_beta > ((ctrl_gt)((CtlScalar)(0.0)))) ? err_beta : -err_beta;
-        if ((abs_err_alpha > fo->current_err_limit) || (abs_err_beta > fo->current_err_limit))
+        /**
+         * @brief Safely clears all history states, integrators, and health flags.
+         * @details Does not alter the enable/disable state. Ensures a bumpless restart
+         * when switching from closed-loop sensor mode to sensorless mode.
+         */
+        void clear()
         {
-            if (fo->diverge_cnt < fo->diverge_limit)
-            {
-                fo->diverge_cnt++;
-            }
-            if (fo->diverge_cnt >= fo->diverge_limit)
-            {
-                fo->flag_observer_locked = 0;
-            }
+            this->i_est = {};
+            this->e_est = {};
+            this->pi_emf[0].clear();
+            this->pi_emf[1].clear();
+            this->ato_pll.clear();
+            this->diverge_cnt = {};
+            this->flag_observer_locked = {};
+            this->pos_out.elec_position = CtlScalar(0.0);
+            this->spd_out.speed = CtlScalar(0.0);
         }
-        else
+
+        /**
+         * @brief Enables the FO execution.
+         */
+        void enable()
         {
-            if (fo->diverge_cnt > 0)
-            {
-                fo->diverge_cnt--;
-            }
-            if (fo->diverge_cnt == 0)
-            {
-                fo->flag_observer_locked = 1;
-            }
+            this->flag_enable = 1;
         }
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(fo->ato_pll.elec_angle_pu, &fo->phasor);
-        ctrl_gt e_err_voltage = -control_math<CtlScalar>::scalar_mul((fo->e_est.dat[0]),
-                                    (fo->phasor.dat[control_math<CtlScalar>::phasor_cos])) -
-                                control_math<CtlScalar>::scalar_mul((fo->e_est.dat[1]),
-                                    (fo->phasor.dat[control_math<CtlScalar>::phasor_sin]));
-        ctrl_gt e_mag_sq = control_math<CtlScalar>::scalar_mul((fo->e_est.dat[0]), (fo->e_est.dat[0])) +
-                           control_math<CtlScalar>::scalar_mul((fo->e_est.dat[1]), (fo->e_est.dat[1]));
-        ctrl_gt e_mag = std::sqrt((e_mag_sq));
-        if (e_mag > ((ctrl_gt)((CtlScalar)(0.01f))))
-            e_err_voltage =
-                control_math<CtlScalar>::scalar_mul((control_math<CtlScalar>::scalar_div((e_err_voltage), (e_mag))),
-                    (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))));
-        else
-            e_err_voltage = ((ctrl_gt)((CtlScalar)(0.0)));
-        ato_pll<CtlScalar>::ctl_step_ato_pll(&fo->ato_pll, e_err_voltage);
-        fo->pos_out.elec_position = fo->ato_pll.elec_angle_pu;
-        fo->spd_out.speed = fo->ato_pll.elec_speed_pu;
-    }
 
-    /**
-     * @brief Core initialization function using the bare physical parameters.
-     * @param[out] fo Pointer to the FO instance to be initialized.
-     * @param[in] init Pointer to the raw initialization structure.
-     */
-    static inline void ctl_init_pmsm_fo(ctl_pmsm_fo_t* fo, const ctl_pmsm_fo_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
-        parameter_gt Ts = 1.0f / fs_safe;
-        parameter_gt k1 = (Ts * init->V_base) / (init->Ld * init->I_base);
-        parameter_gt k2 = (init->Rs * Ts) / init->Ld;
-        parameter_gt k3 = (init->Ld - init->Lq) / init->Ld;
-        fo->k1 = ((ctrl_gt)((CtlScalar)(k1)));
-        fo->k2 = ((ctrl_gt)((CtlScalar)(k2)));
-        fo->k3 = ((ctrl_gt)((CtlScalar)(k3)));
-        fo->sf_w_to_rad_tick = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->W_base * Ts))));
-        parameter_gt e_limit = (init->e_max_limit_pu > 1e-4f) ? init->e_max_limit_pu : 1.5f;
-        continuous_pid<CtlScalar>::ctl_init_pid(&fo->pi_emf[0],
-            init->kp_fo_pu,
-            init->ki_fo_pu,
-            ((parameter_gt)(0.0)),
-            fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&fo->pi_emf[0],
-            ((ctrl_gt)((CtlScalar)(e_limit))),
-            ((ctrl_gt)((CtlScalar)(-e_limit))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&fo->pi_emf[0],
-            ((ctrl_gt)((CtlScalar)(e_limit))),
-            ((ctrl_gt)((CtlScalar)(-e_limit))));
-        continuous_pid<CtlScalar>::ctl_init_pid(&fo->pi_emf[1],
-            init->kp_fo_pu,
-            init->ki_fo_pu,
-            ((parameter_gt)(0.0)),
-            fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&fo->pi_emf[1],
-            ((ctrl_gt)((CtlScalar)(e_limit))),
-            ((ctrl_gt)((CtlScalar)(-e_limit))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&fo->pi_emf[1],
-            ((ctrl_gt)((CtlScalar)(e_limit))),
-            ((ctrl_gt)((CtlScalar)(-e_limit))));
-        ato_pll<CtlScalar>::ctl_init_ato_pll(&fo->ato_pll, init->ato_bw_hz, 1.0f, init->W_base, fs_safe, 1.5f, -1.5f);
-        parameter_gt err_lim = (init->current_err_limit_pu > 1e-3f) ? init->current_err_limit_pu : 0.3f;
-        fo->current_err_limit = ((ctrl_gt)((CtlScalar)(err_lim)));
-        fo->diverge_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
-        if (fo->diverge_limit < 1)
-            fo->diverge_limit = 1;
-        ctl_clear_pmsm_fo(fo);
-        ctl_disable_pmsm_fo(fo);
-    }
+        /**
+         * @brief Disables the FO execution.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
 
-    /**
-     * @brief Advanced initialization function utilizing the Consultant models.
-     * @details Automatically calculates the optimal state-feedback PI gains based on
-     * the target observer bandwidth using Luenberger pole placement, eliminating
-     * complex manual tuning.
-     * @param[out] fo Pointer to the FO instance.
-     * @param[in] motor Pointer to the PMSM physical model consultant.
-     * @param[in] pu Pointer to the Per-Unit base model consultant.
-     * @param[in] fs Controller execution frequency (Hz).
-     * @param[in] obs_bw_hz Target tracking bandwidth for the State-Feedback observer (Hz).
-     * @param[in] ato_bw_hz Target tracking bandwidth for the ATO/PLL (Hz).
-     * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
-     */
-    static inline void ctl_init_pmsm_fo_consultant(ctl_pmsm_fo_t* fo,
-        const ctl_consultant_pmsm_t* motor,
-        const ctl_consultant_pu_pmsm_t* pu,
-        parameter_gt fs,
-        parameter_gt obs_bw_hz,
-        parameter_gt ato_bw_hz,
-        parameter_gt fault_time_ms)
-    {
-        ctl_pmsm_fo_init_t bare_init;
-        bare_init.Rs = motor->Rs;
-        bare_init.Ld = motor->Ld;
-        bare_init.Lq = motor->Lq;
-        bare_init.V_base = pu->V_base;
-        bare_init.I_base = pu->I_base;
-        bare_init.W_base = pu->W_base;
-        bare_init.fs = fs;
-        bare_init.ato_bw_hz = ato_bw_hz;
-        bare_init.fault_time_ms = fault_time_ms;
-        parameter_gt wo = ((parameter_gt)(6.283185307179586476925286766559)) * obs_bw_hz;
-        parameter_gt zeta = 1.0f;
-        parameter_gt kp_phy = (2.0f * zeta * wo * motor->Ld) - motor->Rs;
-        if (kp_phy < 0.0f)
-            kp_phy = 0.0f;
-        parameter_gt ki_phy = wo * wo * motor->Ld;
-        parameter_gt scale_p = pu->I_base / pu->V_base;
-        bare_init.kp_fo_pu = kp_phy * scale_p;
-        bare_init.ki_fo_pu = ki_phy * scale_p;
-        bare_init.e_max_limit_pu = 1.5f;
-        bare_init.current_err_limit_pu = 0.3f;
-        ctl_init_pmsm_fo(fo, &bare_init);
-    }
+        /**
+         * @brief Executes one high-frequency step of the State-Feedback Flux Observer.
+         * @details Solves the physics-accurate difference equations, applies the PI
+         * state-feedback tracking law to estimate Back-EMF, assesses tracking health,
+         * and updates the Angle Tracking Observer (ATO).
+         * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
+         * @param[in] v_beta Applied beta-axis stator voltage (PU).
+         * @param[in] i_alpha Measured alpha-axis stator current (PU).
+         * @param[in] i_beta Measured beta-axis stator current (PU).
+         */
+        void step(ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_alpha, ctrl_gt i_beta)
+        {
+            if (!this->flag_enable)
+                return;
+            ctrl_gt wr_tick = (this->ato_pll.elec_speed_pu * this->sf_w_to_rad_tick);
+            ctrl_gt cross_term = (wr_tick * this->k3);
+            ctrl_gt delta_i_alpha = (this->k1 * (v_alpha - this->e_est.dat[0])) - (this->k2 * this->i_est.dat[0]) -
+                                    (cross_term * this->i_est.dat[1]);
+            ctrl_gt delta_i_beta = (this->k1 * (v_beta - this->e_est.dat[1])) - (this->k2 * this->i_est.dat[1]) +
+                                   (cross_term * this->i_est.dat[0]);
+            this->i_est.dat[0] += delta_i_alpha;
+            this->i_est.dat[1] += delta_i_beta;
+            ctrl_gt err_alpha = this->i_est.dat[0] - i_alpha;
+            ctrl_gt err_beta = this->i_est.dat[1] - i_beta;
+            this->e_est.dat[0] = this->pi_emf[0].step_par(err_alpha);
+            this->e_est.dat[1] = this->pi_emf[1].step_par(err_beta);
+            ctrl_gt abs_err_alpha = (err_alpha > CtlScalar(0.0)) ? err_alpha : -err_alpha;
+            ctrl_gt abs_err_beta = (err_beta > CtlScalar(0.0)) ? err_beta : -err_beta;
+            if ((abs_err_alpha > this->current_err_limit) || (abs_err_beta > this->current_err_limit))
+            {
+                if (this->diverge_cnt < this->diverge_limit)
+                {
+                    this->diverge_cnt++;
+                }
+                if (this->diverge_cnt >= this->diverge_limit)
+                {
+                    this->flag_observer_locked = {};
+                }
+            }
+            else
+            {
+                if (this->diverge_cnt > 0)
+                {
+                    this->diverge_cnt--;
+                }
+                if (this->diverge_cnt == 0)
+                {
+                    this->flag_observer_locked = 1;
+                }
+            }
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->ato_pll.elec_angle_pu, &this->phasor);
+            ctrl_gt e_err_voltage = -(this->e_est.dat[0] * this->phasor.dat[control_math<CtlScalar>::phasor_cos]) -
+                                    (this->e_est.dat[1] * this->phasor.dat[control_math<CtlScalar>::phasor_sin]);
+            ctrl_gt e_mag_sq = (this->e_est.dat[0] * this->e_est.dat[0]) + (this->e_est.dat[1] * this->e_est.dat[1]);
+            ctrl_gt e_mag = std::sqrt((e_mag_sq));
+            if (e_mag > CtlScalar(0.01f))
+                e_err_voltage =
+                    ((CtlScalar(e_err_voltage) / e_mag) * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373)));
+            else
+                e_err_voltage = CtlScalar(0.0);
+            this->ato_pll.step(e_err_voltage);
+            this->pos_out.elec_position = this->ato_pll.elec_angle_pu;
+            this->spd_out.speed = this->ato_pll.elec_speed_pu;
+        }
+
+        /**
+         * @brief Core initialization function using the bare physical parameters.
+         * @param[in] init Pointer to the raw initialization structure.
+         */
+        void init(const ctl_pmsm_fo_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+            parameter_gt Ts = 1.0f / fs_safe;
+            parameter_gt k1_local = (Ts * init->V_base) / (init->Ld * init->I_base);
+            parameter_gt k2_local = (init->Rs * Ts) / init->Ld;
+            parameter_gt k3_local = (init->Ld - init->Lq) / init->Ld;
+            this->k1 = CtlScalar(k1_local);
+            this->k2 = CtlScalar(k2_local);
+            this->k3 = CtlScalar(k3_local);
+            this->sf_w_to_rad_tick = ((ctrl_gt)(CtlScalar((parameter_gt)(init->W_base * Ts))));
+            parameter_gt e_limit = (init->e_max_limit_pu > 1e-4f) ? init->e_max_limit_pu : 1.5f;
+            this->pi_emf[0].init(init->kp_fo_pu, init->ki_fo_pu, (parameter_gt)(0.0), fs_safe);
+            this->pi_emf[0].set_limit((ctrl_gt)(CtlScalar(e_limit)), (ctrl_gt)(CtlScalar(-e_limit)));
+            this->pi_emf[0].set_int_limit((ctrl_gt)(CtlScalar(e_limit)), (ctrl_gt)(CtlScalar(-e_limit)));
+            this->pi_emf[1].init(init->kp_fo_pu, init->ki_fo_pu, (parameter_gt)(0.0), fs_safe);
+            this->pi_emf[1].set_limit((ctrl_gt)(CtlScalar(e_limit)), (ctrl_gt)(CtlScalar(-e_limit)));
+            this->pi_emf[1].set_int_limit((ctrl_gt)(CtlScalar(e_limit)), (ctrl_gt)(CtlScalar(-e_limit)));
+            this->ato_pll.init(init->ato_bw_hz, 1.0f, init->W_base, fs_safe, 1.5f, -1.5f);
+            parameter_gt err_lim = (init->current_err_limit_pu > 1e-3f) ? init->current_err_limit_pu : 0.3f;
+            this->current_err_limit = CtlScalar(err_lim);
+            this->diverge_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+            if (this->diverge_limit < 1)
+                this->diverge_limit = 1;
+            this->clear();
+            this->disable();
+        }
+
+        /**
+         * @brief Advanced initialization function utilizing the Consultant models.
+         * @details Automatically calculates the optimal state-feedback PI gains based on
+         * the target observer bandwidth using Luenberger pole placement, eliminating
+         * complex manual tuning.
+         * @param[in] motor Pointer to the PMSM physical model consultant.
+         * @param[in] pu Pointer to the Per-Unit base model consultant.
+         * @param[in] fs Controller execution frequency (Hz).
+         * @param[in] obs_bw_hz Target tracking bandwidth for the State-Feedback observer (Hz).
+         * @param[in] ato_bw_hz Target tracking bandwidth for the ATO/PLL (Hz).
+         * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
+         */
+        void init_consultant(const ctl_consultant_pmsm_t* motor,
+            const ctl_consultant_pu_pmsm_t* pu,
+            parameter_gt fs,
+            parameter_gt obs_bw_hz,
+            parameter_gt ato_bw_hz,
+            parameter_gt fault_time_ms)
+        {
+            ctl_pmsm_fo_init_t bare_init;
+            bare_init.Rs = motor->Rs;
+            bare_init.Ld = motor->Ld;
+            bare_init.Lq = motor->Lq;
+            bare_init.V_base = pu->V_base;
+            bare_init.I_base = pu->I_base;
+            bare_init.W_base = pu->W_base;
+            bare_init.fs = fs;
+            bare_init.ato_bw_hz = ato_bw_hz;
+            bare_init.fault_time_ms = fault_time_ms;
+            parameter_gt wo = CtlScalar(6.283185307179586476925286766559) * obs_bw_hz;
+            parameter_gt zeta = 1.0f;
+            parameter_gt kp_phy = (2.0f * zeta * wo * motor->Ld) - motor->Rs;
+            if (kp_phy < 0.0f)
+                kp_phy = 0.0f;
+            parameter_gt ki_phy = wo * wo * motor->Ld;
+            parameter_gt scale_p = pu->I_base / pu->V_base;
+            bare_init.kp_fo_pu = kp_phy * scale_p;
+            bare_init.ki_fo_pu = ki_phy * scale_p;
+            bare_init.e_max_limit_pu = 1.5f;
+            bare_init.current_err_limit_pu = 0.3f;
+            this->init(&bare_init);
+        }
+    };
+
+    using state = ctl_pmsm_fo_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

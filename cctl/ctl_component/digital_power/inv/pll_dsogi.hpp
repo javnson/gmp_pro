@@ -2,7 +2,7 @@
 /**
  * @file pll_dsogi.hpp
  * @brief Dual SOGI positive-sequence voltage extraction and SRF-PLL tracking.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/pll_dsogi.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/pll_dsogi.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_pll_dsogi.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/inv/pll_srf.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_sogi.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Dual SOGI positive-sequence voltage extraction and SRF-PLL tracking.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pll_dsogi
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
     using discrete_sogi_t = typename discrete_sogi<CtlScalar>::discrete_sogi_t; ///< Shared type from discrete_sogi.
@@ -37,7 +37,7 @@ template <typename CtlScalar = float> struct pll_dsogi
      * and an SRF-PLL to perform robust grid synchronization under distorted or
      * unbalanced grid conditions.
      */
-    typedef struct _tag_dsogi_pll
+    struct dsogi_pll_t
     {
         /**
          * @brief SOGI filter for the Alpha axis.
@@ -55,68 +55,64 @@ template <typename CtlScalar = float> struct pll_dsogi
          * @brief Positive-sequence stationary voltage in p.u.
          */
         vector2_gt v_pos_seq;
-    } dsogi_pll_t;
 
-    /**
-     * @brief Reset the SOGI filters and the positive-sequence PLL.
-     * @param[in,out] dsogi SOGI and downstream PLL state for one terminal.
-     */
-    static inline void ctl_clear_dsogi_pll(dsogi_pll_t* dsogi)
-    {
-        discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&dsogi->sogi_alpha);
-        discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&dsogi->sogi_beta);
-        pll_srf<CtlScalar>::ctl_clear_pll_3ph(&dsogi->srf_pll);
-        control_math<CtlScalar>::ctl_vector2_clear(&dsogi->v_pos_seq);
-    }
+        /**
+         * @brief Reset the SOGI filters and the positive-sequence PLL.
+         */
+        void clear()
+        {
+            this->sogi_alpha.clear();
+            this->sogi_beta.clear();
+            this->srf_pll.clear_pll_3ph();
+            this->v_pos_seq = {};
+        }
 
-    /**
-     * @brief Extract positive-sequence voltage and step the SRF-PLL once at f_ctrl.
-     * @details Feed simultaneous stationary voltage samples. The downstream SRF-PLL returns its angle after the
-     * frequency increment.
-     * @param[in,out] dsogi SOGI and downstream PLL state for one terminal.
-     * @param[in] alpha Stationary alpha-axis voltage in p.u.
-     * @param[in] beta Stationary beta-axis voltage in p.u.
-     * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
-     */
-    static inline ctrl_gt ctl_step_dsogi_pll(dsogi_pll_t* dsogi, ctrl_gt alpha, ctrl_gt beta)
-    {
-        ctrl_gt v_alpha_p, v_alpha_q;
-        ctrl_gt v_beta_p, v_beta_q;
-        discrete_sogi<CtlScalar>::ctl_step_discrete_sogi(&dsogi->sogi_alpha, alpha);
-        discrete_sogi<CtlScalar>::ctl_step_discrete_sogi(&dsogi->sogi_beta, beta);
-        v_alpha_p = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_ds(&dsogi->sogi_alpha);
-        v_alpha_q = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_qs(&dsogi->sogi_alpha);
-        v_beta_p = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_ds(&dsogi->sogi_beta);
-        v_beta_q = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_qs(&dsogi->sogi_beta);
-        dsogi->v_pos_seq.dat[control_math<CtlScalar>::phase_alpha] =
-            ((CtlScalar)((CtlScalar)(v_alpha_p - v_beta_q) / 2.0));
-        dsogi->v_pos_seq.dat[control_math<CtlScalar>::phase_beta] =
-            ((CtlScalar)((CtlScalar)(v_alpha_q + v_beta_p) / 2.0));
-        return pll_srf<CtlScalar>::ctl_step_pll_3ph(&dsogi->srf_pll,
-            dsogi->v_pos_seq.dat[control_math<CtlScalar>::phase_alpha],
-            dsogi->v_pos_seq.dat[control_math<CtlScalar>::phase_beta]);
-    }
+        /**
+         * @brief Extract positive-sequence voltage and step the SRF-PLL once at f_ctrl.
+         * @details Feed simultaneous stationary voltage samples. The downstream SRF-PLL returns its angle after the
+         * frequency increment.
+         * @param[in] alpha Stationary alpha-axis voltage in p.u.
+         * @param[in] beta Stationary beta-axis voltage in p.u.
+         * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
+         */
+        ctrl_gt step(ctrl_gt alpha, ctrl_gt beta)
+        {
+            ctrl_gt v_alpha_p, v_alpha_q;
+            ctrl_gt v_beta_p, v_beta_q;
+            this->sogi_alpha.step(alpha);
+            this->sogi_beta.step(beta);
+            v_alpha_p = this->sogi_alpha.get_ds();
+            v_alpha_q = this->sogi_alpha.get_qs();
+            v_beta_p = this->sogi_beta.get_ds();
+            v_beta_q = this->sogi_beta.get_qs();
+            this->v_pos_seq.dat[control_math<CtlScalar>::phase_alpha] =
+                CtlScalar(CtlScalar(v_alpha_p - v_beta_q) / 2.0);
+            this->v_pos_seq.dat[control_math<CtlScalar>::phase_beta] = CtlScalar(CtlScalar(v_alpha_q + v_beta_p) / 2.0);
+            return this->srf_pll.step_pll_3ph(this->v_pos_seq.dat[control_math<CtlScalar>::phase_alpha],
+                this->v_pos_seq.dat[control_math<CtlScalar>::phase_beta]);
+        }
 
-    /**
-     * @brief Initialize the two stationary-frame SOGIs and the downstream SRF-PLL.
-     * @param[in,out] dsogi SOGI and downstream PLL state for one terminal.
-     * @param[in] f_base Nominal electrical frequency in Hz.
-     * @param[in] f_ctrl Positive PLL execution rate in Hz.
-     * @param[in] v_mag Expected positive-sequence voltage magnitude in p.u.
-     * @param[in] bw_pll Target PLL bandwidth in Hz.
-     * @param[in] k_sogi Dimensionless SOGI damping gain.
-     */
-    static inline void ctl_init_dsogi_pll(dsogi_pll_t* dsogi,
-        parameter_gt f_base,
-        parameter_gt f_ctrl,
-        parameter_gt v_mag,
-        parameter_gt bw_pll,
-        parameter_gt k_sogi)
-    {
-        discrete_sogi<CtlScalar>::ctl_init_discrete_sogi(&dsogi->sogi_alpha, k_sogi, f_base, f_ctrl);
-        discrete_sogi<CtlScalar>::ctl_init_discrete_sogi(&dsogi->sogi_beta, k_sogi, f_base, f_ctrl);
-        pll_srf<CtlScalar>::ctl_init_srf_pll_auto_tune(&dsogi->srf_pll, f_base, f_ctrl, v_mag, bw_pll, 0.707f);
-        control_math<CtlScalar>::ctl_vector2_clear(&dsogi->v_pos_seq);
-    }
+        /**
+         * @brief Initialize the two stationary-frame SOGIs and the downstream SRF-PLL.
+         * @param[in] f_base Nominal electrical frequency in Hz.
+         * @param[in] f_ctrl Positive PLL execution rate in Hz.
+         * @param[in] v_mag Expected positive-sequence voltage magnitude in p.u.
+         * @param[in] bw_pll Target PLL bandwidth in Hz.
+         * @param[in] k_sogi Dimensionless SOGI damping gain.
+         */
+        void init(parameter_gt f_base,
+            parameter_gt f_ctrl,
+            parameter_gt v_mag,
+            parameter_gt bw_pll,
+            parameter_gt k_sogi)
+        {
+            this->sogi_alpha.init(k_sogi, f_base, f_ctrl);
+            this->sogi_beta.init(k_sogi, f_base, f_ctrl);
+            this->srf_pll.init_auto_tune(f_base, f_ctrl, v_mag, bw_pll, 0.707f);
+            this->v_pos_seq = {};
+        }
+    };
+
+    using state = dsogi_pll_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

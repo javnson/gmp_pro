@@ -2,7 +2,7 @@
 /**
  * @file inv_zero_ctrl.hpp
  * @brief Tunable zero-sequence current loop and voltage injection.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/inv_zero_ctrl.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/inv_zero_ctrl.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_zero_ctrl.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/digital_power/inv/gfl_core.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/proportional_resonant.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/proportional_resonant_tuner.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Tunable zero-sequence current loop and voltage injection.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct inv_zero_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_qr_tuner_t = typename proportional_resonant_tuner<
         CtlScalar>::ctl_qr_tuner_t; ///< Shared type from proportional_resonant_tuner.
@@ -38,13 +38,15 @@ template <typename CtlScalar = float> struct inv_zero_ctrl
     using qpr_ctrl_t =
         typename proportional_resonant<CtlScalar>::qpr_ctrl_t; ///< Shared type from proportional_resonant.
 
+    struct inv_zero_ctrl_init_t;
+
     /**
      * @brief Zero-sequence current controller.
      * @details Regulates Clarke i0 in the stationary frame. The QPR resonant center
      * is normally the fundamental output frequency, allowing the controller to
      * reject fundamental zero-sequence current caused by unbalanced loads.
      */
-    typedef struct _tag_inv_zero_ctrl
+    struct inv_zero_ctrl_t
     {
         /**
          * @brief Borrowed zero-sequence current measurement in p.u.
@@ -98,12 +100,181 @@ template <typename CtlScalar = float> struct inv_zero_ctrl
          * @brief Nonzero while staged coefficients await the next control boundary.
          */
         fast_gt flag_tune_pending;
-    } inv_zero_ctrl_t;
+
+        /**
+         * @brief Reset the resonator and stored zero-sequence feedback and output.
+         */
+        void clear_zero_inv()
+        {
+            this->qpr.clear_controller();
+            this->i0_fbk = CtlScalar(0.0);
+            this->v0_raw = CtlScalar(0.0);
+            this->v0_out = CtlScalar(0.0);
+        }
+
+        /**
+         * @brief Apply the pending QPR settings once and clear the pending flag.
+         */
+        void deploy_zero_inv_tuning()
+        {
+            if (this->flag_tune_pending)
+            {
+                this->qpr.kp = this->kp_shadow;
+                this->tuner.tune_qr_deploy(&this->qpr.resonant_part);
+                this->flag_tune_pending = {};
+            }
+        }
+
+        /**
+         * @brief Deploy pending tuning and execute one zero-sequence current-control sample at fs.
+         * @details Call after updating the zero-axis measurement and before consuming the voltage injection command.
+         * Pending tuning is deployed even when the loop is disabled.
+         */
+        void step_zero_inv_ctrl()
+        {
+            this->deploy_zero_inv_tuning();
+            if (!this->flag_enable)
+            {
+                this->v0_raw = CtlScalar(0.0);
+                this->v0_out = CtlScalar(0.0);
+                if (this->v0_sink != NULL)
+                    *this->v0_sink = CtlScalar(0.0);
+                return;
+            }
+            assert(this->i0);
+            assert(this->v0_sink);
+            this->i0_fbk = *this->i0;
+            this->v0_raw = this->qpr.step_controller(this->i0_set - this->i0_fbk);
+            this->v0_out = control_math<CtlScalar>::saturation_static_inline((this->v0_raw),
+                (this->output_limit_max),
+                (this->output_limit_min));
+            *this->v0_sink = this->v0_out;
+        }
+
+        /**
+         * @brief Bind the zero-sequence current input and voltage injection destination.
+         * @param[in] i0_arg Live zero-sequence current measurement in p.u.
+         * @param[out] v0_sink_arg Borrowed storage for zero-axis voltage injection in p.u.
+         */
+        void attach_zero_inv(ctrl_gt* i0_arg, ctrl_gt* v0_sink_arg)
+        {
+            this->i0 = i0_arg;
+            this->v0_sink = v0_sink_arg;
+        }
+
+        /**
+         * @brief Connect the GFL zero-axis current and external zero-axis voltage command.
+         * @param[in,out] current GFL core providing feedback and accepting the generated command.
+         */
+        void attach_zero_inv_to_gfl(gfl_inv_ctrl_t* current)
+        {
+            assert(current);
+            this->attach_zero_inv(&current->iab0.dat[control_math<CtlScalar>::phase_0],
+                &current->vab0_ff_external.dat[control_math<CtlScalar>::phase_0]);
+        }
+
+        /**
+         * @brief Store the zero-sequence current reference for the next control sample.
+         * @param[in] i0_set_arg Zero-sequence current target in p.u.
+         */
+        void set_zero_inv_current(ctrl_gt i0_set_arg)
+        {
+            this->i0_set = i0_set_arg;
+        }
+
+        /**
+         * @brief Enable zero-sequence compensation after binding both ports.
+         */
+        void enable_zero_inv()
+        {
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Inhibit the QPR output. The next step also zeros the bound voltage sink.
+         */
+        void disable_zero_inv()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Initialize the QPR coefficients, proportional gain and output clamps.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void update_zero_inv_coeff(const inv_zero_ctrl_init_t* init)
+        {
+            assert(init);
+            assert(init->fs > 0.0f);
+            assert(init->freq_resonant > 0.0f);
+            assert(init->freq_resonant < init->fs * 0.5f);
+            assert(init->freq_cut > 0.0f);
+            assert(init->freq_cut < init->fs * 0.5f);
+            assert(init->output_limit_max >= init->output_limit_min);
+            proportional_resonant_tuner<CtlScalar>::ctl_init_tunable_qr_controller(&this->qpr.resonant_part,
+                &this->tuner,
+                init->kr,
+                init->freq_resonant,
+                init->freq_cut,
+                init->tune_mode,
+                init->fs);
+            this->qpr.kp = ((ctrl_gt)(CtlScalar((parameter_gt)(init->kp))));
+            this->kp_shadow = this->qpr.kp;
+            this->output_limit_max = ((ctrl_gt)(CtlScalar((parameter_gt)(init->output_limit_max))));
+            this->output_limit_min = ((ctrl_gt)(CtlScalar((parameter_gt)(init->output_limit_min))));
+            this->flag_tune_pending = {};
+        }
+
+        /**
+         * @brief Initialize an inactive zero-sequence loop with disconnected feedback and injection ports.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init_zero_inv(const inv_zero_ctrl_init_t* init)
+        {
+            this->i0 = NULL;
+            this->v0_sink = NULL;
+            this->i0_set = CtlScalar(0.0);
+            this->update_zero_inv_coeff(init);
+            this->clear_zero_inv();
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Stage a new QPR coefficient set for deployment at a control boundary.
+         * @details Prepare the update outside the control ISR. Serialize access to the shadow buffer. Invalid gain or
+         * frequency arguments leave the pending request unchanged.
+         * @param[in] kp Nonnegative proportional gain in p.u. voltage per p.u. current.
+         * @param[in] kr Nonnegative resonant gain in the QPR controller convention.
+         * @param[in] freq_resonant Resonant frequency in Hz, positive and below half of fs.
+         * @param[in] freq_cut Resonator cutoff frequency in Hz, positive and below half of fs.
+         * @param[in] mode Discretization mode accepted by the QR tuner.
+         * @param[in] fs Positive execution rate of this loop in Hz.
+         */
+        void tune_zero_inv_ctrl(parameter_gt kp,
+            parameter_gt kr,
+            parameter_gt freq_resonant,
+            parameter_gt freq_cut,
+            ctl_tune_qr_mode_e mode,
+            parameter_gt fs)
+        {
+            if ((fs <= 0.0f) || (freq_resonant <= 0.0f) || (freq_resonant >= fs * 0.5f) || (freq_cut <= 0.0f) ||
+                (freq_cut >= fs * 0.5f) || (kp < 0.0f) || (kr < 0.0f))
+            {
+                return;
+            }
+            this->tuner.tune_qr(kr, freq_resonant, freq_cut, mode, fs);
+            if (this->tuner.flag_update_pending)
+            {
+                this->kp_shadow = CtlScalar(kp);
+                this->flag_tune_pending = 1;
+            }
+        }
+    };
 
     /**
      * @brief QPR design and zero-axis voltage bounds.
      */
-    typedef struct _tag_inv_zero_ctrl_init
+    struct inv_zero_ctrl_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -137,219 +308,32 @@ template <typename CtlScalar = float> struct inv_zero_ctrl
          * @brief Lower voltage clamp in p.u.
          */
         parameter_gt output_limit_min;
-    } inv_zero_ctrl_init_t;
 
-    /**
-     * @brief Reset the resonator and stored zero-sequence feedback and output.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     */
-    static inline void ctl_clear_zero_inv(inv_zero_ctrl_t* zero)
-    {
-        proportional_resonant<CtlScalar>::ctl_clear_qpr_controller(&zero->qpr);
-        zero->i0_fbk = ((ctrl_gt)((CtlScalar)(0.0)));
-        zero->v0_raw = ((ctrl_gt)((CtlScalar)(0.0)));
-        zero->v0_out = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Apply the pending QPR settings once and clear the pending flag.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     */
-    static inline void ctl_deploy_zero_inv_tuning(inv_zero_ctrl_t* zero)
-    {
-        if (zero->flag_tune_pending)
+        /**
+         * @brief Select default zero-sequence resonance and output limits from the GFL design.
+         * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
+         */
+        void auto_tuning_zero_inv(const gfl_inv_ctrl_init_t* gfl_init)
         {
-            zero->qpr.kp = zero->kp_shadow;
-            proportional_resonant_tuner<CtlScalar>::ctl_tune_qr_deploy(&zero->tuner, &zero->qpr.resonant_part);
-            zero->flag_tune_pending = 0;
+            parameter_gt loop_bw;
+
+            assert(gfl_init);
+            assert(gfl_init->fs > 0.0f);
+            assert(gfl_init->grid_filter_L > 0.0f);
+            assert(gfl_init->v_base > 0.0f);
+            loop_bw = gfl_init->current_loop_bw;
+            this->fs = gfl_init->fs;
+            this->kp = CtlScalar(6.283185307179586476925286766559) * loop_bw * gfl_init->grid_filter_L *
+                       gfl_init->i_base / gfl_init->v_base;
+            this->kr = 5.0f * this->kp;
+            this->freq_resonant = gfl_init->freq_base;
+            this->freq_cut = gfl_init->freq_base / 10.0f;
+            this->tune_mode = proportional_resonant_tuner<CtlScalar>::CTL_TUNE_QR_PREWARPED;
+            this->output_limit_max = 0.5f;
+            this->output_limit_min = -0.5f;
         }
-    }
+    };
 
-    /**
-     * @brief Deploy pending tuning and execute one zero-sequence current-control sample at fs.
-     * @details Call after updating the zero-axis measurement and before consuming the voltage injection command.
-     * Pending tuning is deployed even when the loop is disabled.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     */
-    static inline void ctl_step_zero_inv_ctrl(inv_zero_ctrl_t* zero)
-    {
-        assert(zero);
-        ctl_deploy_zero_inv_tuning(zero);
-        if (!zero->flag_enable)
-        {
-            zero->v0_raw = ((ctrl_gt)((CtlScalar)(0.0)));
-            zero->v0_out = ((ctrl_gt)((CtlScalar)(0.0)));
-            if (zero->v0_sink != NULL)
-                *zero->v0_sink = ((ctrl_gt)((CtlScalar)(0.0)));
-            return;
-        }
-        assert(zero->i0);
-        assert(zero->v0_sink);
-        zero->i0_fbk = *zero->i0;
-        zero->v0_raw =
-            proportional_resonant<CtlScalar>::ctl_step_qpr_controller(&zero->qpr, zero->i0_set - zero->i0_fbk);
-        zero->v0_out = control_math<CtlScalar>::saturation_static_inline((zero->v0_raw),
-            (zero->output_limit_max),
-            (zero->output_limit_min));
-        *zero->v0_sink = zero->v0_out;
-    }
-
-    /**
-     * @brief Bind the zero-sequence current input and voltage injection destination.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     * @param[in] i0 Live zero-sequence current measurement in p.u.
-     * @param[out] v0_sink Borrowed storage for zero-axis voltage injection in p.u.
-     */
-    static inline void ctl_attach_zero_inv(inv_zero_ctrl_t* zero, ctrl_gt* i0, ctrl_gt* v0_sink)
-    {
-        assert(zero);
-        zero->i0 = i0;
-        zero->v0_sink = v0_sink;
-    }
-
-    /**
-     * @brief Connect the GFL zero-axis current and external zero-axis voltage command.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     * @param[in,out] current GFL core providing feedback and accepting the generated command.
-     */
-    static inline void ctl_attach_zero_inv_to_gfl(inv_zero_ctrl_t* zero, gfl_inv_ctrl_t* current)
-    {
-        assert(current);
-        ctl_attach_zero_inv(zero,
-            &current->iab0.dat[control_math<CtlScalar>::phase_0],
-            &current->vab0_ff_external.dat[control_math<CtlScalar>::phase_0]);
-    }
-
-    /**
-     * @brief Store the zero-sequence current reference for the next control sample.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     * @param[in] i0_set Zero-sequence current target in p.u.
-     */
-    static inline void ctl_set_zero_inv_current(inv_zero_ctrl_t* zero, ctrl_gt i0_set)
-    {
-        zero->i0_set = i0_set;
-    }
-
-    /**
-     * @brief Enable zero-sequence compensation after binding both ports.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     */
-    static inline void ctl_enable_zero_inv(inv_zero_ctrl_t* zero)
-    {
-        zero->flag_enable = 1;
-    }
-
-    /**
-     * @brief Inhibit the QPR output. The next step also zeros the bound voltage sink.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     */
-    static inline void ctl_disable_zero_inv(inv_zero_ctrl_t* zero)
-    {
-        zero->flag_enable = 0;
-    }
-
-    /**
-     * @brief Select default zero-sequence resonance and output limits from the GFL design.
-     * @param[out] zero_init Zero-sequence proportional and resonant settings.
-     * @param[in] gfl_init GFL design including control and nominal electrical frequencies in Hz.
-     */
-    static inline void ctl_auto_tuning_zero_inv(inv_zero_ctrl_init_t* zero_init, const gfl_inv_ctrl_init_t* gfl_init)
-    {
-        parameter_gt loop_bw;
-        assert(zero_init);
-        assert(gfl_init);
-        assert(gfl_init->fs > 0.0f);
-        assert(gfl_init->grid_filter_L > 0.0f);
-        assert(gfl_init->v_base > 0.0f);
-        loop_bw = gfl_init->current_loop_bw;
-        zero_init->fs = gfl_init->fs;
-        zero_init->kp = ((parameter_gt)(6.283185307179586476925286766559)) * loop_bw * gfl_init->grid_filter_L *
-                        gfl_init->i_base / gfl_init->v_base;
-        zero_init->kr = 5.0f * zero_init->kp;
-        zero_init->freq_resonant = gfl_init->freq_base;
-        zero_init->freq_cut = gfl_init->freq_base / 10.0f;
-        zero_init->tune_mode = proportional_resonant_tuner<CtlScalar>::CTL_TUNE_QR_PREWARPED;
-        zero_init->output_limit_max = 0.5f;
-        zero_init->output_limit_min = -0.5f;
-    }
-
-    /**
-     * @brief Initialize the QPR coefficients, proportional gain and output clamps.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_update_zero_inv_coeff(inv_zero_ctrl_t* zero, const inv_zero_ctrl_init_t* init)
-    {
-        assert(zero);
-        assert(init);
-        assert(init->fs > 0.0f);
-        assert(init->freq_resonant > 0.0f);
-        assert(init->freq_resonant < init->fs * 0.5f);
-        assert(init->freq_cut > 0.0f);
-        assert(init->freq_cut < init->fs * 0.5f);
-        assert(init->output_limit_max >= init->output_limit_min);
-        proportional_resonant_tuner<CtlScalar>::ctl_init_tunable_qr_controller(&zero->qpr.resonant_part,
-            &zero->tuner,
-            init->kr,
-            init->freq_resonant,
-            init->freq_cut,
-            init->tune_mode,
-            init->fs);
-        zero->qpr.kp = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->kp))));
-        zero->kp_shadow = zero->qpr.kp;
-        zero->output_limit_max = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->output_limit_max))));
-        zero->output_limit_min = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->output_limit_min))));
-        zero->flag_tune_pending = 0;
-    }
-
-    /**
-     * @brief Initialize an inactive zero-sequence loop with disconnected feedback and injection ports.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_zero_inv(inv_zero_ctrl_t* zero, const inv_zero_ctrl_init_t* init)
-    {
-        assert(zero);
-        zero->i0 = NULL;
-        zero->v0_sink = NULL;
-        zero->i0_set = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctl_update_zero_inv_coeff(zero, init);
-        ctl_clear_zero_inv(zero);
-        zero->flag_enable = 0;
-    }
-
-    /**
-     * @brief Stage a new QPR coefficient set for deployment at a control boundary.
-     * @details Prepare the update outside the control ISR. Serialize access to the shadow buffer. Invalid gain or
-     * frequency arguments leave the pending request unchanged.
-     * @param[in,out] zero Zero-sequence QPR state and background tuning buffer.
-     * @param[in] kp Nonnegative proportional gain in p.u. voltage per p.u. current.
-     * @param[in] kr Nonnegative resonant gain in the QPR controller convention.
-     * @param[in] freq_resonant Resonant frequency in Hz, positive and below half of fs.
-     * @param[in] freq_cut Resonator cutoff frequency in Hz, positive and below half of fs.
-     * @param[in] mode Discretization mode accepted by the QR tuner.
-     * @param[in] fs Positive execution rate of this loop in Hz.
-     */
-    static inline void ctl_tune_zero_inv_ctrl(inv_zero_ctrl_t* zero,
-        parameter_gt kp,
-        parameter_gt kr,
-        parameter_gt freq_resonant,
-        parameter_gt freq_cut,
-        ctl_tune_qr_mode_e mode,
-        parameter_gt fs)
-    {
-        assert(zero);
-        if ((fs <= 0.0f) || (freq_resonant <= 0.0f) || (freq_resonant >= fs * 0.5f) || (freq_cut <= 0.0f) ||
-            (freq_cut >= fs * 0.5f) || (kp < 0.0f) || (kr < 0.0f))
-        {
-            return;
-        }
-        proportional_resonant_tuner<CtlScalar>::ctl_tune_qr(&zero->tuner, kr, freq_resonant, freq_cut, mode, fs);
-        if (zero->tuner.flag_update_pending)
-        {
-            zero->kp_shadow = ((ctrl_gt)((CtlScalar)(kp)));
-            zero->flag_tune_pending = 1;
-        }
-    }
+    using state = inv_zero_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

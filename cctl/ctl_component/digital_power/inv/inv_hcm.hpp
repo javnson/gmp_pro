@@ -2,7 +2,7 @@
 /**
  * @file inv_hcm.hpp
  * @brief Synchronous-frame harmonic compensation for inverter control.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/inv_hcm.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/inv_hcm.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_hcm.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/saturation.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/proportional_resonant.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Synchronous-frame harmonic compensation for inverter control.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct inv_hcm
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_saturation_t = typename saturation<CtlScalar>::ctl_saturation_t; ///< Shared type from saturation.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t;     ///< Shared type from control_math.
@@ -31,6 +31,8 @@ template <typename CtlScalar = float> struct inv_hcm
     using fast_gt = typename control_math<CtlScalar>::fast_gt;                 ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;       ///< Shared type from control_math.
     using qr_ctrl_t = typename proportional_resonant<CtlScalar>::qr_ctrl_t; ///< Shared type from proportional_resonant.
+
+    struct inv_dq_hcm_init_t;
 
     /**
      * @brief DQ Harmonic Compensation Module (HCM).
@@ -44,7 +46,7 @@ template <typename CtlScalar = float> struct inv_hcm
      * 1. **Current Loop Input**: Add to current reference to clean up current waveform.
      * 2. **Voltage Output (Feedforward)**: Add directly to final voltage command for high-bandwidth voltage cleaning (requires care!).
      */
-    typedef struct _tag_inv_dq_hcm
+    struct inv_dq_hcm_t
     {
         /**
          * @brief Borrowed d-q harmonic feedback vector in p.u.
@@ -90,25 +92,91 @@ template <typename CtlScalar = float> struct inv_hcm
          * @brief 1: Enable 12th harmonic compensation.
          */
         fast_gt flag_enable_12th;
-    } inv_dq_hcm_t;
 
-    /**
-     * @brief Reset the sixth and twelfth harmonic resonators and their combined output.
-     * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
-     */
-    static inline void ctl_clear_dq_hcm(inv_dq_hcm_t* hcm)
-    {
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&hcm->qr_d_6th);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&hcm->qr_d_12th);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&hcm->qr_q_6th);
-        proportional_resonant<CtlScalar>::ctl_clear_qr_controller(&hcm->qr_q_12th);
-        control_math<CtlScalar>::ctl_vector2_clear(&hcm->dq_out);
-    }
+        /**
+         * @brief Reset the sixth and twelfth harmonic resonators and their combined output.
+         */
+        void clear_dq_hcm()
+        {
+            this->qr_d_6th.clear_controller();
+            this->qr_d_12th.clear_controller();
+            this->qr_q_6th.clear_controller();
+            this->qr_q_12th.clear_controller();
+            this->dq_out = {};
+        }
+
+        /**
+         * @brief Evaluate the enabled d-q harmonic branches and saturate their sum once per sample.
+         */
+        void step_dq_hcm()
+        {
+            assert(this->dq_meas);
+            assert(this->dq_set);
+            ctrl_gt err_d = this->dq_set->dat[control_math<CtlScalar>::phase_d] -
+                            this->dq_meas->dat[control_math<CtlScalar>::phase_d];
+            ctrl_gt err_q = this->dq_set->dat[control_math<CtlScalar>::phase_q] -
+                            this->dq_meas->dat[control_math<CtlScalar>::phase_q];
+            ctrl_gt out_d = 0.0f;
+            ctrl_gt out_q = 0.0f;
+            if (this->flag_enable_6th)
+            {
+                out_d += this->qr_d_6th.step_controller(err_d);
+                out_q += this->qr_q_6th.step_controller(err_q);
+            }
+            if (this->flag_enable_12th)
+            {
+                out_d += this->qr_d_12th.step_controller(err_d);
+                out_q += this->qr_q_12th.step_controller(err_q);
+            }
+            this->dq_out.dat[control_math<CtlScalar>::phase_d] = this->sat_d.step(out_d);
+            this->dq_out.dat[control_math<CtlScalar>::phase_q] = this->sat_q.step(out_q);
+        }
+
+        /**
+         * @brief Bind the measured and commanded vectors used to form harmonic error.
+         * @param[in] dq_meas_arg Live d-q measurement in the controlled quantity's p.u. base.
+         * @param[in] dq_set_arg Live d-q reference in the same frame and p.u. base.
+         */
+        void attach_dq_hcm(ctl_vector2_t* dq_meas_arg, ctl_vector2_t* dq_set_arg)
+        {
+            this->dq_meas = dq_meas_arg;
+            this->dq_set = dq_set_arg;
+        }
+
+        /**
+         * @brief Initialize paired d-q harmonic resonators and output bounds.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init_dq_hcm(const inv_dq_hcm_init_t* init)
+        {
+            assert(init);
+            this->update_dq_hcm_freq(init);
+            this->clear_dq_hcm();
+            this->flag_enable_6th = {};
+            this->flag_enable_12th = {};
+        }
+
+        /**
+         * @brief Apply a new fundamental frequency to both harmonic orders before resuming the loop.
+         * @param[in] init New fundamental frequency and harmonic tuning in Hz.
+         */
+        void update_dq_hcm_freq(const inv_dq_hcm_init_t* init)
+        {
+            parameter_gt f_6th = init->freq_base * 6.0f;
+            parameter_gt f_12th = init->freq_base * 12.0f;
+            this->qr_d_6th.init_controller_prewarped(init->kr_6th, f_6th, init->bw_6th, init->fs);
+            this->qr_d_12th.init_controller_prewarped(init->kr_12th, f_12th, init->bw_12th, init->fs);
+            this->qr_q_6th.init_controller_prewarped(init->kr_6th, f_6th, init->bw_6th, init->fs);
+            this->qr_q_12th.init_controller_prewarped(init->kr_12th, f_12th, init->bw_12th, init->fs);
+            this->sat_d.init(-init->out_limit, init->out_limit);
+            this->sat_q.init(-init->out_limit, init->out_limit);
+        }
+    };
 
     /**
      * @brief Initialization parameters for the DQ Harmonic Compensation Module.
      */
-    typedef struct _tag_inv_dq_hcm_init
+    struct inv_dq_hcm_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -138,96 +206,8 @@ template <typename CtlScalar = float> struct inv_hcm
          * @brief Output saturation limit (p.u.). Crucial for feedforward safety.
          */
         parameter_gt out_limit;
-    } inv_dq_hcm_init_t;
+    };
 
-    /**
-     * @brief Evaluate the enabled d-q harmonic branches and saturate their sum once per sample.
-     * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
-     */
-    static inline void ctl_step_dq_hcm(inv_dq_hcm_t* hcm)
-    {
-        assert(hcm->dq_meas);
-        assert(hcm->dq_set);
-        ctrl_gt err_d =
-            hcm->dq_set->dat[control_math<CtlScalar>::phase_d] - hcm->dq_meas->dat[control_math<CtlScalar>::phase_d];
-        ctrl_gt err_q =
-            hcm->dq_set->dat[control_math<CtlScalar>::phase_q] - hcm->dq_meas->dat[control_math<CtlScalar>::phase_q];
-        ctrl_gt out_d = 0.0f;
-        ctrl_gt out_q = 0.0f;
-        if (hcm->flag_enable_6th)
-        {
-            out_d += proportional_resonant<CtlScalar>::ctl_step_qr_controller(&hcm->qr_d_6th, err_d);
-            out_q += proportional_resonant<CtlScalar>::ctl_step_qr_controller(&hcm->qr_q_6th, err_q);
-        }
-        if (hcm->flag_enable_12th)
-        {
-            out_d += proportional_resonant<CtlScalar>::ctl_step_qr_controller(&hcm->qr_d_12th, err_d);
-            out_q += proportional_resonant<CtlScalar>::ctl_step_qr_controller(&hcm->qr_q_12th, err_q);
-        }
-        hcm->dq_out.dat[control_math<CtlScalar>::phase_d] =
-            saturation<CtlScalar>::ctl_step_saturation(&hcm->sat_d, out_d);
-        hcm->dq_out.dat[control_math<CtlScalar>::phase_q] =
-            saturation<CtlScalar>::ctl_step_saturation(&hcm->sat_q, out_q);
-    }
-
-    /**
-     * @brief Bind the measured and commanded vectors used to form harmonic error.
-     * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
-     * @param[in] dq_meas Live d-q measurement in the controlled quantity's p.u. base.
-     * @param[in] dq_set Live d-q reference in the same frame and p.u. base.
-     */
-    static inline void ctl_attach_dq_hcm(inv_dq_hcm_t* hcm, ctl_vector2_t* dq_meas, ctl_vector2_t* dq_set)
-    {
-        hcm->dq_meas = dq_meas;
-        hcm->dq_set = dq_set;
-    }
-
-    /**
-     * @brief Initialize paired d-q harmonic resonators and output bounds.
-     * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_dq_hcm(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init)
-    {
-        assert(hcm);
-        assert(init);
-        ctl_update_dq_hcm_freq(hcm, init);
-        ctl_clear_dq_hcm(hcm);
-        hcm->flag_enable_6th = 0;
-        hcm->flag_enable_12th = 0;
-    }
-
-    /**
-     * @brief Apply a new fundamental frequency to both harmonic orders before resuming the loop.
-     * @param[in,out] hcm Harmonic compensation state for a single d-q vector.
-     * @param[in] init New fundamental frequency and harmonic tuning in Hz.
-     */
-    static inline void ctl_update_dq_hcm_freq(inv_dq_hcm_t* hcm, const inv_dq_hcm_init_t* init)
-    {
-        parameter_gt f_6th = init->freq_base * 6.0f;
-        parameter_gt f_12th = init->freq_base * 12.0f;
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller_prewarped(&hcm->qr_d_6th,
-            init->kr_6th,
-            f_6th,
-            init->bw_6th,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller_prewarped(&hcm->qr_d_12th,
-            init->kr_12th,
-            f_12th,
-            init->bw_12th,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller_prewarped(&hcm->qr_q_6th,
-            init->kr_6th,
-            f_6th,
-            init->bw_6th,
-            init->fs);
-        proportional_resonant<CtlScalar>::ctl_init_qr_controller_prewarped(&hcm->qr_q_12th,
-            init->kr_12th,
-            f_12th,
-            init->bw_12th,
-            init->fs);
-        saturation<CtlScalar>::ctl_init_saturation(&hcm->sat_d, -init->out_limit, init->out_limit);
-        saturation<CtlScalar>::ctl_init_saturation(&hcm->sat_q, -init->out_limit, init->out_limit);
-    }
+    using state = inv_dq_hcm_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

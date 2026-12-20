@@ -2,7 +2,7 @@
 /**
  * @file gfl_pq_ctrl.hpp
  * @brief Grid-following active and reactive power controller.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/gfl_pq_ctrl.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/gfl_pq_ctrl.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_gfl_pq.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/inv/gfl_core.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Grid-following active and reactive power controller.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct gfl_pq_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;       ///< Shared type from continuous_pid.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
@@ -41,7 +41,7 @@ template <typename CtlScalar = float> struct gfl_pq_ctrl
      * P_ref ---(-)--> [PID_P] ----> Id_ref
      * Q_ref ---(-)--> [PID_Q] ----> Iq_ref
      */
-    typedef struct _tag_gfl_pq_ctrl
+    struct gfl_pq_ctrl_t
     {
         /**
          * @brief Live d-q voltage measurement in p.u.
@@ -83,160 +83,146 @@ template <typename CtlScalar = float> struct gfl_pq_ctrl
          * @brief Nonzero enables the control action.
          */
         fast_gt flag_enable;
-    } gfl_pq_ctrl_t;
 
-    /**
-     * @brief Reset both PI states and their d-q current command without changing the P/Q setpoint.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     */
-    static inline void ctl_clear_gfl_pq(gfl_pq_ctrl_t* pq)
-    {
-        continuous_pid<CtlScalar>::ctl_clear_pid(&pq->pid_p);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&pq->pid_q);
-        pq->idq_set_out.dat[control_math<CtlScalar>::phase_d] = 0;
-        pq->idq_set_out.dat[control_math<CtlScalar>::phase_q] = 0;
-    }
-
-    /**
-     * @brief Set requested active and reactive power for the next outer-loop sample.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     * @param[in] p_ref Active power reference in p.u.
-     * @param[in] q_ref Reactive power reference in p.u.
-     */
-    static inline void ctl_set_gfl_pq_ref(gfl_pq_ctrl_t* pq, ctrl_gt p_ref, ctrl_gt q_ref)
-    {
-        pq->pq_set.dat[0] = p_ref;
-        pq->pq_set.dat[1] = q_ref;
-    }
-
-    /**
-     * @brief Compute P/Q and, when enabled, generate a bounded d-q current command once per outer-loop tick.
-     * @details Measurements and references use the same p.u. base. P = Vd Id + Vq Iq and Q = Vq Id - Vd Iq. Copy
-     * idq_set_out to the inner current loop before its next command update.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     */
-    static inline void ctl_step_gfl_pq(gfl_pq_ctrl_t* pq)
-    {
-        if (!pq->vdq_meas || !pq->idq_meas)
-            return;
-        ctrl_gt vd = pq->vdq_meas->dat[control_math<CtlScalar>::phase_d];
-        ctrl_gt vq = pq->vdq_meas->dat[control_math<CtlScalar>::phase_q];
-        ctrl_gt id = pq->idq_meas->dat[control_math<CtlScalar>::phase_d];
-        ctrl_gt iq = pq->idq_meas->dat[control_math<CtlScalar>::phase_q];
-        pq->pq_meas.dat[0] =
-            control_math<CtlScalar>::scalar_mul((vd), (id)) + control_math<CtlScalar>::scalar_mul((vq), (iq));
-        pq->pq_meas.dat[1] =
-            control_math<CtlScalar>::scalar_mul((vq), (id)) - control_math<CtlScalar>::scalar_mul((vd), (iq));
-        pq->s_mag_sq = control_math<CtlScalar>::scalar_mul((pq->pq_meas.dat[0]), (pq->pq_meas.dat[0])) +
-                       control_math<CtlScalar>::scalar_mul((pq->pq_meas.dat[1]), (pq->pq_meas.dat[1]));
-        if (pq->flag_enable)
+        /**
+         * @brief Reset both PI states and their d-q current command without changing the P/Q setpoint.
+         */
+        void clear()
         {
-            ctrl_gt p_err = pq->pq_set.dat[0] - pq->pq_meas.dat[0];
-            pq->idq_set_out.dat[control_math<CtlScalar>::phase_d] =
-                continuous_pid<CtlScalar>::ctl_step_pid_ser(&pq->pid_p, p_err);
-            ctrl_gt q_err = pq->pq_set.dat[1] - pq->pq_meas.dat[1];
-            pq->idq_set_out.dat[control_math<CtlScalar>::phase_q] =
-                -continuous_pid<CtlScalar>::ctl_step_pid_ser(&pq->pid_q, q_err);
-            ctrl_gt id_ref = pq->idq_set_out.dat[control_math<CtlScalar>::phase_d];
-            ctrl_gt iq_ref = pq->idq_set_out.dat[control_math<CtlScalar>::phase_q];
-            ctrl_gt i_mag_sq = control_math<CtlScalar>::scalar_mul((id_ref), (id_ref)) +
-                               control_math<CtlScalar>::scalar_mul((iq_ref), (iq_ref));
-            ctrl_gt i2_limit = pq->max_i2_mag;
-            if (i_mag_sq > i2_limit)
+            this->pid_p.clear();
+            this->pid_q.clear();
+            this->idq_set_out.dat[control_math<CtlScalar>::phase_d] = {};
+            this->idq_set_out.dat[control_math<CtlScalar>::phase_q] = {};
+        }
+
+        /**
+         * @brief Set requested active and reactive power for the next outer-loop sample.
+         * @param[in] p_ref Active power reference in p.u.
+         * @param[in] q_ref Reactive power reference in p.u.
+         */
+        void set_ref(ctrl_gt p_ref, ctrl_gt q_ref)
+        {
+            this->pq_set.dat[0] = p_ref;
+            this->pq_set.dat[1] = q_ref;
+        }
+
+        /**
+         * @brief Compute P/Q and, when enabled, generate a bounded d-q current command once per outer-loop tick.
+         * @details Measurements and references use the same p.u. base. P = Vd Id + Vq Iq and Q = Vq Id - Vd Iq. Copy
+         * idq_set_out to the inner current loop before its next command update.
+         */
+        void step()
+        {
+            if (!this->vdq_meas || !this->idq_meas)
+                return;
+            ctrl_gt vd = this->vdq_meas->dat[control_math<CtlScalar>::phase_d];
+            ctrl_gt vq = this->vdq_meas->dat[control_math<CtlScalar>::phase_q];
+            ctrl_gt id = this->idq_meas->dat[control_math<CtlScalar>::phase_d];
+            ctrl_gt iq = this->idq_meas->dat[control_math<CtlScalar>::phase_q];
+            this->pq_meas.dat[0] = (vd * id) + (vq * iq);
+            this->pq_meas.dat[1] = (vq * id) - (vd * iq);
+            this->s_mag_sq =
+                (this->pq_meas.dat[0] * this->pq_meas.dat[0]) + (this->pq_meas.dat[1] * this->pq_meas.dat[1]);
+            if (this->flag_enable)
             {
-                ctrl_gt scaler = std::sqrt((control_math<CtlScalar>::scalar_div((i2_limit), (i_mag_sq))));
-                pq->idq_set_out.dat[control_math<CtlScalar>::phase_d] =
-                    control_math<CtlScalar>::scalar_mul((scaler), (id_ref));
-                pq->idq_set_out.dat[control_math<CtlScalar>::phase_q] =
-                    control_math<CtlScalar>::scalar_mul((scaler), (iq_ref));
-                continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(&pq->pid_p,
-                    pq->idq_set_out.dat[control_math<CtlScalar>::phase_d]);
-                continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(&pq->pid_q,
-                    -pq->idq_set_out.dat[control_math<CtlScalar>::phase_q]);
+                ctrl_gt p_err = this->pq_set.dat[0] - this->pq_meas.dat[0];
+                this->idq_set_out.dat[control_math<CtlScalar>::phase_d] = this->pid_p.step_ser(p_err);
+                ctrl_gt q_err = this->pq_set.dat[1] - this->pq_meas.dat[1];
+                this->idq_set_out.dat[control_math<CtlScalar>::phase_q] = -this->pid_q.step_ser(q_err);
+                ctrl_gt id_ref = this->idq_set_out.dat[control_math<CtlScalar>::phase_d];
+                ctrl_gt iq_ref = this->idq_set_out.dat[control_math<CtlScalar>::phase_q];
+                ctrl_gt i_mag_sq = (id_ref * id_ref) + (iq_ref * iq_ref);
+                ctrl_gt i2_limit = this->max_i2_mag;
+                if (i_mag_sq > i2_limit)
+                {
+                    ctrl_gt scaler = std::sqrt(((CtlScalar(i2_limit) / i_mag_sq)));
+                    this->idq_set_out.dat[control_math<CtlScalar>::phase_d] = (scaler * id_ref);
+                    this->idq_set_out.dat[control_math<CtlScalar>::phase_q] = (scaler * iq_ref);
+                    this->pid_p.clamping_correction_using_real_output(
+                        this->idq_set_out.dat[control_math<CtlScalar>::phase_d]);
+                    this->pid_q.clamping_correction_using_real_output(
+                        -this->idq_set_out.dat[control_math<CtlScalar>::phase_q]);
+                }
+            }
+            else
+            {
+                this->idq_set_out.dat[control_math<CtlScalar>::phase_d] = {};
+                this->idq_set_out.dat[control_math<CtlScalar>::phase_q] = {};
             }
         }
-        else
+
+        /**
+         * @brief Enable PI-based current commands on the next P/Q tick.
+         */
+        void enable()
         {
-            pq->idq_set_out.dat[control_math<CtlScalar>::phase_d] = 0;
-            pq->idq_set_out.dat[control_math<CtlScalar>::phase_q] = 0;
+            this->flag_enable = 1;
         }
-    }
 
-    /**
-     * @brief Enable PI-based current commands on the next P/Q tick.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     */
-    static inline void ctl_enable_gfl_pq_ctrl(gfl_pq_ctrl_t* pq)
-    {
-        pq->flag_enable = 1;
-    }
+        /**
+         * @brief Disable PI commands. The next valid measurement tick zeros the current request.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+            this->clear();
+        }
 
-    /**
-     * @brief Disable PI commands. The next valid measurement tick zeros the current request.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     */
-    static inline void ctl_disable_gfl_pq_ctrl(gfl_pq_ctrl_t* pq)
-    {
-        pq->flag_enable = 0;
-        ctl_clear_gfl_pq(pq);
-    }
+        /**
+         * @brief Initialize the P/Q outer loop in the disabled state and configure the current magnitude bound.
+         * @param[in] p_kp Active-loop proportional gain in p.u. current per p.u. power.
+         * @param[in] p_ki Active-loop series integral gain in inverse seconds.
+         * @param[in] q_kp Reactive-loop proportional gain in p.u. current per p.u. power.
+         * @param[in] q_ki Reactive-loop series integral gain in inverse seconds.
+         * @param[in] i_out_max Positive d-q current magnitude bound in p.u.
+         * @param[in] fs Positive execution rate of this loop in Hz.
+         */
+        void init(parameter_gt p_kp,
+            parameter_gt p_ki,
+            parameter_gt q_kp,
+            parameter_gt q_ki,
+            parameter_gt i_out_max,
+            parameter_gt fs)
+        {
+            this->flag_enable = {};
+            this->pid_p.init(p_kp, p_ki, 0, fs);
+            this->pid_q.init(q_kp, q_ki, 0, fs);
+            ctrl_gt current_limit = CtlScalar(i_out_max);
+            this->max_i2_mag = (current_limit * current_limit);
+            this->pid_p.set_limit(current_limit, -current_limit);
+            this->pid_q.set_limit(current_limit, -current_limit);
+            this->pid_p.set_int_limit(current_limit, -current_limit);
+            this->pid_q.set_int_limit(current_limit, -current_limit);
+            this->pq_set = {};
+            this->pq_meas = {};
+            this->idq_set_out = {};
+            this->s_mag_sq = {};
+        }
 
-    /**
-     * @brief Initialize the P/Q outer loop in the disabled state and configure the current magnitude bound.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     * @param[in] p_kp Active-loop proportional gain in p.u. current per p.u. power.
-     * @param[in] p_ki Active-loop series integral gain in inverse seconds.
-     * @param[in] q_kp Reactive-loop proportional gain in p.u. current per p.u. power.
-     * @param[in] q_ki Reactive-loop series integral gain in inverse seconds.
-     * @param[in] i_out_max Positive d-q current magnitude bound in p.u.
-     * @param[in] fs Positive execution rate of this loop in Hz.
-     */
-    static inline void ctl_init_gfl_pq(gfl_pq_ctrl_t* pq,
-        parameter_gt p_kp,
-        parameter_gt p_ki,
-        parameter_gt q_kp,
-        parameter_gt q_ki,
-        parameter_gt i_out_max,
-        parameter_gt fs)
-    {
-        pq->flag_enable = 0;
-        continuous_pid<CtlScalar>::ctl_init_pid(&pq->pid_p, p_kp, p_ki, 0, fs);
-        continuous_pid<CtlScalar>::ctl_init_pid(&pq->pid_q, q_kp, q_ki, 0, fs);
-        ctrl_gt current_limit = ((ctrl_gt)((CtlScalar)(i_out_max)));
-        pq->max_i2_mag = control_math<CtlScalar>::scalar_mul((current_limit), (current_limit));
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&pq->pid_p, current_limit, -current_limit);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&pq->pid_q, current_limit, -current_limit);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&pq->pid_p, current_limit, -current_limit);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&pq->pid_q, current_limit, -current_limit);
-        control_math<CtlScalar>::ctl_vector2_clear(&pq->pq_set);
-        control_math<CtlScalar>::ctl_vector2_clear(&pq->pq_meas);
-        control_math<CtlScalar>::ctl_vector2_clear(&pq->idq_set_out);
-        pq->s_mag_sq = 0;
-    }
+        /**
+         * @brief Bind d-q feedback vectors in the same electrical reference frame.
+         * @param[in] vdq Live d-q voltage in p.u. in the selected electrical frame.
+         * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
+         */
+        void attach(ctl_vector2_t* vdq, ctl_vector2_t* idq)
+        {
+            this->vdq_meas = vdq;
+            this->idq_meas = idq;
+        }
 
-    /**
-     * @brief Bind d-q feedback vectors in the same electrical reference frame.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     * @param[in] vdq Live d-q voltage in p.u. in the selected electrical frame.
-     * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
-     */
-    static inline void ctl_attach_gfl_pq(gfl_pq_ctrl_t* pq, ctl_vector2_t* vdq, ctl_vector2_t* idq)
-    {
-        pq->vdq_meas = vdq;
-        pq->idq_meas = idq;
-    }
+        /**
+         * @brief Read the GFL core's live d-q feedback through borrowed pointers.
+         * @param[in] core GFL core supplying live voltage and current samples in p.u.
+         */
+        void attach_to_core(gfl_inv_ctrl_t* core)
+        {
+            assert(core);
 
-    /**
-     * @brief Read the GFL core's live d-q feedback through borrowed pointers.
-     * @param[in,out] pq Power-loop state with its own d-axis and q-axis PI histories.
-     * @param[in] core GFL core supplying live voltage and current samples in p.u.
-     */
-    static inline void ctl_attach_gfl_pq_to_core(gfl_pq_ctrl_t* pq, gfl_inv_ctrl_t* core)
-    {
-        assert(core);
-        assert(pq);
-        pq->vdq_meas = &core->vdq;
-        pq->idq_meas = &core->idq;
-    }
+            this->vdq_meas = &core->vdq;
+            this->idq_meas = &core->idq;
+        }
+    };
+
+    using state = gfl_pq_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

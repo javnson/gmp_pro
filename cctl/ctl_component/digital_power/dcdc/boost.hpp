@@ -2,7 +2,7 @@
 /**
  * @file boost.hpp
  * @brief Provides a generic cascaded PID controller for a Boost converter.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/dcdc/boost.h.
+ * @details C++17 control API derived from ctl/component/digital_power/dcdc/boost.h.
  */
 // Implementation: ctl/component/digital_power/dcdc/src/dcdc_boost_hw.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/dcdc/dcdc_core.hpp>
 #include <cctl/ctl_component/interface/pwm_channel.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a generic cascaded PID controller for a Boost converter.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct boost
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_dcdc_core_init_t = typename dcdc_core<CtlScalar>::ctl_dcdc_core_init_t; ///< Shared type from dcdc_core.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;            ///< Shared type from control_math.
@@ -34,7 +34,7 @@ template <typename CtlScalar = float> struct boost
     /**
      * @brief Complete hardware, specification, and operational boundary dynamics for Boost auto-tuning.
      */
-    typedef struct _tag_boost_hardware_t
+    struct ctl_boost_hardware_t
     {
         /**
          * @brief System sampling and loop execution frequency (Hz).
@@ -96,12 +96,33 @@ template <typename CtlScalar = float> struct boost
          * @brief Target desired cross-over frequency for the outer voltage loop (Hz).
          */
         parameter_gt fc_voltage_loop;
-    } ctl_boost_hardware_t;
+
+        /**
+         * @brief Evaluates the worst-case Right Half Plane Zero (RHPZ) frequency for the given Boost hardware.
+         * @details Calculates the RHPZ frequency at maximum duty cycle (minimum input voltage) and heavy load.
+         * Formula: f_rhpz = (R_load_min * (1 - D)^2) / (2 * pi * L)
+         * @return parameter_gt The worst-case RHPZ frequency in Hz.
+         */
+        parameter_gt boost_calc_rhp_zero() const
+        {
+            assert(this->v_out_nominal > 0.0f);
+            assert(this->L_henry > 0.0f);
+            assert(this->R_load_min > 0.0f);
+            parameter_gt complex_d_prime = this->v_in_min / this->v_out_nominal;
+            if (complex_d_prime > 1.0f)
+            {
+                complex_d_prime = 1.0f;
+            }
+            parameter_gt f_rhpz = (this->R_load_min * complex_d_prime * complex_d_prime) /
+                                  (CtlScalar(6.283185307179586476925286766559) * this->L_henry);
+            return f_rhpz;
+        }
+    };
 
     /**
      * @brief Data structure for the Boost Modulator.
      */
-    typedef struct _tag_boost_modulator_t
+    struct boost_modulator_t
     {
         /**
          * @brief PWM.
@@ -115,39 +136,34 @@ template <typename CtlScalar = float> struct boost
          * @brief Min duty to ensure bootstrap capacitor charges.
          */
         ctrl_gt duty_min;
-    } boost_modulator_t;
 
-    /**
-     * @brief Initialize the boost modulator.
-     * @param[out] mod Boost modulator instance.
-     * @param[in] full_scale Timer count representing full modulation.
-     * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
-     * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
-     */
-    static inline void ctl_init_boost_modulator(boost_modulator_t* mod,
-        pwm_gt full_scale,
-        ctrl_gt duty_max,
-        ctrl_gt duty_min)
-    {
-        pwm_channel<CtlScalar>::ctl_init_pwm_channel(&mod->pwm, 0, full_scale);
-        mod->duty_max = duty_max;
-        mod->duty_min = duty_min;
-    }
+        /**
+         * @brief Initialize the boost modulator.
+         * @param[in] full_scale Timer count representing full modulation.
+         * @param[in] duty_max_arg Maximum duty ratio, where one denotes a full period.
+         * @param[in] duty_min_arg Minimum duty ratio, where one denotes a full period.
+         */
+        void init(pwm_gt full_scale, ctrl_gt duty_max_arg, ctrl_gt duty_min_arg)
+        {
+            this->pwm.init(0, full_scale);
+            this->duty_max = duty_max_arg;
+            this->duty_min = duty_min_arg;
+        }
 
-    /**
-     * @brief Advance the boost modulator once per update.
-     * @param[in,out] mod Boost modulator instance.
-     * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
-     * @param[in] v_out Measured output voltage in p.u.
-     * @return PWM compare value in timer counts.
-     */
-    static inline pwm_gt ctl_step_boost_modulator(boost_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_out)
-    {
-        ctrl_gt v_out_safe = (v_out > ((ctrl_gt)((CtlScalar)(0.1)))) ? v_out : ((ctrl_gt)((CtlScalar)(0.1)));
-        ctrl_gt duty = ((ctrl_gt)((CtlScalar)(1.0))) - control_math<CtlScalar>::scalar_div((v_req), (v_out_safe));
-        duty = control_math<CtlScalar>::saturation_static_inline((duty), (mod->duty_max), (mod->duty_min));
-        return pwm_channel<CtlScalar>::ctl_step_pwm_channel(&mod->pwm, duty);
-    }
+        /**
+         * @brief Advance the boost modulator once per update.
+         * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+         * @param[in] v_out Measured output voltage in p.u.
+         * @return PWM compare value in timer counts.
+         */
+        pwm_gt step(ctrl_gt v_req, ctrl_gt v_out)
+        {
+            ctrl_gt v_out_safe = (v_out > CtlScalar(0.1)) ? v_out : CtlScalar(0.1);
+            ctrl_gt duty = CtlScalar(1.0) - (CtlScalar(v_req) / v_out_safe);
+            duty = control_math<CtlScalar>::saturation_static_inline((duty), (this->duty_max), (this->duty_min));
+            return this->pwm.step(duty);
+        }
+    };
 
     /**
      * @brief Clamps cutoff frequency below Nyquist limit, or forces pure bypass if limits exceeded.
@@ -170,29 +186,6 @@ template <typename CtlScalar = float> struct boost
     }
 
     /**
-     * @brief Evaluates the worst-case Right Half Plane Zero (RHPZ) frequency for the given Boost hardware.
-     * @details Calculates the RHPZ frequency at maximum duty cycle (minimum input voltage) and heavy load.
-     * Formula: f_rhpz = (R_load_min * (1 - D)^2) / (2 * pi * L)
-     * @param[in] hw Pointer to the comprehensive boost hardware asset structure.
-     * @return parameter_gt The worst-case RHPZ frequency in Hz.
-     */
-    static inline parameter_gt ctl_boost_calc_rhp_zero(const ctl_boost_hardware_t* hw)
-    {
-        assert(hw != NULL);
-        assert(hw->v_out_nominal > 0.0f);
-        assert(hw->L_henry > 0.0f);
-        assert(hw->R_load_min > 0.0f);
-        parameter_gt complex_d_prime = hw->v_in_min / hw->v_out_nominal;
-        if (complex_d_prime > 1.0f)
-        {
-            complex_d_prime = 1.0f;
-        }
-        parameter_gt f_rhpz = (hw->R_load_min * complex_d_prime * complex_d_prime) /
-                              (((parameter_gt)(6.283185307179586476925286766559)) * hw->L_henry);
-        return f_rhpz;
-    }
-
-    /**
      * @brief Computes exact PID coefficients mapped from physical boost assets with automatic RHPZ clamping.
      * @details Checks the user's desired fc_voltage_loop against the f_rhpz limit. If the desired bandwidth
      * exceeds 1/5 of the RHPZ frequency, it is automatically throttled down to a safe value.
@@ -207,7 +200,7 @@ template <typename CtlScalar = float> struct boost
         assert(hw->fs > 0.0f);
         assert(hw->v_base > 0.0f && hw->i_base > 0.0f);
         init_config->fs = hw->fs;
-        parameter_gt worst_case_f_rhpz = ctl_boost_calc_rhp_zero(hw);
+        parameter_gt worst_case_f_rhpz = hw->boost_calc_rhp_zero();
         parameter_gt max_safe_voltage_bandwidth = worst_case_f_rhpz * 0.2f;
         parameter_gt actual_fc_v = hw->fc_voltage_loop;
         if (actual_fc_v > max_safe_voltage_bandwidth)
@@ -221,8 +214,7 @@ template <typename CtlScalar = float> struct boost
         init_config->slope_v_pu_s = hw->slope_v_pu_s;
         init_config->slope_i_pu_s = hw->slope_i_pu_s;
         parameter_gt raw_i_kp =
-            (((parameter_gt)(6.283185307179586476925286766559)) * hw->fc_current_loop * hw->L_henry) /
-            hw->v_out_nominal;
+            (CtlScalar(6.283185307179586476925286766559) * hw->fc_current_loop * hw->L_henry) / hw->v_out_nominal;
         init_config->i_kp = raw_i_kp * (hw->i_base / hw->v_base);
         init_config->i_ki = init_config->i_kp * (hw->R_esr_ohm / hw->L_henry);
         init_config->i_kd = 0.0f;
@@ -230,7 +222,7 @@ template <typename CtlScalar = float> struct boost
         init_config->i_out_min = hw->i_out_min;
         parameter_gt boost_gain_ratio = hw->v_out_nominal / hw->v_in_min;
         parameter_gt raw_v_kp =
-            ((parameter_gt)(6.283185307179586476925286766559)) * actual_fc_v * hw->C_farad * boost_gain_ratio;
+            CtlScalar(6.283185307179586476925286766559) * actual_fc_v * hw->C_farad * boost_gain_ratio;
         init_config->v_kp = raw_v_kp * (hw->v_base / hw->i_base);
         if (hw->R_load_min > 0.0f)
         {
@@ -244,5 +236,7 @@ template <typename CtlScalar = float> struct boost
         init_config->v_out_max = hw->i_out_max;
         init_config->v_out_min = hw->i_out_min;
     }
+
+    using state = boost_modulator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

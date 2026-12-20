@@ -2,7 +2,7 @@
 /**
  * @file fuzzy_pid.hpp
  * @brief Provides a Fuzzy Logic PID controller with LUT-based parameter tuning.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/fuzzy_pid.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/fuzzy_pid.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_flpid.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/advance/surf_search.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a Fuzzy Logic PID controller with LUT-based parameter tuning.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct fuzzy_pid
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_lut2d_t = typename surf_search<CtlScalar>::ctl_lut2d_t;    ///< Shared type from surf_search.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;     ///< Shared type from continuous_pid.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct fuzzy_pid
     /**
      * @brief Data structure for the Fuzzy PID controller.
      */
-    typedef struct _tag_fuzzy_pid_t
+    struct ctl_fuzzy_pid_t
     {
         /**
          * @brief The underlying standard PID controller.
@@ -83,97 +83,95 @@ template <typename CtlScalar = float> struct fuzzy_pid
          * @brief The sampling frequency of the controller.
          */
         ctrl_gt inv_fs_ctrl;
-    } ctl_fuzzy_pid_t;
 
-    /**
-     * @brief Clears the internal states of the Fuzzy PID controller.
-     * @param[out] fp Pointer to the Fuzzy PID instance.
-     */
-    static inline void ctl_clear_fuzzy_pid(ctl_fuzzy_pid_t* fp)
-    {
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fp->pid);
-        fp->last_error = 0;
-    }
-
-    /**
-     * @brief Executes one step of the fuzzy PID controller.
-     * @details Input scaling is precomputed during initialization. The selected scalar type determines the arithmetic.
-     * @param[in,out] fp Fuzzy PID instance.
-     * @param[in] target Reference for this control sample.
-     * @param[in] feedback Measured output on the same scale as the reference.
-     * @return Controller output after the fuzzy gain adjustment.
-     */
-    static inline ctrl_gt ctl_step_fuzzy_pid(ctl_fuzzy_pid_t* fp, ctrl_gt target, ctrl_gt feedback)
-    {
-        ctrl_gt error = target - feedback;
-        ctrl_gt error_change = error - fp->last_error;
-        fp->last_error = error;
-        ctrl_gt e_quantized = control_math<CtlScalar>::scalar_mul((error), (fp->e_q_factor));
-        ctrl_gt ec_quantized = control_math<CtlScalar>::scalar_mul((error_change), (fp->ec_q_factor));
-        ctrl_gt d_kp = surf_search<CtlScalar>::ctl_step_interpolate_lut2d(&fp->d_kp_lut, e_quantized, ec_quantized);
-        ctrl_gt d_ki = surf_search<CtlScalar>::ctl_step_interpolate_lut2d(&fp->d_ki_lut, e_quantized, ec_quantized);
-        ctrl_gt d_kd = surf_search<CtlScalar>::ctl_step_interpolate_lut2d(&fp->d_kd_lut, e_quantized, ec_quantized);
-        fp->pid.kp = fp->base_kp + d_kp;
-        fp->pid.ki = fp->base_ki + control_math<CtlScalar>::scalar_mul((d_ki), (fp->inv_fs_ctrl));
-        fp->pid.kd = fp->base_kd + control_math<CtlScalar>::scalar_mul((d_kd), (fp->fs_ctrl));
-        ctrl_gt zero_ctrl = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (fp->pid.kp < zero_ctrl)
-            fp->pid.kp = zero_ctrl;
-        if (fp->pid.ki < zero_ctrl)
-            fp->pid.ki = zero_ctrl;
-        if (fp->pid.kd < zero_ctrl)
-            fp->pid.kd = zero_ctrl;
-        return continuous_pid<CtlScalar>::ctl_step_pid_par(&fp->pid, error);
-    }
-
-    /**
-     * @brief Initializes the Fuzzy PID controller.
-     * @param[out] fp Pointer to the Fuzzy PID instance.
-     * @param[in] base_kp The base proportional gain.
-     * @param[in] base_ti The base integral time constant (in seconds).
-     * @param[in] base_td The base derivative time constant (in seconds).
-     * @param[in] sat_max Maximum output saturation limit for the PID.
-     * @param[in] sat_min Minimum output saturation limit for the PID.
-     * @param[in] e_q_factor Quantization factor to scale the error before LUT lookup.
-     * @param[in] ec_q_factor Quantization factor to scale the change-in-error before LUT lookup.
-     * @param[in] d_kp_lut A fully initialized 2D LUT for delta_Kp.
-     * @param[in] d_ki_lut A fully initialized 2D LUT for delta_Ki.
-     * @param[in] d_kd_lut A fully initialized 2D LUT for delta_Kd.
-     * @param[in] fs The sampling frequency (Hz).
-     */
-    static inline void ctl_init_fuzzy_pid(ctl_fuzzy_pid_t* fp,
-        parameter_gt base_kp,
-        parameter_gt base_ti,
-        parameter_gt base_td,
-        ctrl_gt sat_max,
-        ctrl_gt sat_min,
-        parameter_gt e_q_factor,
-        parameter_gt ec_q_factor,
-        ctl_lut2d_t d_kp_lut,
-        ctl_lut2d_t d_ki_lut,
-        ctl_lut2d_t d_kd_lut,
-        parameter_gt fs)
-    {
-        assert(fs > ((parameter_gt)(0.0)));
-        parameter_gt base_ki = 0.0f;
-        if (base_ti > ((parameter_gt)(1.0e-12)))
+        /**
+         * @brief Clears the internal states of the Fuzzy PID controller.
+         */
+        void clear()
         {
-            base_ki = base_kp / base_ti;
+            this->pid.clear();
+            this->last_error = {};
         }
-        parameter_gt base_kd = base_kp * base_td;
-        fp->base_kp = ((ctrl_gt)((CtlScalar)(base_kp)));
-        fp->base_ki = ((ctrl_gt)((CtlScalar)(base_ki / fs)));
-        fp->base_kd = ((ctrl_gt)((CtlScalar)(base_kd * fs)));
-        fp->inv_fs_ctrl = ((ctrl_gt)((CtlScalar)(1.0f / fs)));
-        fp->fs_ctrl = ((ctrl_gt)((CtlScalar)(fs)));
-        fp->e_q_factor = ((ctrl_gt)((CtlScalar)(e_q_factor)));
-        fp->ec_q_factor = ((ctrl_gt)((CtlScalar)(ec_q_factor)));
-        fp->last_error = ((ctrl_gt)((CtlScalar)(0.0)));
-        fp->d_kp_lut = d_kp_lut;
-        fp->d_ki_lut = d_ki_lut;
-        fp->d_kd_lut = d_kd_lut;
-        continuous_pid<CtlScalar>::ctl_init_pid(&fp->pid, base_kp, base_ki, base_kd, fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&fp->pid, sat_max, sat_min);
-    }
+
+        /**
+         * @brief Executes one step of the fuzzy PID controller.
+         * @details Input scaling is precomputed during initialization. The selected scalar type determines the arithmetic.
+         * @param[in] target Reference for this control sample.
+         * @param[in] feedback Measured output on the same scale as the reference.
+         * @return Controller output after the fuzzy gain adjustment.
+         */
+        ctrl_gt step(ctrl_gt target, ctrl_gt feedback)
+        {
+            ctrl_gt error = target - feedback;
+            ctrl_gt error_change = error - this->last_error;
+            this->last_error = error;
+            ctrl_gt e_quantized = (error * this->e_q_factor);
+            ctrl_gt ec_quantized = (error_change * this->ec_q_factor);
+            ctrl_gt d_kp = this->d_kp_lut.step_interpolate(e_quantized, ec_quantized);
+            ctrl_gt d_ki = this->d_ki_lut.step_interpolate(e_quantized, ec_quantized);
+            ctrl_gt d_kd = this->d_kd_lut.step_interpolate(e_quantized, ec_quantized);
+            this->pid.kp = this->base_kp + d_kp;
+            this->pid.ki = this->base_ki + (d_ki * this->inv_fs_ctrl);
+            this->pid.kd = this->base_kd + (d_kd * this->fs_ctrl);
+            ctrl_gt zero_ctrl = CtlScalar(0.0);
+            if (this->pid.kp < zero_ctrl)
+                this->pid.kp = zero_ctrl;
+            if (this->pid.ki < zero_ctrl)
+                this->pid.ki = zero_ctrl;
+            if (this->pid.kd < zero_ctrl)
+                this->pid.kd = zero_ctrl;
+            return this->pid.step_par(error);
+        }
+
+        /**
+         * @brief Initializes the Fuzzy PID controller.
+         * @param[in] base_kp_arg The base proportional gain.
+         * @param[in] base_ti The base integral time constant (in seconds).
+         * @param[in] base_td The base derivative time constant (in seconds).
+         * @param[in] sat_max Maximum output saturation limit for the PID.
+         * @param[in] sat_min Minimum output saturation limit for the PID.
+         * @param[in] e_q_factor_arg Quantization factor to scale the error before LUT lookup.
+         * @param[in] ec_q_factor_arg Quantization factor to scale the change-in-error before LUT lookup.
+         * @param[in] d_kp_lut_arg A fully initialized 2D LUT for delta_Kp.
+         * @param[in] d_ki_lut_arg A fully initialized 2D LUT for delta_Ki.
+         * @param[in] d_kd_lut_arg A fully initialized 2D LUT for delta_Kd.
+         * @param[in] fs The sampling frequency (Hz).
+         */
+        void init(parameter_gt base_kp_arg,
+            parameter_gt base_ti,
+            parameter_gt base_td,
+            ctrl_gt sat_max,
+            ctrl_gt sat_min,
+            parameter_gt e_q_factor_arg,
+            parameter_gt ec_q_factor_arg,
+            ctl_lut2d_t d_kp_lut_arg,
+            ctl_lut2d_t d_ki_lut_arg,
+            ctl_lut2d_t d_kd_lut_arg,
+            parameter_gt fs)
+        {
+            assert(fs > CtlScalar(0.0));
+            parameter_gt base_ki_local = 0.0f;
+            if (base_ti > CtlScalar(1.0e-12))
+            {
+                base_ki_local = base_kp_arg / base_ti;
+            }
+            parameter_gt base_kd_local = base_kp_arg * base_td;
+            this->base_kp = CtlScalar(base_kp_arg);
+            this->base_ki = CtlScalar(base_ki_local / fs);
+            this->base_kd = CtlScalar(base_kd_local * fs);
+            this->inv_fs_ctrl = CtlScalar(1.0f / fs);
+            this->fs_ctrl = CtlScalar(fs);
+            this->e_q_factor = CtlScalar(e_q_factor_arg);
+            this->ec_q_factor = CtlScalar(ec_q_factor_arg);
+            this->last_error = CtlScalar(0.0);
+            this->d_kp_lut = d_kp_lut_arg;
+            this->d_ki_lut = d_ki_lut_arg;
+            this->d_kd_lut = d_kd_lut_arg;
+            this->pid.init(base_kp_arg, base_ki_local, base_kd_local, fs);
+            this->pid.set_limit(sat_max, sat_min);
+        }
+    };
+
+    using state = ctl_fuzzy_pid_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

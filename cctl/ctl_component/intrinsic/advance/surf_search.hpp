@@ -2,13 +2,14 @@
 /**
  * @file surf_search.hpp
  * @brief Provides 1D and 2D look-up table (LUT) functionalities.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/surf_search.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/surf_search.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_surf_search.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides 1D and 2D look-up table (LUT) functionalities.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct surf_search
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct surf_search
      * @brief Data structure for a 1D Look-Up Table.
      * @details The axis content must be a strictly monotonically increasing sequence.
      */
-    typedef struct _tag_lut1d_t
+    struct ctl_lut1d_t
     {
         /**
          * @brief The number of elements in the LUT axis.
@@ -40,73 +40,82 @@ template <typename CtlScalar = float> struct surf_search
          * @brief Pointer to the array of axis values.
          */
         const ctrl_gt* axis;
-    } ctl_lut1d_t;
 
-    /**
-     * @brief Performs a binary search to find the index of the lower bound for a target value.
-     * @param[in] lut Pointer to the 1D LUT instance.
-     * @param[in] target The value to search for in the axis.
-     * @return int32_t The index of the grid point immediately to the left of (or equal to) the target.
-     * Returns -1 if the target is below the first element.
-     * Returns (size-2) if the target is at or above the last element.
-     */
-    static inline int32_t ctl_search_lut1d_index(const ctl_lut1d_t* lut, ctrl_gt target)
-    {
-        if (target < lut->axis[0])
+        /**
+         * @brief Performs a binary search to find the index of the lower bound for a target value.
+         * @param[in] target The value to search for in the axis.
+         * @return int32_t The index of the grid point immediately to the left of (or equal to) the target.
+         * Returns -1 if the target is below the first element.
+         * Returns (size-2) if the target is at or above the last element.
+         */
+        int32_t search_index(ctrl_gt target) const
         {
-            return -1;
-        }
-        if (target >= lut->axis[lut->size - 1])
-        {
-            return lut->size - 2;
-        }
-        uint32_t left = 0;
-        uint32_t right = lut->size - 1;
-        while (left <= right)
-        {
-            uint32_t mid = left + (right - left) / 2;
-            if (lut->axis[mid] > target)
+            if (target < this->axis[0])
             {
-                right = mid - 1;
+                return -1;
             }
-            else
+            if (target >= this->axis[this->size - 1])
             {
-                left = mid + 1;
+                return this->size - 2;
             }
+            uint32_t left = 0;
+            uint32_t right = this->size - 1;
+            while (left <= right)
+            {
+                uint32_t mid = left + (right - left) / 2;
+                if (this->axis[mid] > target)
+                {
+                    right = mid - 1;
+                }
+                else
+                {
+                    left = mid + 1;
+                }
+            }
+            return right;
         }
-        return right;
-    }
 
-    /**
-     * @brief Performs 1D linear interpolation.
-     * @param[in] lut Pointer to the 1D LUT instance containing the x-axis data.
-     * @param[in] values Pointer to the array of y-axis values corresponding to the x-axis.
-     * @param[in] target The x-value at which to interpolate.
-     * @return ctrl_gt The interpolated y-value.
-     */
-    static inline ctrl_gt ctl_step_interpolate_lut1d(const ctl_lut1d_t* lut, const ctrl_gt* values, ctrl_gt target)
-    {
-        int32_t index = ctl_search_lut1d_index(lut, target);
-        if (index < 0)
+        /**
+         * @brief Performs 1D linear interpolation.
+         * @param[in] values Pointer to the array of y-axis values corresponding to the x-axis.
+         * @param[in] target The x-value at which to interpolate.
+         * @return ctrl_gt The interpolated y-value.
+         */
+        ctrl_gt step_interpolate(const ctrl_gt* values, ctrl_gt target) const
         {
-            return values[0];
+            int32_t index = this->search_index(target);
+            if (index < 0)
+            {
+                return values[0];
+            }
+            if ((uint32_t)index >= this->size - 1)
+            {
+                return values[this->size - 1];
+            }
+            ctrl_gt x0 = this->axis[index];
+            ctrl_gt y0 = values[index];
+            ctrl_gt x1 = this->axis[index + 1];
+            ctrl_gt y1 = values[index + 1];
+            ctrl_gt weight = (CtlScalar((target - x0)) / (x1 - x0));
+            return y0 + (weight * (y1 - y0));
         }
-        if ((uint32_t)index >= lut->size - 1)
+
+        /**
+         * @brief Initializes a 1D Look-Up Table.
+         * @param[in] axis_arg Pointer to the array of axis data.
+         * @param[in] size_arg The number of elements in the axis array.
+         */
+        void init(const ctrl_gt* axis_arg, uint32_t size_arg)
         {
-            return values[lut->size - 1];
+            this->axis = axis_arg;
+            this->size = size_arg;
         }
-        ctrl_gt x0 = lut->axis[index];
-        ctrl_gt y0 = values[index];
-        ctrl_gt x1 = lut->axis[index + 1];
-        ctrl_gt y1 = values[index + 1];
-        ctrl_gt weight = control_math<CtlScalar>::scalar_div((target - x0), (x1 - x0));
-        return y0 + control_math<CtlScalar>::scalar_mul((weight), ((y1 - y0)));
-    }
+    };
 
     /**
      * @brief Data structure for a 2D LUT with non-uniformly spaced axes.
      */
-    typedef struct _tag_lut2d_t
+    struct ctl_lut2d_t
     {
         /**
          * @brief 1D LUT for the first dimension (x-axis).
@@ -120,41 +129,59 @@ template <typename CtlScalar = float> struct surf_search
          * @brief Flattened one-dimensional storage for contiguous access.
          */
         const ctrl_gt* surface;
-    } ctl_lut2d_t;
 
-    /**
-     * @brief Performs 2D bilinear interpolation on a non-uniform grid.
-     * @param[in] lut Pointer to the 2D LUT instance.
-     * @param[in] target1 The target value on the 1st axis.
-     * @param[in] target2 The target value on the 2nd axis.
-     * @return ctrl_gt The interpolated surface value.
-     */
-    static inline ctrl_gt ctl_step_interpolate_lut2d(const ctl_lut2d_t* lut, ctrl_gt target1, ctrl_gt target2)
-    {
-        int32_t idx1 = ctl_search_lut1d_index(&lut->dim1_axis, target1);
-        int32_t idx2 = ctl_search_lut1d_index(&lut->dim2_axis, target2);
-        idx1 = (idx1 < 0) ? 0 : idx1;
-        idx2 = (idx2 < 0) ? 0 : idx2;
-        idx1 = (idx1 > (int32_t)lut->dim1_axis.size - 2) ? (lut->dim1_axis.size - 2) : idx1;
-        idx2 = (idx2 > (int32_t)lut->dim2_axis.size - 2) ? (lut->dim2_axis.size - 2) : idx2;
-        uint32_t y_size = lut->dim2_axis.size;
-        ctrl_gt p00 = lut->surface[idx1 * y_size + idx2];
-        ctrl_gt p10 = lut->surface[idx1 * y_size + (idx2 + 1)];
-        ctrl_gt p01 = lut->surface[(idx1 + 1) * y_size + idx2];
-        ctrl_gt p11 = lut->surface[(idx1 + 1) * y_size + (idx2 + 1)];
-        ctrl_gt w1 = control_math<CtlScalar>::scalar_div((target1 - lut->dim1_axis.axis[idx1]),
-            (lut->dim1_axis.axis[idx1 + 1] - lut->dim1_axis.axis[idx1]));
-        ctrl_gt w2 = control_math<CtlScalar>::scalar_div((target2 - lut->dim2_axis.axis[idx2]),
-            (lut->dim2_axis.axis[idx2 + 1] - lut->dim2_axis.axis[idx2]));
-        ctrl_gt r1 = p00 + control_math<CtlScalar>::scalar_mul((w1), (p10 - p00));
-        ctrl_gt r2 = p01 + control_math<CtlScalar>::scalar_mul((w1), (p11 - p01));
-        return r1 + control_math<CtlScalar>::scalar_mul((w2), (r2 - r1));
-    }
+        /**
+         * @brief Performs 2D bilinear interpolation on a non-uniform grid.
+         * @param[in] target1 The target value on the 1st axis.
+         * @param[in] target2 The target value on the 2nd axis.
+         * @return ctrl_gt The interpolated surface value.
+         */
+        ctrl_gt step_interpolate(ctrl_gt target1, ctrl_gt target2) const
+        {
+            int32_t idx1 = this->dim1_axis.search_index(target1);
+            int32_t idx2 = this->dim2_axis.search_index(target2);
+            idx1 = (idx1 < 0) ? 0 : idx1;
+            idx2 = (idx2 < 0) ? 0 : idx2;
+            idx1 = (idx1 > (int32_t)this->dim1_axis.size - 2) ? (this->dim1_axis.size - 2) : idx1;
+            idx2 = (idx2 > (int32_t)this->dim2_axis.size - 2) ? (this->dim2_axis.size - 2) : idx2;
+            uint32_t y_size = this->dim2_axis.size;
+            ctrl_gt p00 = this->surface[idx1 * y_size + idx2];
+            ctrl_gt p10 = this->surface[idx1 * y_size + (idx2 + 1)];
+            ctrl_gt p01 = this->surface[(idx1 + 1) * y_size + idx2];
+            ctrl_gt p11 = this->surface[(idx1 + 1) * y_size + (idx2 + 1)];
+            ctrl_gt w1 = (CtlScalar((target1 - this->dim1_axis.axis[idx1])) /
+                          (this->dim1_axis.axis[idx1 + 1] - this->dim1_axis.axis[idx1]));
+            ctrl_gt w2 = (CtlScalar((target2 - this->dim2_axis.axis[idx2])) /
+                          (this->dim2_axis.axis[idx2 + 1] - this->dim2_axis.axis[idx2]));
+            ctrl_gt r1 = p00 + (w1 * (p10 - p00));
+            ctrl_gt r2 = p01 + (w1 * (p11 - p01));
+            return r1 + (w2 * (r2 - r1));
+        }
+
+        /**
+         * @brief Initializes a 2D Look-Up Table.
+         * @param[in] axis1 Pointer to the array for the 1st axis.
+         * @param[in] size1 Number of elements in the 1st axis.
+         * @param[in] axis2 Pointer to the array for the 2nd axis.
+         * @param[in] size2 Number of elements in the 2nd axis.
+         * @param[in] surface_arg Pointer to the 2D array (size1 x size2) of surface data.
+         */
+        void init(const ctrl_gt* axis1,
+            uint32_t size1,
+            const ctrl_gt* axis2,
+            uint32_t size2,
+            const ctrl_gt* surface_arg)
+        {
+            this->dim1_axis.init(axis1, size1);
+            this->dim2_axis.init(axis2, size2);
+            this->surface = surface_arg;
+        }
+    };
 
     /**
      * @brief Data structure for a 2D LUT with uniformly spaced axes.
      */
-    typedef struct _tag_uniform_lut2d_t
+    struct ctl_uniform_lut2d_t
     {
         /**
          * @brief Minimum value of the x-axis.
@@ -184,124 +211,90 @@ template <typename CtlScalar = float> struct surf_search
          * @brief Flattened one-dimensional storage for contiguous access.
          */
         const ctrl_gt* surface;
-    } ctl_uniform_lut2d_t;
 
-    /**
-     * @brief Performs 2D bilinear interpolation on a uniform grid.
-     * @param[in] lut Pointer to the uniform 2D LUT instance.
-     * @param[in] x The target value on the x-axis.
-     * @param[in] y The target value on the y-axis.
-     * @return ctrl_gt The interpolated surface value.
-     */
-    static inline ctrl_gt ctl_step_interpolate_uniform_lut2d(const ctl_uniform_lut2d_t* lut, ctrl_gt x, ctrl_gt y)
-    {
-        ctrl_gt x_fidx = control_math<CtlScalar>::scalar_mul((x - lut->x_min), (lut->x_step_inv));
-        ctrl_gt y_fidx = control_math<CtlScalar>::scalar_mul((y - lut->y_min), (lut->y_step_inv));
-        ctrl_gt x_max_idx_ctrl = ((CtlScalar)(lut->x_size - 1U));
-        ctrl_gt y_max_idx_ctrl = ((CtlScalar)(lut->y_size - 1U));
-        ctrl_gt zero_ctrl = ((ctrl_gt)((CtlScalar)(0.0)));
-        x_fidx = control_math<CtlScalar>::saturation_static_inline((x_fidx), (x_max_idx_ctrl), (zero_ctrl));
-        y_fidx = control_math<CtlScalar>::saturation_static_inline((y_fidx), (y_max_idx_ctrl), (zero_ctrl));
-        uint32_t x_idx = (uint32_t)((int)(x_fidx));
-        uint32_t y_idx = (uint32_t)((int)(y_fidx));
-        ctrl_gt wx = x_fidx - ((CtlScalar)(x_idx));
-        ctrl_gt wy = y_fidx - ((CtlScalar)(y_idx));
-        if (x_idx >= lut->x_size - 1)
+        /**
+         * @brief Performs 2D bilinear interpolation on a uniform grid.
+         * @param[in] x The target value on the x-axis.
+         * @param[in] y The target value on the y-axis.
+         * @return ctrl_gt The interpolated surface value.
+         */
+        ctrl_gt step_interpolate(ctrl_gt x, ctrl_gt y) const
         {
-            x_idx = lut->x_size - 2;
-            wx = ((ctrl_gt)((CtlScalar)(1.0)));
+            ctrl_gt x_fidx = ((x - this->x_min) * this->x_step_inv);
+            ctrl_gt y_fidx = ((y - this->y_min) * this->y_step_inv);
+            ctrl_gt x_max_idx_ctrl = CtlScalar(this->x_size - 1U);
+            ctrl_gt y_max_idx_ctrl = CtlScalar(this->y_size - 1U);
+            ctrl_gt zero_ctrl = CtlScalar(0.0);
+            x_fidx = control_math<CtlScalar>::saturation_static_inline((x_fidx), (x_max_idx_ctrl), (zero_ctrl));
+            y_fidx = control_math<CtlScalar>::saturation_static_inline((y_fidx), (y_max_idx_ctrl), (zero_ctrl));
+            uint32_t x_idx = (uint32_t)((int)(x_fidx));
+            uint32_t y_idx = (uint32_t)((int)(y_fidx));
+            ctrl_gt wx = x_fidx - CtlScalar(x_idx);
+            ctrl_gt wy = y_fidx - CtlScalar(y_idx);
+            if (x_idx >= this->x_size - 1)
+            {
+                x_idx = this->x_size - 2;
+                wx = CtlScalar(1.0);
+            }
+            if (y_idx >= this->y_size - 1)
+            {
+                y_idx = this->y_size - 2;
+                wy = CtlScalar(1.0);
+            }
+            uint32_t y_size_local = this->y_size;
+            ctrl_gt p00 = this->surface[x_idx * y_size_local + y_idx];
+            ctrl_gt p10 = this->surface[x_idx * y_size_local + (y_idx + 1)];
+            ctrl_gt p01 = this->surface[(x_idx + 1) * y_size_local + y_idx];
+            ctrl_gt p11 = this->surface[(x_idx + 1) * y_size_local + (y_idx + 1)];
+            ctrl_gt r1 = p00 + (wx * (p10 - p00));
+            ctrl_gt r2 = p01 + (wx * (p11 - p01));
+            return r1 + (wy * (r2 - r1));
         }
-        if (y_idx >= lut->y_size - 1)
-        {
-            y_idx = lut->y_size - 2;
-            wy = ((ctrl_gt)((CtlScalar)(1.0)));
-        }
-        uint32_t y_size = lut->y_size;
-        ctrl_gt p00 = lut->surface[x_idx * y_size + y_idx];
-        ctrl_gt p10 = lut->surface[x_idx * y_size + (y_idx + 1)];
-        ctrl_gt p01 = lut->surface[(x_idx + 1) * y_size + y_idx];
-        ctrl_gt p11 = lut->surface[(x_idx + 1) * y_size + (y_idx + 1)];
-        ctrl_gt r1 = p00 + control_math<CtlScalar>::scalar_mul((wx), (p10 - p00));
-        ctrl_gt r2 = p01 + control_math<CtlScalar>::scalar_mul((wx), (p11 - p01));
-        return r1 + control_math<CtlScalar>::scalar_mul((wy), (r2 - r1));
-    }
 
-    /**
-     * @brief Initializes a 1D Look-Up Table.
-     * @param[out] lut Pointer to the 1D LUT instance.
-     * @param[in] axis Pointer to the array of axis data.
-     * @param[in] size The number of elements in the axis array.
-     */
-    static inline void ctl_init_lut1d(ctl_lut1d_t* lut, const ctrl_gt* axis, uint32_t size)
-    {
-        lut->axis = axis;
-        lut->size = size;
-    }
+        /**
+         * @brief Initializes a 2D LUT with a uniform grid.
+         * @param[in] x_min_arg Minimum value of the x-axis.
+         * @param[in] x_max Maximum value of the x-axis.
+         * @param[in] x_size_arg Number of points on the x-axis.
+         * @param[in] y_min_arg Minimum value of the y-axis.
+         * @param[in] y_max Maximum value of the y-axis.
+         * @param[in] y_size_arg Number of points on the y-axis.
+         * @param[in] surface_arg Pointer to the 2D array (x_size x y_size) of surface data.
+         */
+        void init(ctrl_gt x_min_arg,
+            ctrl_gt x_max,
+            uint32_t x_size_arg,
+            ctrl_gt y_min_arg,
+            ctrl_gt y_max,
+            uint32_t y_size_arg,
+            const ctrl_gt* surface_arg)
+        {
+            this->x_min = x_min_arg;
+            this->x_size = x_size_arg;
+            parameter_gt x_delta = CtlScalar(x_max) - CtlScalar(x_min_arg);
+            if (CtlScalar(std::fabs(CtlScalar(x_delta))) < 1e-9f)
+            {
+                this->x_step_inv = CtlScalar(0.0);
+            }
+            else
+            {
+                this->x_step_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(this->x_size - 1) / x_delta)));
+            }
+            this->y_min = y_min_arg;
+            this->y_size = y_size_arg;
+            parameter_gt y_delta = CtlScalar(y_max) - CtlScalar(y_min_arg);
+            if (CtlScalar(std::fabs(CtlScalar(y_delta))) < 1e-9f)
+            {
+                this->y_step_inv = CtlScalar(0.0);
+            }
+            else
+            {
+                this->y_step_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(this->y_size - 1) / y_delta)));
+            }
+            this->surface = surface_arg;
+        }
+    };
 
-    /**
-     * @brief Initializes a 2D Look-Up Table.
-     * @param[out] lut Pointer to the 2D LUT instance.
-     * @param[in] axis1 Pointer to the array for the 1st axis.
-     * @param[in] size1 Number of elements in the 1st axis.
-     * @param[in] axis2 Pointer to the array for the 2nd axis.
-     * @param[in] size2 Number of elements in the 2nd axis.
-     * @param[in] surface Pointer to the 2D array (size1 x size2) of surface data.
-     */
-    static inline void ctl_init_lut2d(ctl_lut2d_t* lut,
-        const ctrl_gt* axis1,
-        uint32_t size1,
-        const ctrl_gt* axis2,
-        uint32_t size2,
-        const ctrl_gt* surface)
-    {
-        ctl_init_lut1d(&lut->dim1_axis, axis1, size1);
-        ctl_init_lut1d(&lut->dim2_axis, axis2, size2);
-        lut->surface = surface;
-    }
-
-    /**
-     * @brief Initializes a 2D LUT with a uniform grid.
-     * @param[out] lut Pointer to the uniform 2D LUT instance.
-     * @param[in] x_min Minimum value of the x-axis.
-     * @param[in] x_max Maximum value of the x-axis.
-     * @param[in] x_size Number of points on the x-axis.
-     * @param[in] y_min Minimum value of the y-axis.
-     * @param[in] y_max Maximum value of the y-axis.
-     * @param[in] y_size Number of points on the y-axis.
-     * @param[in] surface Pointer to the 2D array (x_size x y_size) of surface data.
-     */
-    static inline void ctl_init_uniform_lut2d(ctl_uniform_lut2d_t* lut,
-        ctrl_gt x_min,
-        ctrl_gt x_max,
-        uint32_t x_size,
-        ctrl_gt y_min,
-        ctrl_gt y_max,
-        uint32_t y_size,
-        const ctrl_gt* surface)
-    {
-        lut->x_min = x_min;
-        lut->x_size = x_size;
-        parameter_gt x_delta = ((parameter_gt)((CtlScalar)(x_max))) - ((parameter_gt)((CtlScalar)(x_min)));
-        if (((parameter_gt)std::fabs((CtlScalar)(x_delta))) < 1e-9f)
-        {
-            lut->x_step_inv = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        else
-        {
-            lut->x_step_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(lut->x_size - 1) / x_delta)));
-        }
-        lut->y_min = y_min;
-        lut->y_size = y_size;
-        parameter_gt y_delta = ((parameter_gt)((CtlScalar)(y_max))) - ((parameter_gt)((CtlScalar)(y_min)));
-        if (((parameter_gt)std::fabs((CtlScalar)(y_delta))) < 1e-9f)
-        {
-            lut->y_step_inv = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        else
-        {
-            lut->y_step_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(lut->y_size - 1) / y_delta)));
-        }
-        lut->surface = surface;
-    }
+    using state = ctl_lut1d_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

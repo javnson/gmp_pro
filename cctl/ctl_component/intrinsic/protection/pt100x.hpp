@@ -2,13 +2,14 @@
 /**
  * @file pt100x.hpp
  * @brief Specialized Power Electronics Protection Library.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/protection/pt100x.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/protection/pt100x.h.
  */
 // Implementation: ctl/component/intrinsic/protection/src/ctl_prot_pt100x.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Specialized Power Electronics Protection Library.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pt100x
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;           ///< Shared type from control_math.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct pt100x
      * and trips if the temperature exceeds the safe limit.
      * Optimized to use only 1 subtraction and 2 multiplications per step.
      */
-    typedef struct _tag_prot_pt_sensor_t
+    struct ctl_prot_pt_sensor_t
     {
         /**
          * @brief Master enable flag.
@@ -71,85 +71,83 @@ template <typename CtlScalar = float> struct pt100x
          * @brief Recorded peak temperature in Celsius.
          */
         parameter_gt fault_record_val;
-    } ctl_prot_pt_sensor_t;
 
-    /**
-     * @brief Step: Evaluates PT100/PT1000 Temperature Protection (Peak Mode).
-     * @note Because thermal dynamics are extremely slow, this function should IDEALLY
-     * be placed in the slow background loop (e.g., 1ms or 10ms task), NOT the 20kHz ISR.
-     *
-     * @param[in,out] node Pointer to the temperature node.
-     * @param[in] raw_adc_input The raw ADC feedback (Voltage, PU, or raw integer).
-     * @return uint32_t The status bit if tripped, otherwise 0.
-     */
-    static inline uint32_t ctl_task_prot_pt_sensor(ctl_prot_pt_sensor_t* node, ctrl_gt raw_adc_input)
-    {
-        if (!node->is_enabled)
-            return 0;
-        parameter_gt r_sensor = ((parameter_gt)((CtlScalar)(raw_adc_input))) * node->adc_to_ohm_gain;
-        parameter_gt current_temp_c = (r_sensor - node->r0) * node->inv_alpha_r0;
-        if (current_temp_c > node->temp_limit_c)
+        /**
+         * @brief Step: Evaluates PT100/PT1000 Temperature Protection (Peak Mode).
+         * @note Because thermal dynamics are extremely slow, this function should IDEALLY
+         * be placed in the slow background loop (e.g., 1ms or 10ms task), NOT the 20kHz ISR.
+         *
+         * @param[in] raw_adc_input The raw ADC feedback (Voltage, PU, or raw integer).
+         * @return uint32_t The status bit if tripped, otherwise 0.
+         */
+        uint32_t task(ctrl_gt raw_adc_input)
         {
-            if (node->current_count < node->trip_limit_count)
+            if (!this->is_enabled)
+                return 0;
+            parameter_gt r_sensor = CtlScalar(raw_adc_input) * this->adc_to_ohm_gain;
+            parameter_gt current_temp_c = (r_sensor - this->r0) * this->inv_alpha_r0;
+            if (current_temp_c > this->temp_limit_c)
             {
-                node->current_count++;
-            }
-            if (node->current_count >= node->trip_limit_count)
-            {
-                if (current_temp_c > node->fault_record_val)
+                if (this->current_count < this->trip_limit_count)
                 {
-                    node->fault_record_val = current_temp_c;
+                    this->current_count++;
                 }
-                return node->status_bit;
+                if (this->current_count >= this->trip_limit_count)
+                {
+                    if (current_temp_c > this->fault_record_val)
+                    {
+                        this->fault_record_val = current_temp_c;
+                    }
+                    return this->status_bit;
+                }
             }
+            else
+            {
+                this->current_count = {};
+            }
+            return 0;
         }
-        else
+
+        /**
+         * @brief Process one platinum resistance sensor reading and evaluate its protection state.
+         * @param[in] raw_adc_input Raw converter sample in counts.
+         * @return The active protection bit, or zero if the input does not trip the configured protection.
+         */
+        uint32_t step(ctrl_gt raw_adc_input)
         {
-            node->current_count = 0;
+            return this->task(raw_adc_input);
         }
-        return 0;
-    }
 
-    /**
-     * @brief Process one platinum resistance sensor reading and evaluate its protection state.
-     * @param[in,out] node Prot pt sensor instance.
-     * @param[in] raw_adc_input Raw converter sample in counts.
-     * @return The active protection bit, or zero if the input does not trip the configured protection.
-     */
-    static inline uint32_t ctl_step_prot_pt_sensor(ctl_prot_pt_sensor_t* node, ctrl_gt raw_adc_input)
-    {
-        return ctl_task_prot_pt_sensor(node, raw_adc_input);
-    }
+        /**
+         * @brief Initializes a PT-series temperature protection node.
+         *
+         * @param[in] status_bit_arg The error bitmask for this fault.
+         * @param[in] temp_limit_c_arg Maximum allowed temperature in Celsius.
+         * @param[in] adc_gain The hardware-specific gain mapping ADC PU to Ohms.
+         * @param[in] r0_arg Sensor base resistance (100.0f for PT100, 1000.0f for PT1000).
+         * @param[in] alpha Temperature coefficient (typically 0.00385f for Platinum).
+         * @param[in] trip_limit Debounce count.
+         */
+        void init(uint32_t status_bit_arg,
+            parameter_gt temp_limit_c_arg,
+            parameter_gt adc_gain,
+            parameter_gt r0_arg,
+            parameter_gt alpha,
+            uint16_t trip_limit)
+        {
+            this->is_enabled = {};
+            this->temp_limit_c = temp_limit_c_arg;
+            this->adc_to_ohm_gain = adc_gain;
+            this->r0 = r0_arg;
+            parameter_gt pre_calc = 1.0f / (r0_arg * alpha);
+            this->inv_alpha_r0 = pre_calc;
+            this->trip_limit_count = trip_limit;
+            this->current_count = {};
+            this->status_bit = status_bit_arg;
+            this->fault_record_val = CtlScalar(0.0);
+        }
+    };
 
-    /**
-     * @brief Initializes a PT-series temperature protection node.
-     *
-     * @param[out] node Pointer to the temperature protection node.
-     * @param[in] status_bit The error bitmask for this fault.
-     * @param[in] temp_limit_c Maximum allowed temperature in Celsius.
-     * @param[in] adc_gain The hardware-specific gain mapping ADC PU to Ohms.
-     * @param[in] r0 Sensor base resistance (100.0f for PT100, 1000.0f for PT1000).
-     * @param[in] alpha Temperature coefficient (typically 0.00385f for Platinum).
-     * @param[in] trip_limit Debounce count.
-     */
-    static inline void ctl_init_prot_pt_sensor(ctl_prot_pt_sensor_t* node,
-        uint32_t status_bit,
-        parameter_gt temp_limit_c,
-        parameter_gt adc_gain,
-        parameter_gt r0,
-        parameter_gt alpha,
-        uint16_t trip_limit)
-    {
-        node->is_enabled = 0;
-        node->temp_limit_c = temp_limit_c;
-        node->adc_to_ohm_gain = adc_gain;
-        node->r0 = r0;
-        parameter_gt pre_calc = 1.0f / (r0 * alpha);
-        node->inv_alpha_r0 = pre_calc;
-        node->trip_limit_count = trip_limit;
-        node->current_count = 0;
-        node->status_bit = status_bit;
-        node->fault_record_val = ((parameter_gt)(0.0));
-    }
+    using state = ctl_prot_pt_sensor_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

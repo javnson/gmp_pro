@@ -2,13 +2,14 @@
 /**
  * @file npc_modulator.hpp
  * @brief Three-level neutral-point-clamped PWM with current-dependent dead-time compensation.
- * @details C++17 floating-point control API derived from ctl/component/interface/npc_modulator.h.
+ * @details C++17 control API derived from ctl/component/interface/npc_modulator.h.
  */
 // Implementation: ctl/component/interface/src/ctl_if_pwm_npc.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Three-level neutral-point-clamped PWM with current-dependent dead-time compensation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct npc_modulator
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector3_t = typename control_math<CtlScalar>::ctl_vector3_t; ///< Shared type from control_math.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;             ///< Shared type from control_math.
@@ -32,7 +32,7 @@ template <typename CtlScalar = float> struct npc_modulator
     /**
      * @brief Neutral-point-clamped modulation inputs, state and six compare values.
      */
-    typedef struct _tag_npc_modulator
+    struct npc_modulator_t
     {
         /**
          * @brief Voltage reference (-1.0 to 1.0)
@@ -78,38 +78,170 @@ template <typename CtlScalar = float> struct npc_modulator
          * @brief Nonzero to apply current-dependent dead-time compensation.
          */
         fast_gt flag_enable_deadband_compensator;
-    } npc_modulator_t;
 
-    /**
-     * @brief Clears the internal states of the modulation module.
-     * @param[in,out] mod Pointer to the `npc_modulator_t` structure.
-     */
-    static inline void ctl_clear_npc_modulator(npc_modulator_t* mod)
-    {
-        mod->pwm_out[0] = 0;
-        mod->pwm_out[1] = 0;
-        mod->pwm_out[2] = 0;
-        mod->pwm_out[3] = 0;
-        mod->pwm_out[4] = 0;
-        mod->pwm_out[5] = 0;
-        control_math<CtlScalar>::ctl_vector3_clear(&mod->vabc_out);
-        mod->last_current_dir[control_math<CtlScalar>::phase_A] = 0;
-        mod->last_current_dir[control_math<CtlScalar>::phase_B] = 0;
-        mod->last_current_dir[control_math<CtlScalar>::phase_C] = 0;
-    }
+        /**
+         * @brief Clears the internal states of the modulation module.
+         */
+        void clear()
+        {
+            this->pwm_out[0] = {};
+            this->pwm_out[1] = {};
+            this->pwm_out[2] = {};
+            this->pwm_out[3] = {};
+            this->pwm_out[4] = {};
+            this->pwm_out[5] = {};
+            this->vabc_out = {};
+            this->last_current_dir[control_math<CtlScalar>::phase_A] = {};
+            this->last_current_dir[control_math<CtlScalar>::phase_B] = {};
+            this->last_current_dir[control_math<CtlScalar>::phase_C] = {};
+        }
 
-    /**
-     * @brief Get the computed PWM compare value for a specific switch.
-     * @param[in] mod Pointer to the modulator.
-     * @param[in] phase Phase index (0=A, 1=B, 2=C).
-     * @param[in] is_inner 0 for Outer Switch (S1/S4-like), 1 for Inner Switch (S2/S3-like).
-     * @return The PWM compare value to be written to the register.
-     */
-    static inline pwm_gt ctl_npc_get_pwm_cmp(const npc_modulator_t* mod, int phase, int is_inner)
-    {
-        int idx = (phase << 1) + (is_inner ? 1 : 0);
-        return mod->pwm_out[idx];
-    }
+        /**
+         * @brief Get the computed PWM compare value for a specific switch.
+         * @param[in] phase Phase index (0=A, 1=B, 2=C).
+         * @param[in] is_inner 0 for Outer Switch (S1/S4-like), 1 for Inner Switch (S2/S3-like).
+         * @return The PWM compare value to be written to the register.
+         */
+        pwm_gt npc_get_pwm_cmp(int phase, int is_inner) const
+        {
+            int idx = (phase << 1) + (is_inner ? 1 : 0);
+            return this->pwm_out[idx];
+        }
+
+        /**
+         * @brief Step to execute the modulator.
+         */
+        void step()
+        {
+            int i;
+            control_math<CtlScalar>::ctl_ct_iclarke(&this->vab0_out, &this->vabc_out);
+            for (i = 0; i < 3; ++i)
+            {
+                ctrl_gt v_ref = this->vabc_out.dat[i];
+                pwm_gt cmp_outer = 0;
+                pwm_gt cmp_inner = 0;
+                if (v_ref >= 0)
+                {
+                    cmp_outer = ((pwm_gt)(CtlScalar(v_ref) * CtlScalar(this->pwm_full_scale)));
+                    cmp_inner = this->pwm_full_scale;
+                }
+                else
+                {
+                    cmp_outer = 0;
+                    cmp_inner = ((pwm_gt)(CtlScalar(CtlScalar(1.0) + v_ref) * CtlScalar(this->pwm_full_scale)));
+                }
+                if (this->flag_enable_deadband_compensator)
+                {
+                    int dir = get_current_zone(this->iuvw->dat[i],
+                        this->current_deadband,
+                        this->current_hysteresis_band,
+                        &this->last_current_dir[i]);
+                    if (dir == 1)
+                    {
+                        if (v_ref >= 0)
+                            cmp_outer += this->pwm_deadband_comp_val;
+                        else
+                            cmp_inner += this->pwm_deadband_comp_val;
+                    }
+                    else if (dir == -1)
+                    {
+                        if (v_ref >= 0)
+                            cmp_outer -= this->pwm_deadband_comp_val;
+                        else
+                            cmp_inner -= this->pwm_deadband_comp_val;
+                    }
+                }
+                this->pwm_out[((i) * 2)] =
+                    ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(cmp_outer),
+                        CtlScalar(this->pwm_full_scale),
+                        CtlScalar(0)));
+                this->pwm_out[((i) * 2 + 1)] =
+                    ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(cmp_inner),
+                        CtlScalar(this->pwm_full_scale),
+                        CtlScalar(0)));
+            }
+        }
+
+        /**
+         * @brief Step to execute the modulator.
+         */
+        void step_npc_svpwm_modulator()
+        {
+            int i;
+            control_math<CtlScalar>::ctl_ct_svpwm_calc(&this->vab0_out, &this->vabc_out);
+            for (i = 0; i < 3; ++i)
+            {
+                ctrl_gt v_ref = this->vabc_out.dat[i];
+                pwm_gt cmp_outer = 0;
+                pwm_gt cmp_inner = 0;
+                if (v_ref >= 0)
+                {
+                    cmp_outer = ((pwm_gt)(CtlScalar(v_ref) * CtlScalar(this->pwm_full_scale)));
+                    cmp_inner = this->pwm_full_scale;
+                }
+                else
+                {
+                    cmp_outer = 0;
+                    ctrl_gt v_abs = control_math<CtlScalar>::abs_static_inline(v_ref);
+                    cmp_inner =
+                        ((pwm_gt)(CtlScalar(((ctrl_gt)(CtlScalar(1.0)) - v_abs)) * CtlScalar(this->pwm_full_scale)));
+                }
+                if (this->flag_enable_deadband_compensator)
+                {
+                    int dir = get_current_zone(this->iuvw->dat[i],
+                        this->current_deadband,
+                        this->current_hysteresis_band,
+                        &this->last_current_dir[i]);
+                    if (dir == 1)
+                    {
+                        if (v_ref >= 0)
+                            cmp_outer += this->pwm_deadband_comp_val;
+                        else
+                            cmp_inner += this->pwm_deadband_comp_val;
+                    }
+                    else if (dir == -1)
+                    {
+                        if (v_ref >= 0)
+                            cmp_outer -= this->pwm_deadband_comp_val;
+                        else
+                            cmp_inner -= this->pwm_deadband_comp_val;
+                    }
+                }
+                this->pwm_out[((i) * 2)] =
+                    ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(cmp_outer),
+                        CtlScalar(this->pwm_full_scale),
+                        CtlScalar(0)));
+                this->pwm_out[((i) * 2 + 1)] =
+                    ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(cmp_inner),
+                        CtlScalar(this->pwm_full_scale),
+                        CtlScalar(0)));
+            }
+        }
+
+        /**
+         * @brief Initializes the three-phase NPC bridge modulation module.
+         *
+         * @note Set the compensation enable flag explicitly before the first modulation step.
+         * @param[in] pwm_full_scale_arg PWM counter period in timer ticks.
+         * @param[in] pwm_deadband_comp_val_arg Dead-time correction magnitude in timer ticks.
+         * @param[in] _iuvw Borrowed A/B/C current vector. Refresh it before each compensated PWM update.
+         * @param[in] current_deadband_arg Zero-current deadband in phase-current units.
+         * @param[in] current_hysteresis Width of the direction hysteresis band in phase-current units.
+         */
+        void init(pwm_gt pwm_full_scale_arg,
+            pwm_gt pwm_deadband_comp_val_arg,
+            ctl_vector3_t* _iuvw,
+            ctrl_gt current_deadband_arg,
+            ctrl_gt current_hysteresis)
+        {
+            this->iuvw = _iuvw;
+            this->pwm_full_scale = pwm_full_scale_arg;
+            this->pwm_deadband_comp_val = pwm_deadband_comp_val_arg;
+            this->current_deadband = current_deadband_arg;
+            this->current_hysteresis_band = current_hysteresis;
+            this->clear();
+        }
+    };
 
     /**
      * @brief Determines the current direction zone for dead-time compensation.
@@ -149,122 +281,6 @@ template <typename CtlScalar = float> struct npc_modulator
     }
 
     /**
-     * @brief Step to execute the modulator.
-     * @param[in,out] mod Pointer to the modulator.
-     */
-    static inline void ctl_step_npc_modulator(npc_modulator_t* mod)
-    {
-        assert(mod);
-        int i;
-        control_math<CtlScalar>::ctl_ct_iclarke(&mod->vab0_out, &mod->vabc_out);
-        for (i = 0; i < 3; ++i)
-        {
-            ctrl_gt v_ref = mod->vabc_out.dat[i];
-            pwm_gt cmp_outer = 0;
-            pwm_gt cmp_inner = 0;
-            if (v_ref >= 0)
-            {
-                cmp_outer = ((pwm_gt)((CtlScalar)(v_ref) * (CtlScalar)(mod->pwm_full_scale)));
-                cmp_inner = mod->pwm_full_scale;
-            }
-            else
-            {
-                cmp_outer = 0;
-                cmp_inner =
-                    ((pwm_gt)((CtlScalar)(((ctrl_gt)((CtlScalar)(1.0))) + v_ref) * (CtlScalar)(mod->pwm_full_scale)));
-            }
-            if (mod->flag_enable_deadband_compensator)
-            {
-                int dir = get_current_zone(mod->iuvw->dat[i],
-                    mod->current_deadband,
-                    mod->current_hysteresis_band,
-                    &mod->last_current_dir[i]);
-                if (dir == 1)
-                {
-                    if (v_ref >= 0)
-                        cmp_outer += mod->pwm_deadband_comp_val;
-                    else
-                        cmp_inner += mod->pwm_deadband_comp_val;
-                }
-                else if (dir == -1)
-                {
-                    if (v_ref >= 0)
-                        cmp_outer -= mod->pwm_deadband_comp_val;
-                    else
-                        cmp_inner -= mod->pwm_deadband_comp_val;
-                }
-            }
-            mod->pwm_out[((i) * 2)] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(cmp_outer)),
-                    ((CtlScalar)(mod->pwm_full_scale)),
-                    ((CtlScalar)(0))));
-            mod->pwm_out[((i) * 2 + 1)] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(cmp_inner)),
-                    ((CtlScalar)(mod->pwm_full_scale)),
-                    ((CtlScalar)(0))));
-        }
-    }
-
-    /**
-     * @brief Step to execute the modulator.
-     * @param[in,out] mod Pointer to the modulator.
-     */
-    static inline void ctl_step_npc_svpwm_modulator(npc_modulator_t* mod)
-    {
-        assert(mod);
-        int i;
-        control_math<CtlScalar>::ctl_ct_svpwm_calc(&mod->vab0_out, &mod->vabc_out);
-        for (i = 0; i < 3; ++i)
-        {
-            ctrl_gt v_ref = mod->vabc_out.dat[i];
-            pwm_gt cmp_outer = 0;
-            pwm_gt cmp_inner = 0;
-            if (v_ref >= 0)
-            {
-                cmp_outer = ((pwm_gt)((CtlScalar)(v_ref) * (CtlScalar)(mod->pwm_full_scale)));
-                cmp_inner = mod->pwm_full_scale;
-            }
-            else
-            {
-                cmp_outer = 0;
-                ctrl_gt v_abs = control_math<CtlScalar>::abs_static_inline(v_ref);
-                cmp_inner = ((
-                    pwm_gt)((CtlScalar)(control_math<CtlScalar>::scalar_sub((((ctrl_gt)((CtlScalar)(1.0)))), (v_abs))) *
-                            (CtlScalar)(mod->pwm_full_scale)));
-            }
-            if (mod->flag_enable_deadband_compensator)
-            {
-                int dir = get_current_zone(mod->iuvw->dat[i],
-                    mod->current_deadband,
-                    mod->current_hysteresis_band,
-                    &mod->last_current_dir[i]);
-                if (dir == 1)
-                {
-                    if (v_ref >= 0)
-                        cmp_outer += mod->pwm_deadband_comp_val;
-                    else
-                        cmp_inner += mod->pwm_deadband_comp_val;
-                }
-                else if (dir == -1)
-                {
-                    if (v_ref >= 0)
-                        cmp_outer -= mod->pwm_deadband_comp_val;
-                    else
-                        cmp_inner -= mod->pwm_deadband_comp_val;
-                }
-            }
-            mod->pwm_out[((i) * 2)] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(cmp_outer)),
-                    ((CtlScalar)(mod->pwm_full_scale)),
-                    ((CtlScalar)(0))));
-            mod->pwm_out[((i) * 2 + 1)] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(cmp_inner)),
-                    ((CtlScalar)(mod->pwm_full_scale)),
-                    ((CtlScalar)(0))));
-        }
-    }
-
-    /**
      * @brief Locate the outer switch pair for a given phase.
      * @param[in] phase Phase number, from 0 for A through 2 for C.
      * @return Zero-based index into the six PWM compare values.
@@ -284,30 +300,6 @@ template <typename CtlScalar = float> struct npc_modulator
         return ((phase) * 2 + 1);
     }
 
-    /**
-     * @brief Initializes the three-phase NPC bridge modulation module.
-     *
-     * @note Set the compensation enable flag explicitly before the first modulation step.
-     * @param[in,out] mod NPC compare outputs and current-direction state to initialize.
-     * @param[in] pwm_full_scale PWM counter period in timer ticks.
-     * @param[in] pwm_deadband_comp_val Dead-time correction magnitude in timer ticks.
-     * @param[in] _iuvw Borrowed A/B/C current vector. Refresh it before each compensated PWM update.
-     * @param[in] current_deadband Zero-current deadband in phase-current units.
-     * @param[in] current_hysteresis Width of the direction hysteresis band in phase-current units.
-     */
-    static inline void ctl_init_npc_modulator(npc_modulator_t* mod,
-        pwm_gt pwm_full_scale,
-        pwm_gt pwm_deadband_comp_val,
-        ctl_vector3_t* _iuvw,
-        ctrl_gt current_deadband,
-        ctrl_gt current_hysteresis)
-    {
-        mod->iuvw = _iuvw;
-        mod->pwm_full_scale = pwm_full_scale;
-        mod->pwm_deadband_comp_val = pwm_deadband_comp_val;
-        mod->current_deadband = current_deadband;
-        mod->current_hysteresis_band = current_hysteresis;
-        ctl_clear_npc_modulator(mod);
-    }
+    using state = npc_modulator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

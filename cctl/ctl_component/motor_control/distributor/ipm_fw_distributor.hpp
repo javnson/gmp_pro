@@ -2,7 +2,7 @@
 /**
  * @file ipm_fw_distributor.hpp
  * @brief Fixed-angle IPM current distribution with voltage feedback.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/distributor/ipm_fw_distributor.h.
+ * @details C++17 control API derived from ctl/component/motor_control/distributor/ipm_fw_distributor.h.
  */
 // Implementation: ctl/component/motor_control/distributor/src/ctl_mc_ipm_fw.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Fixed-angle IPM current distribution with voltage feedback.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct ipm_fw_distributor
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;     ///< Shared type from continuous_pid.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct ipm_fw_distributor
      * @brief Initialization parameters for the Constant Angle Current Distributor.
      * @details Use the controller parameter type for offline gains, limits and base values.
      */
-    typedef struct _tag_const_distributor_init
+    struct ipm_fw_distributor_init_t
     {
         /**
          * @brief Control loop execution frequency (Hz).
@@ -67,13 +67,13 @@ template <typename CtlScalar = float> struct ipm_fw_distributor
          * @brief Electrical angle for negative signed current (rad).
          */
         parameter_gt alpha_neg_torque;
-    } ipm_fw_distributor_init_t;
+    };
 
     /**
      * @brief Main structure for the Constant Angle Distributor real-time execution.
      * @details Retains only internal states, configuration, and outputs.
      */
-    typedef struct _tag_const_distributor
+    struct ipm_fw_distributor_t
     {
         /**
          * @brief Direct-axis reference (pu).
@@ -111,112 +111,98 @@ template <typename CtlScalar = float> struct ipm_fw_distributor
          * @brief PID controller for Field Weakening.
          */
         ctl_pid_t fw_pid;
-    } ipm_fw_distributor_t;
 
-    /**
-     * @brief Zero the current outputs, angle telemetry and PI memory.
-     * @param[in,out] dist Distributor with valid configuration.
-     * @post The enable flag, gains and configured limits are preserved.
-     */
-    static inline void ctl_clear_const_distributor(ipm_fw_distributor_t* dist)
-    {
-        dist->id = ((ctrl_gt)((CtlScalar)(0.0)));
-        dist->iq = ((ctrl_gt)((CtlScalar)(0.0)));
-        dist->alpha_out = ((ctrl_gt)((CtlScalar)(0.0)));
-        continuous_pid<CtlScalar>::ctl_clear_pid(&dist->fw_pid);
-    }
-
-    /**
-     * @brief Resolve a signed current request into the rotor d-q frame.
-     * @details Call once per sample at fs Hz. The selected d-to-q angle is in electrical radians. The signed
-     * current multiplies both trigonometric components. An angle of pi/2 therefore gives zero d current for
-     * either sign of the request.
-     * @param[in,out] dist Distributor with valid configuration.
-     * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
-     * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
-     * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
-     * @post Read the updated d and q references from dist.
-     */
-    static inline void ctl_step_const_distributor(ipm_fw_distributor_t* dist, ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
-    {
-        ctrl_gt alpha_base;
-        if (im < ((ctrl_gt)((CtlScalar)(0.0))))
+        /**
+         * @brief Zero the current outputs, angle telemetry and PI memory.
+         * @post The enable flag, gains and configured limits are preserved.
+         */
+        void clear_const_distributor()
         {
-            alpha_base = dist->alpha_neg_torque;
+            this->id = CtlScalar(0.0);
+            this->iq = CtlScalar(0.0);
+            this->alpha_out = CtlScalar(0.0);
+            this->fw_pid.clear();
         }
-        else
+
+        /**
+         * @brief Resolve a signed current request into the rotor d-q frame.
+         * @details Call once per sample at fs Hz. The selected d-to-q angle is in electrical radians. The signed
+         * current multiplies both trigonometric components. An angle of pi/2 therefore gives zero d current for
+         * either sign of the request.
+         * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
+         * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
+         * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
+         * @post Read the updated d and q references from dist.
+         */
+        void step_const_distributor(ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
         {
-            alpha_base = dist->alpha_const;
+            ctrl_gt alpha_base;
+            if (im < CtlScalar(0.0))
+            {
+                alpha_base = this->alpha_neg_torque;
+            }
+            else
+            {
+                alpha_base = this->alpha_const;
+            }
+            ctrl_gt delta_alpha = CtlScalar(0.0);
+            if (this->flag_enable_fw)
+            {
+                ctrl_gt u_sq = (ud * ud) + (uq * uq);
+                ctrl_gt u_amp = std::sqrt((u_sq));
+                ctrl_gt fw_err = u_amp - this->vs_limit;
+                delta_alpha = this->fw_pid.step_ser(fw_err);
+            }
+            this->alpha_out = control_math<CtlScalar>::saturation_static_inline((alpha_base + delta_alpha),
+                (this->alpha_lim_fw),
+                (CtlScalar(0.0)));
+            this->id = (im * std::cos(CtlScalar(6.283185307179586476925286766559) *
+                                      ((this->alpha_out * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373))))));
+            this->iq = (im * std::sin(CtlScalar(6.283185307179586476925286766559) *
+                                      ((this->alpha_out * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373))))));
         }
-        ctrl_gt delta_alpha = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (dist->flag_enable_fw)
+
+        /**
+         * @brief Read the most recent d-axis reference without advancing the PI.
+         * @return Signed rotor d-axis current reference in pu.
+         */
+        ctrl_gt get_const_distributor_id_ref() const
         {
-            ctrl_gt u_sq =
-                control_math<CtlScalar>::scalar_mul((ud), (ud)) + control_math<CtlScalar>::scalar_mul((uq), (uq));
-            ctrl_gt u_amp = std::sqrt((u_sq));
-            ctrl_gt fw_err = u_amp - dist->vs_limit;
-            delta_alpha = continuous_pid<CtlScalar>::ctl_step_pid_ser(&dist->fw_pid, fw_err);
+            return this->id;
         }
-        dist->alpha_out = control_math<CtlScalar>::saturation_static_inline((alpha_base + delta_alpha),
-            (dist->alpha_lim_fw),
-            (((ctrl_gt)((CtlScalar)(0.0)))));
-        dist->id = control_math<CtlScalar>::scalar_mul((im),
-            (std::cos(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) *
-                      (control_math<CtlScalar>::scalar_mul(((dist->alpha_out)),
-                          (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))))))));
-        dist->iq = control_math<CtlScalar>::scalar_mul((im),
-            (std::sin(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) *
-                      (control_math<CtlScalar>::scalar_mul(((dist->alpha_out)),
-                          (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))))))));
-    }
 
-    /**
-     * @brief Read the most recent d-axis reference without advancing the PI.
-     * @param[in] dist Initialized current distributor.
-     * @return Signed rotor d-axis current reference in pu.
-     */
-    static inline ctrl_gt ctl_get_const_distributor_id_ref(const ipm_fw_distributor_t* dist)
-    {
-        return dist->id;
-    }
+        /**
+         * @brief Read the most recent q-axis reference without advancing the PI.
+         * @return Signed rotor q-axis current reference in pu.
+         */
+        ctrl_gt get_const_distributor_iq_ref() const
+        {
+            return this->iq;
+        }
 
-    /**
-     * @brief Read the most recent q-axis reference without advancing the PI.
-     * @param[in] dist Initialized current distributor.
-     * @return Signed rotor q-axis current reference in pu.
-     */
-    static inline ctrl_gt ctl_get_const_distributor_iq_ref(const ipm_fw_distributor_t* dist)
-    {
-        return dist->iq;
-    }
+        /**
+         * @brief Initialize the current distributor and reset its PI state.
+         * @details Field weakening starts enabled. Both the PI correction and total angle are bounded by alpha_lim_fw
+         * in radians.
+         * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
+         * @post The initialized distributor is ready for periodic calls.
+         */
+        void init_const_distributor(const ipm_fw_distributor_init_t* init)
+        {
+            this->vs_limit = init->v_base > CtlScalar(1e-6)
+                                 ? ((ctrl_gt)(CtlScalar((parameter_gt)(init->v_lim / init->v_base))))
+                                 : CtlScalar(0.0);
+            this->alpha_lim_fw = ((ctrl_gt)(CtlScalar((parameter_gt)(init->alpha_lim_fw))));
+            this->alpha_const = ((ctrl_gt)(CtlScalar((parameter_gt)(init->alpha_const))));
+            this->alpha_neg_torque = ((ctrl_gt)(CtlScalar((parameter_gt)(init->alpha_neg_torque))));
+            this->flag_enable_fw = 1;
+            this->fw_pid.init(init->kp_fw, init->ki_fw, (parameter_gt)(0.0), init->fs);
+            this->fw_pid.set_limit(this->alpha_lim_fw, (ctrl_gt)(CtlScalar(0.0)));
+            this->fw_pid.set_int_limit(this->alpha_lim_fw, (ctrl_gt)(CtlScalar(0.0)));
+            this->clear_const_distributor();
+        }
+    };
 
-    /**
-     * @brief Initialize the current distributor and reset its PI state.
-     * @details Field weakening starts enabled. Both the PI correction and total angle are bounded by alpha_lim_fw
-     * in radians.
-     * @param[out] dist Distributor storage for one motor.
-     * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
-     * @post The initialized distributor is ready for periodic calls.
-     */
-    static inline void ctl_init_const_distributor(ipm_fw_distributor_t* dist, const ipm_fw_distributor_init_t* init)
-    {
-        dist->vs_limit = init->v_base > ((parameter_gt)(1e-6))
-                             ? ((ctrl_gt)((CtlScalar)((parameter_gt)(init->v_lim / init->v_base))))
-                             : ((ctrl_gt)((CtlScalar)(0.0)));
-        dist->alpha_lim_fw = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->alpha_lim_fw))));
-        dist->alpha_const = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->alpha_const))));
-        dist->alpha_neg_torque = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->alpha_neg_torque))));
-        dist->flag_enable_fw = 1;
-        continuous_pid<CtlScalar>::ctl_init_pid(&dist->fw_pid,
-            init->kp_fw,
-            init->ki_fw,
-            ((parameter_gt)(0.0)),
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&dist->fw_pid, dist->alpha_lim_fw, ((ctrl_gt)((CtlScalar)(0.0))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&dist->fw_pid,
-            dist->alpha_lim_fw,
-            ((ctrl_gt)((CtlScalar)(0.0))));
-        ctl_clear_const_distributor(dist);
-    }
+    using state = ipm_fw_distributor_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

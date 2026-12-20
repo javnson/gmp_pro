@@ -10,7 +10,7 @@ types for matrix and numerical calculations.
 
 | Directory | Purpose |
 | --- | --- |
-| [`ctl_component`](ctl_component/README.md) | Typed float/double controllers derived from CTL and their [test bench](tb/ctl_component_test/README.md) |
+| [`ctl_component`](ctl_component/README.md) | C++17 controller objects, fixed-point and complex arithmetic and their [test bench](tb/ctl_component_test/README.md) |
 | [`numerical_solver`](numerical_solver/readme.md) | Numerical equation and solver experiments |
 | `component/circuit_model` | Circuit-side plant interfaces and coupled machine models |
 | [`component/power_electronics_objects`](component/power_electronics_objects/readme.md) | C++ models of converters and controlled plants |

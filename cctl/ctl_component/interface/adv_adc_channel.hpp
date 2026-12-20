@@ -2,7 +2,7 @@
 /**
  * @file adv_adc_channel.hpp
  * @brief Adv ADC channel control interface.
- * @details C++17 floating-point control API derived from ctl/component/interface/adv_adc_channel.h.
+ * @details C++17 control API derived from ctl/component/interface/adv_adc_channel.h.
  */
 // Implementation: ctl/component/interface/src/ctl_component_adv_adc.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/interface/interface_base.hpp>
 #include <cctl/ctl_component/intrinsic/advance/paired_lut1d.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Adv ADC channel control interface.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct adv_adc_channel
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                               ///< Selected control and coefficient type.
     using adc_gt = typename control_math<CtlScalar>::adc_gt;     ///< Shared type from control_math.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift; ///< Shared type from interface_base.
@@ -35,7 +35,7 @@ template <typename CtlScalar = float> struct adv_adc_channel
     /**
      * @brief Data structure for an advanced ADC channel supporting LUT calibration.
      */
-    typedef struct _tag_ctl_adv_adc_channel
+    struct ctl_adv_adc_channel_t
     {
         /**
          * @brief OUTPUT: Universal ADC data interface.
@@ -53,53 +53,47 @@ template <typename CtlScalar = float> struct adv_adc_channel
          * @brief Fixed-point representation format (e.g., 24 for _IQ24).
          */
         fast_gt iqn;
-    } ctl_adv_adc_channel_t;
 
-    /**
-     * @brief Runs advanced correction step on the raw ADC hardware input.
-     * @details Directly normalizes the raw ADC integer to the [0.0, 1.0] range,
-     * then maps it to the target output using high-efficiency 1D linear interpolation.
-     * Offset and gain scaling are natively processed inside the calibration LUT.
-     * @param[in,out] adv_adc Pointer to the advanced ADC channel instance.
-     * @param[in] raw The raw digital register value from the ADC peripheral.
-     * @return ctrl_gt Calibrated and linearized output value.
-     */
-    static inline ctrl_gt ctl_step_adv_adc_channel(ctl_adv_adc_channel_t* adv_adc, adc_gt raw)
-    {
-        ctrl_gt raw_normalized = (ctrl_gt)raw / (1 << adv_adc->resolution);
-        adv_adc->control_port.value =
-            paired_lut1d<CtlScalar>::ctl_step_interpolate_paired_lut1d(&adv_adc->lut, raw_normalized);
-        return adv_adc->control_port.value;
-    }
+        /**
+         * @brief Runs advanced correction step on the raw ADC hardware input.
+         * @details Directly normalizes the raw ADC integer to the [0.0, 1.0] range,
+         * then maps it to the target output using high-efficiency 1D linear interpolation.
+         * Offset and gain scaling are natively processed inside the calibration LUT.
+         * @param[in] raw The raw digital register value from the ADC peripheral.
+         * @return ctrl_gt Calibrated and linearized output value.
+         */
+        ctrl_gt step(adc_gt raw)
+        {
+            ctrl_gt raw_normalized = CtlScalar(raw) / (1 << this->resolution);
+            this->control_port.value = this->lut.step_interpolate(raw_normalized);
+            return this->control_port.value;
+        }
 
-    /**
-     * @brief Retrieves the last calculated calibrated ADC value.
-     * @param[in] adv_adc Pointer to the advanced ADC channel instance.
-     * @return Most recent calibrated sample retained by the control port.
-     */
-    static inline ctrl_gt ctl_get_adv_adc_data(ctl_adv_adc_channel_t* adv_adc)
-    {
-        return adv_adc->control_port.value;
-    }
+        /**
+         * @brief Retrieves the last calculated calibrated ADC value.
+         * @return Most recent calibrated sample retained by the control port.
+         */
+        ctrl_gt get_adv_adc_data()
+        {
+            return this->control_port.value;
+        }
 
-    /**
-     * @brief Initializes the advanced ADC channel.
-     * @param[out] adv_adc Pointer to the advanced ADC channel instance.
-     * @param[in] resolution ADC hardware bit-resolution (e.g., 12).
-     * @param[in] iqn IQ format selection for fixed-point math (e.g., 24).
-     * @param[in] table Borrowed monotonic table pairing normalized ADC inputs with calibrated outputs.
-     * @param[in] size Number of elements in the lookup table.
-     */
-    static inline void ctl_init_adv_adc_channel(ctl_adv_adc_channel_t* adv_adc,
-        fast_gt resolution,
-        fast_gt iqn,
-        const ctl_lut1d_pair_t* table,
-        uint32_t size)
-    {
-        adv_adc->resolution = resolution;
-        adv_adc->iqn = iqn;
-        adv_adc->control_port.value = ((ctrl_gt)((CtlScalar)(0.0)));
-        paired_lut1d<CtlScalar>::ctl_init_paired_lut1d(&adv_adc->lut, table, size);
-    }
+        /**
+         * @brief Initializes the advanced ADC channel.
+         * @param[in] resolution_arg ADC hardware bit-resolution (e.g., 12).
+         * @param[in] iqn_arg IQ format selection for fixed-point math (e.g., 24).
+         * @param[in] table Borrowed monotonic table pairing normalized ADC inputs with calibrated outputs.
+         * @param[in] size Number of elements in the lookup table.
+         */
+        void init(fast_gt resolution_arg, fast_gt iqn_arg, const ctl_lut1d_pair_t* table, uint32_t size)
+        {
+            this->resolution = resolution_arg;
+            this->iqn = iqn_arg;
+            this->control_port.value = CtlScalar(0.0);
+            this->lut.init(table, size);
+        }
+    };
+
+    using state = ctl_adv_adc_channel_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

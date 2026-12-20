@@ -2,7 +2,7 @@
 /**
  * @file gfm_droop.hpp
  * @brief Combined grid-forming droop, voltage controller and angle generator.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/gfm_droop.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/gfm_droop.h.
  */
 #pragma once
 
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/basic/saturation.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Combined grid-forming droop, voltage controller and angle generator.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct gfm_droop
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_filter_IIR1_t =
         typename discrete_filter<CtlScalar>::ctl_filter_IIR1_t;                ///< Shared type from discrete_filter.
@@ -37,6 +37,8 @@ template <typename CtlScalar = float> struct gfm_droop
     using gfl_inv_ctrl_t = typename gfl_core<CtlScalar>::gfl_inv_ctrl_t;           ///< Shared type from gfl_core.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;           ///< Shared type from control_math.
 
+    struct gfm_droop_init_t;
+
     /**
      * @brief Grid-Forming Droop Controller (Outer Loop).
      * @details
@@ -44,7 +46,7 @@ template <typename CtlScalar = float> struct gfm_droop
      * 1. Angle (Theta) -> Drives the Park transforms.
      * 2. Current Reference (Idq_ref) -> Drives the inner Current Loop.
      */
-    typedef struct _tag_gfm_droop_ctrl
+    struct gfm_droop_ctrl_t
     {
         /**
          * @brief Live d-q voltage measurement in p.u.
@@ -170,27 +172,171 @@ template <typename CtlScalar = float> struct gfm_droop
          * @brief Enable Voltage/Power Droop control.
          */
         fast_gt flag_enable_droop;
-    } gfm_droop_ctrl_t;
 
-    /**
-     * @brief Reset the power filters, voltage control state and generated electrical angle.
-     * @param[in,out] gfm Combined droop and voltage-loop state.
-     */
-    static inline void ctl_clear_gfm_droop_ctrl(gfm_droop_ctrl_t* gfm)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&gfm->pq_inst);
-        control_math<CtlScalar>::ctl_vector2_clear(&gfm->pq_avg);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&gfm->lpf_pq[0]);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&gfm->lpf_pq[1]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&gfm->pid_vdq[control_math<CtlScalar>::phase_d]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&gfm->pid_vdq[control_math<CtlScalar>::phase_q]);
-        gfm->theta_out = 0.0f;
-    }
+        /**
+         * @brief Reset the power filters, voltage control state and generated electrical angle.
+         */
+        void clear()
+        {
+            this->pq_inst = {};
+            this->pq_avg = {};
+            this->lpf_pq[0].clear_filter_iir1();
+            this->lpf_pq[1].clear_filter_iir1();
+            this->pid_vdq[control_math<CtlScalar>::phase_d].clear();
+            this->pid_vdq[control_math<CtlScalar>::phase_q].clear();
+            this->theta_out = 0.0f;
+        }
+
+        /**
+         * @brief Initialize the combined droop, virtual impedance and voltage loops for PLL tracking.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init(const gfm_droop_init_t* init)
+        {
+            assert(init);
+            this->f_nom = init->freq_base;
+            this->v_nom = 1.0f;
+            this->pq_set.dat[0] = 0.0f;
+            this->pq_set.dat[1] = 0.0f;
+            this->Ts = 1.0f / init->fs;
+            this->omega_nom = CtlScalar(6.283185307179586476925286766559) * init->freq_base;
+            this->coef_droop[0] = (init->droop_p_percent);
+            this->coef_droop[1] = (init->droop_q_percent);
+            parameter_gt z_base = init->v_base / init->i_base;
+            this->coef_vir_res = init->rv_virtual / z_base;
+            this->coef_vir_ind = (init->lv_virtual * this->omega_nom) / z_base;
+            this->coef_vdq_ff = this->omega_nom * init->cf_capacitance * z_base;
+            this->lpf_pq[0].init_filter_iir1_lpf(init->fs, init->power_lpf_fc);
+            this->lpf_pq[1].init_filter_iir1_lpf(init->fs, init->power_lpf_fc);
+            this->pid_vdq[control_math<CtlScalar>::phase_d].init(init->kp_voltage, init->ki_voltage, 0, init->fs);
+            this->pid_vdq[control_math<CtlScalar>::phase_q].init(init->kp_voltage, init->ki_voltage, 0, init->fs);
+            this->sat_id.init(-init->current_limit, init->current_limit);
+            this->sat_iq.init(-init->current_limit, init->current_limit);
+            this->clear();
+            this->flag_enable_system = {};
+            this->flag_enable_droop = 1;
+            this->flag_enable_voltage_loop = 1;
+            this->flag_enable_voltage_ff = 1;
+            this->flag_enable_virtual_imp = {};
+        }
+
+        /**
+         * @brief Update power and voltage control once per tick. Track the PLL in standby and integrate frequency in
+         * forming mode.
+         * @details Refresh feedback and the electrical PLL angle before each tick at fs. This combined controller
+         * multiplies the d-q power products by 1.5. Its power base must reflect that factor. The angle increment in
+         * turns is frequency in Hz times Ts in seconds.
+         */
+        void step()
+        {
+            assert(this->vdq_meas);
+            assert(this->idq_meas);
+            assert(this->pll_angle);
+            ctrl_gt vd = this->vdq_meas->dat[control_math<CtlScalar>::phase_d];
+            ctrl_gt vq = this->vdq_meas->dat[control_math<CtlScalar>::phase_q];
+            ctrl_gt id = this->idq_meas->dat[control_math<CtlScalar>::phase_d];
+            ctrl_gt iq = this->idq_meas->dat[control_math<CtlScalar>::phase_q];
+            this->pq_inst.dat[0] = (1.5f * ((vd * id) + (vq * iq)));
+            this->pq_inst.dat[1] = (1.5f * ((vq * id) - (vd * iq)));
+            this->pq_avg.dat[0] = this->lpf_pq[0].step_filter_iir1(this->pq_inst.dat[0]);
+            this->pq_avg.dat[1] = this->lpf_pq[1].step_filter_iir1(this->pq_inst.dat[1]);
+            if (this->flag_enable_droop)
+            {
+                this->droop_freq_ref =
+                    this->f_nom - (this->coef_droop[0] * (this->pq_avg.dat[0] - this->pq_set.dat[0]));
+                this->droop_v_mag_ref =
+                    this->v_nom - (this->coef_droop[1] * (this->pq_avg.dat[1] - this->pq_set.dat[1]));
+            }
+            else
+            {
+                this->droop_freq_ref = this->f_nom;
+                this->droop_v_mag_ref = this->v_nom;
+            }
+            if (this->flag_enable_system)
+            {
+                this->theta_out += (this->droop_freq_ref * this->Ts);
+                if (this->theta_out >= CtlScalar(1.0))
+                    this->theta_out -= CtlScalar(1.0);
+                else if (this->theta_out < CtlScalar(0.0))
+                    this->theta_out += CtlScalar(1.0);
+            }
+            else
+            {
+                this->theta_out = *this->pll_angle;
+            }
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta_out, &this->phasor_out);
+            if (this->flag_enable_virtual_imp)
+            {
+                this->vdq_vir_imp.dat[control_math<CtlScalar>::phase_d] =
+                    (this->coef_vir_res * id) - (this->coef_vir_ind * iq);
+                this->vdq_vir_imp.dat[control_math<CtlScalar>::phase_q] =
+                    (this->coef_vir_res * iq) + (this->coef_vir_ind * id);
+            }
+            else
+            {
+                this->vdq_vir_imp.dat[control_math<CtlScalar>::phase_d] = 0.0f;
+                this->vdq_vir_imp.dat[control_math<CtlScalar>::phase_q] = 0.0f;
+            }
+            this->vdq_virt_ref.dat[control_math<CtlScalar>::phase_d] =
+                this->droop_v_mag_ref - this->vdq_vir_imp.dat[control_math<CtlScalar>::phase_d];
+            this->vdq_virt_ref.dat[control_math<CtlScalar>::phase_q] =
+                -this->vdq_vir_imp.dat[control_math<CtlScalar>::phase_q];
+            if (this->flag_enable_voltage_loop)
+            {
+                ctrl_gt err_vd = this->vdq_virt_ref.dat[control_math<CtlScalar>::phase_d] - vd;
+                ctrl_gt err_vq = this->vdq_virt_ref.dat[control_math<CtlScalar>::phase_q] - vq;
+                ctrl_gt id_ref = this->pid_vdq[control_math<CtlScalar>::phase_d].step_ser(err_vd);
+                ctrl_gt iq_ref = this->pid_vdq[control_math<CtlScalar>::phase_q].step_ser(err_vq);
+                if (this->flag_enable_voltage_ff)
+                {
+                    this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] = -(this->coef_vdq_ff * vq);
+                    this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] = (this->coef_vdq_ff * vd);
+                    id_ref += this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] + id;
+                    iq_ref += this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] + iq;
+                }
+                this->idq_ref_out.dat[control_math<CtlScalar>::phase_d] = this->sat_id.step(id_ref);
+                this->idq_ref_out.dat[control_math<CtlScalar>::phase_q] = this->sat_iq.step(iq_ref);
+            }
+            else
+            {
+                this->idq_ref_out.dat[control_math<CtlScalar>::phase_d] = 0.0f;
+                this->idq_ref_out.dat[control_math<CtlScalar>::phase_q] = 0.0f;
+            }
+        }
+
+        /**
+         * @brief Compare the voltage error with five percent of nominal voltage.
+         * @return 1 below the threshold, 0 otherwise.
+         */
+        fast_gt if_gfm_voltage_ready()
+        {
+            ctrl_gt vd = this->vdq_meas->dat[control_math<CtlScalar>::phase_d];
+            ctrl_gt vq = this->vdq_meas->dat[control_math<CtlScalar>::phase_q];
+            ctrl_gt v_mag_meas = std::sqrt(((vd * vd) + (vq * vq)));
+            ctrl_gt err = control_math<CtlScalar>::abs_static_inline(v_mag_meas - this->v_nom);
+            ctrl_gt threshold = this->v_nom * 0.05f;
+            return (err < threshold) ? 1 : 0;
+        }
+
+        /**
+         * @brief Bind a standard SRF-PLL GFL core and expose the generated phasor as its external frame source.
+         * @details The caller still selects the external angle source and transfers idq_ref_out to the current loop.
+         * Keep both controllers alive.
+         * @param[in,out] gfl GFL core with current measurements and electrical phase state.
+         */
+        void attach_with_gfl_core(gfl_inv_ctrl_t* gfl)
+        {
+            this->vdq_meas = &gfl->vdq;
+            this->idq_meas = &gfl->idq;
+            this->pll_angle = &gfl->pll.theta;
+            gfl->phasor_ext = &this->phasor_out;
+        }
+    };
 
     /**
      * @brief Initialization parameters for GFM Droop Controller.
      */
-    typedef struct _tag_gfm_droop_init
+    struct gfm_droop_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -252,204 +398,35 @@ template <typename CtlScalar = float> struct gfm_droop
          * @brief Output current reference limit (p.u.).
          */
         parameter_gt current_limit;
-    } gfm_droop_init_t;
 
-    /**
-     * @brief Derive legacy GFM base values and voltage-loop settings from the GFL design.
-     * @param[out] gfm_init GFM design populated from the GFL plant and loop bandwidths.
-     * @param[in] gfl GFL plant design and current bandwidth in Hz.
-     */
-    static inline void ctl_auto_tuning_gfm_droop_ctrl(gfm_droop_init_t* gfm_init, const gfl_inv_ctrl_init_t* gfl)
-    {
-        assert(gfm_init);
-        assert(gfl);
-        gfm_init->fs = gfl->fs;
-        gfm_init->freq_base = gfl->freq_base;
-        gfm_init->v_base = gfl->v_base;
-        gfm_init->i_base = gfl->i_base;
-        gfm_init->s_base = gfl->v_base * gfl->i_base;
-        gfm_init->cf_capacitance = gfl->grid_filter_C;
-        gfm_init->voltage_loop_bw = gfl->current_loop_bw / 5.0f;
-        parameter_gt kp_phys =
-            gfm_init->cf_capacitance * ((parameter_gt)(6.283185307179586476925286766559)) * gfm_init->voltage_loop_bw;
-        gfm_init->kp_voltage = kp_phys * (gfm_init->v_base / gfm_init->i_base);
-        gfm_init->ki_voltage = gfm_init->kp_voltage * ((parameter_gt)(6.283185307179586476925286766559)) *
-                               (gfm_init->voltage_loop_bw / 5.0f);
-        gfm_init->droop_p_percent = 0.01f;
-        gfm_init->droop_q_percent = 0.05f;
-        gfm_init->power_lpf_fc = 2.0f;
-        gfm_init->rv_virtual = 0.0f;
-        gfm_init->lv_virtual = 0.0f;
-        gfm_init->current_limit = 1.2f;
-    }
+        /**
+         * @brief Derive legacy GFM base values and voltage-loop settings from the GFL design.
+         * @param[in] gfl GFL plant design and current bandwidth in Hz.
+         */
+        void auto_tuning_gfm_droop_ctrl(const gfl_inv_ctrl_init_t* gfl)
+        {
+            assert(gfl);
+            this->fs = gfl->fs;
+            this->freq_base = gfl->freq_base;
+            this->v_base = gfl->v_base;
+            this->i_base = gfl->i_base;
+            this->s_base = gfl->v_base * gfl->i_base;
+            this->cf_capacitance = gfl->grid_filter_C;
+            this->voltage_loop_bw = gfl->current_loop_bw / 5.0f;
+            parameter_gt kp_phys =
+                this->cf_capacitance * CtlScalar(6.283185307179586476925286766559) * this->voltage_loop_bw;
+            this->kp_voltage = kp_phys * (this->v_base / this->i_base);
+            this->ki_voltage =
+                this->kp_voltage * CtlScalar(6.283185307179586476925286766559) * (this->voltage_loop_bw / 5.0f);
+            this->droop_p_percent = 0.01f;
+            this->droop_q_percent = 0.05f;
+            this->power_lpf_fc = 2.0f;
+            this->rv_virtual = 0.0f;
+            this->lv_virtual = 0.0f;
+            this->current_limit = 1.2f;
+        }
+    };
 
-    /**
-     * @brief Initialize the combined droop, virtual impedance and voltage loops for PLL tracking.
-     * @param[in,out] gfm Combined droop and voltage-loop state.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_gfm_droop(gfm_droop_ctrl_t* gfm, const gfm_droop_init_t* init)
-    {
-        assert(gfm);
-        assert(init);
-        gfm->f_nom = init->freq_base;
-        gfm->v_nom = 1.0f;
-        gfm->pq_set.dat[0] = 0.0f;
-        gfm->pq_set.dat[1] = 0.0f;
-        gfm->Ts = 1.0f / init->fs;
-        gfm->omega_nom = ((parameter_gt)(6.283185307179586476925286766559)) * init->freq_base;
-        gfm->coef_droop[0] = (init->droop_p_percent);
-        gfm->coef_droop[1] = (init->droop_q_percent);
-        parameter_gt z_base = init->v_base / init->i_base;
-        gfm->coef_vir_res = init->rv_virtual / z_base;
-        gfm->coef_vir_ind = (init->lv_virtual * gfm->omega_nom) / z_base;
-        gfm->coef_vdq_ff = gfm->omega_nom * init->cf_capacitance * z_base;
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&gfm->lpf_pq[0], init->fs, init->power_lpf_fc);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&gfm->lpf_pq[1], init->fs, init->power_lpf_fc);
-        continuous_pid<CtlScalar>::ctl_init_pid(&gfm->pid_vdq[control_math<CtlScalar>::phase_d],
-            init->kp_voltage,
-            init->ki_voltage,
-            0,
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_init_pid(&gfm->pid_vdq[control_math<CtlScalar>::phase_q],
-            init->kp_voltage,
-            init->ki_voltage,
-            0,
-            init->fs);
-        saturation<CtlScalar>::ctl_init_saturation(&gfm->sat_id, -init->current_limit, init->current_limit);
-        saturation<CtlScalar>::ctl_init_saturation(&gfm->sat_iq, -init->current_limit, init->current_limit);
-        ctl_clear_gfm_droop_ctrl(gfm);
-        gfm->flag_enable_system = 0;
-        gfm->flag_enable_droop = 1;
-        gfm->flag_enable_voltage_loop = 1;
-        gfm->flag_enable_voltage_ff = 1;
-        gfm->flag_enable_virtual_imp = 0;
-    }
-
-    /**
-     * @brief Update power and voltage control once per tick. Track the PLL in standby and integrate frequency in
-     * forming mode.
-     * @details Refresh feedback and the electrical PLL angle before each tick at fs. This combined controller
-     * multiplies the d-q power products by 1.5. Its power base must reflect that factor. The angle increment in
-     * turns is frequency in Hz times Ts in seconds.
-     * @param[in,out] gfm Combined droop and voltage-loop state.
-     */
-    static inline void ctl_step_gfm_droop(gfm_droop_ctrl_t* gfm)
-    {
-        assert(gfm->vdq_meas);
-        assert(gfm->idq_meas);
-        assert(gfm->pll_angle);
-        ctrl_gt vd = gfm->vdq_meas->dat[control_math<CtlScalar>::phase_d];
-        ctrl_gt vq = gfm->vdq_meas->dat[control_math<CtlScalar>::phase_q];
-        ctrl_gt id = gfm->idq_meas->dat[control_math<CtlScalar>::phase_d];
-        ctrl_gt iq = gfm->idq_meas->dat[control_math<CtlScalar>::phase_q];
-        gfm->pq_inst.dat[0] = control_math<CtlScalar>::scalar_mul((1.5f),
-            (control_math<CtlScalar>::scalar_mul((vd), (id)) + control_math<CtlScalar>::scalar_mul((vq), (iq))));
-        gfm->pq_inst.dat[1] = control_math<CtlScalar>::scalar_mul((1.5f),
-            (control_math<CtlScalar>::scalar_mul((vq), (id)) - control_math<CtlScalar>::scalar_mul((vd), (iq))));
-        gfm->pq_avg.dat[0] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfm->lpf_pq[0], gfm->pq_inst.dat[0]);
-        gfm->pq_avg.dat[1] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfm->lpf_pq[1], gfm->pq_inst.dat[1]);
-        if (gfm->flag_enable_droop)
-        {
-            gfm->droop_freq_ref = gfm->f_nom - control_math<CtlScalar>::scalar_mul((gfm->coef_droop[0]),
-                                                   ((gfm->pq_avg.dat[0] - gfm->pq_set.dat[0])));
-            gfm->droop_v_mag_ref = gfm->v_nom - control_math<CtlScalar>::scalar_mul((gfm->coef_droop[1]),
-                                                    ((gfm->pq_avg.dat[1] - gfm->pq_set.dat[1])));
-        }
-        else
-        {
-            gfm->droop_freq_ref = gfm->f_nom;
-            gfm->droop_v_mag_ref = gfm->v_nom;
-        }
-        if (gfm->flag_enable_system)
-        {
-            gfm->theta_out += control_math<CtlScalar>::scalar_mul((gfm->droop_freq_ref), (gfm->Ts));
-            if (gfm->theta_out >= ((ctrl_gt)((CtlScalar)(1.0))))
-                gfm->theta_out -= ((ctrl_gt)((CtlScalar)(1.0)));
-            else if (gfm->theta_out < ((ctrl_gt)((CtlScalar)(0.0))))
-                gfm->theta_out += ((ctrl_gt)((CtlScalar)(1.0)));
-        }
-        else
-        {
-            gfm->theta_out = *gfm->pll_angle;
-        }
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(gfm->theta_out, &gfm->phasor_out);
-        if (gfm->flag_enable_virtual_imp)
-        {
-            gfm->vdq_vir_imp.dat[control_math<CtlScalar>::phase_d] =
-                control_math<CtlScalar>::scalar_mul((gfm->coef_vir_res), (id)) -
-                control_math<CtlScalar>::scalar_mul((gfm->coef_vir_ind), (iq));
-            gfm->vdq_vir_imp.dat[control_math<CtlScalar>::phase_q] =
-                control_math<CtlScalar>::scalar_mul((gfm->coef_vir_res), (iq)) +
-                control_math<CtlScalar>::scalar_mul((gfm->coef_vir_ind), (id));
-        }
-        else
-        {
-            gfm->vdq_vir_imp.dat[control_math<CtlScalar>::phase_d] = 0.0f;
-            gfm->vdq_vir_imp.dat[control_math<CtlScalar>::phase_q] = 0.0f;
-        }
-        gfm->vdq_virt_ref.dat[control_math<CtlScalar>::phase_d] =
-            gfm->droop_v_mag_ref - gfm->vdq_vir_imp.dat[control_math<CtlScalar>::phase_d];
-        gfm->vdq_virt_ref.dat[control_math<CtlScalar>::phase_q] =
-            -gfm->vdq_vir_imp.dat[control_math<CtlScalar>::phase_q];
-        if (gfm->flag_enable_voltage_loop)
-        {
-            ctrl_gt err_vd = gfm->vdq_virt_ref.dat[control_math<CtlScalar>::phase_d] - vd;
-            ctrl_gt err_vq = gfm->vdq_virt_ref.dat[control_math<CtlScalar>::phase_q] - vq;
-            ctrl_gt id_ref =
-                continuous_pid<CtlScalar>::ctl_step_pid_ser(&gfm->pid_vdq[control_math<CtlScalar>::phase_d], err_vd);
-            ctrl_gt iq_ref =
-                continuous_pid<CtlScalar>::ctl_step_pid_ser(&gfm->pid_vdq[control_math<CtlScalar>::phase_q], err_vq);
-            if (gfm->flag_enable_voltage_ff)
-            {
-                gfm->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] =
-                    -control_math<CtlScalar>::scalar_mul((gfm->coef_vdq_ff), (vq));
-                gfm->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] =
-                    control_math<CtlScalar>::scalar_mul((gfm->coef_vdq_ff), (vd));
-                id_ref += gfm->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] + id;
-                iq_ref += gfm->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] + iq;
-            }
-            gfm->idq_ref_out.dat[control_math<CtlScalar>::phase_d] =
-                saturation<CtlScalar>::ctl_step_saturation(&gfm->sat_id, id_ref);
-            gfm->idq_ref_out.dat[control_math<CtlScalar>::phase_q] =
-                saturation<CtlScalar>::ctl_step_saturation(&gfm->sat_iq, iq_ref);
-        }
-        else
-        {
-            gfm->idq_ref_out.dat[control_math<CtlScalar>::phase_d] = 0.0f;
-            gfm->idq_ref_out.dat[control_math<CtlScalar>::phase_q] = 0.0f;
-        }
-    }
-
-    /**
-     * @brief Compare the voltage error with five percent of nominal voltage.
-     * @param[in] gfm Combined droop and voltage-loop state.
-     * @return 1 below the threshold, 0 otherwise.
-     */
-    static inline fast_gt ctl_if_gfm_voltage_ready(gfm_droop_ctrl_t* gfm)
-    {
-        ctrl_gt vd = gfm->vdq_meas->dat[control_math<CtlScalar>::phase_d];
-        ctrl_gt vq = gfm->vdq_meas->dat[control_math<CtlScalar>::phase_q];
-        ctrl_gt v_mag_meas = std::sqrt(
-            (control_math<CtlScalar>::scalar_mul((vd), (vd)) + control_math<CtlScalar>::scalar_mul((vq), (vq))));
-        ctrl_gt err = control_math<CtlScalar>::abs_static_inline(v_mag_meas - gfm->v_nom);
-        ctrl_gt threshold = gfm->v_nom * 0.05f;
-        return (err < threshold) ? 1 : 0;
-    }
-
-    /**
-     * @brief Bind a standard SRF-PLL GFL core and expose the generated phasor as its external frame source.
-     * @details The caller still selects the external angle source and transfers idq_ref_out to the current loop.
-     * Keep both controllers alive.
-     * @param[in,out] gfm Combined droop and voltage-loop state.
-     * @param[in,out] gfl GFL core with current measurements and electrical phase state.
-     */
-    static inline void ctl_attach_gfm_droop_with_gfl_core(gfm_droop_ctrl_t* gfm, gfl_inv_ctrl_t* gfl)
-    {
-        gfm->vdq_meas = &gfl->vdq;
-        gfm->idq_meas = &gfl->idq;
-        gfm->pll_angle = &gfl->pll.theta;
-        gfl->phasor_ext = &gfm->phasor_out;
-    }
+    using state = gfm_droop_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

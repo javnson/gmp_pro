@@ -2,13 +2,14 @@
 /**
  * @file paired_lut1d.hpp
  * @brief Provides a 1D look-up table (LUT) functionality for paired {x, y} data structures.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/paired_lut1d.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/paired_lut1d.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_lut_pair.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a 1D look-up table (LUT) functionality for paired {x, y} data structures.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct paired_lut1d
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
 
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct paired_lut1d
      * @details Memory layout is identical to custom structs like {im, alpha},
      * allowing safe type-casting from user-defined calibration tables.
      */
-    typedef struct _tag_lut1d_pair
+    struct ctl_lut1d_pair_t
     {
         /**
          * @brief Input value (e.g., current magnitude Im).
@@ -40,12 +40,12 @@ template <typename CtlScalar = float> struct paired_lut1d
          * @brief Output value (e.g., advance angle alpha).
          */
         ctrl_gt y;
-    } ctl_lut1d_pair_t;
+    };
 
     /**
      * @brief Data structure for a Paired 1D Look-Up Table.
      */
-    typedef struct _tag_paired_lut1d
+    struct ctl_paired_lut1d_t
     {
         /**
          * @brief The number of {x, y} pairs in the table.
@@ -55,90 +55,89 @@ template <typename CtlScalar = float> struct paired_lut1d
          * @brief Pointer to the array of paired data.
          */
         const ctl_lut1d_pair_t* table;
-    } ctl_paired_lut1d_t;
 
-    /**
-     * @brief Performs a binary search to find the index of the lower bound for a target value.
-     * @param[in] lut Pointer to the Paired 1D LUT instance.
-     * @param[in] target The input value (x) to search for.
-     * @return int32_t The index of the grid point immediately to the left of (or equal to) the target.
-     * Returns -1 if the target is below the first element.
-     * Returns (size-2) if the target is at or above the last element.
-     */
-    static inline int32_t ctl_search_paired_lut1d_index(const ctl_paired_lut1d_t* lut, ctrl_gt target)
-    {
-        int32_t left = 0;
-        int32_t right = (int32_t)lut->size - 1;
-        if (target < lut->table[0].x)
-            return -1;
-        if (target >= lut->table[right].x)
-            return right;
-        while (left <= right)
+        /**
+         * @brief Performs a binary search to find the index of the lower bound for a target value.
+         * @param[in] target The input value (x) to search for.
+         * @return int32_t The index of the grid point immediately to the left of (or equal to) the target.
+         * Returns -1 if the target is below the first element.
+         * Returns (size-2) if the target is at or above the last element.
+         */
+        int32_t search_index(ctrl_gt target) const
         {
-            int32_t mid = left + (right - left) / 2;
-            if (lut->table[mid].x > target)
+            int32_t left = 0;
+            int32_t right = (int32_t)this->size - 1;
+            if (target < this->table[0].x)
+                return -1;
+            if (target >= this->table[right].x)
+                return right;
+            while (left <= right)
             {
-                right = mid - 1;
+                int32_t mid = left + (right - left) / 2;
+                if (this->table[mid].x > target)
+                {
+                    right = mid - 1;
+                }
+                else
+                {
+                    left = mid + 1;
+                }
+            }
+            return right;
+        }
+
+        /**
+         * @brief Performs 1D linear interpolation on paired data.
+         * @param[in] target The input x-value at which to interpolate.
+         * @return ctrl_gt The interpolated y-value.
+         */
+        ctrl_gt step_interpolate(ctrl_gt target) const
+        {
+            int32_t index = this->search_index(target);
+            if (index < 0)
+            {
+                return this->table[0].y;
+            }
+            if ((uint32_t)index >= this->size - 1)
+            {
+                return this->table[this->size - 1].y;
+            }
+            ctrl_gt x0 = this->table[index].x;
+            ctrl_gt y0 = this->table[index].y;
+            ctrl_gt x1 = this->table[index + 1].x;
+            ctrl_gt y1 = this->table[index + 1].y;
+            ctrl_gt dx = x1 - x0;
+            ctrl_gt dy = y1 - y0;
+            if (dx == CtlScalar(0.0))
+            {
+                return y0;
+            }
+            ctrl_gt delta_x = target - x0;
+            ctrl_gt slope = (CtlScalar(dy) / dx);
+            ctrl_gt delta_y = (slope * delta_x);
+            return y0 + delta_y;
+        }
+
+        /**
+         * @brief Initializes a Paired 1D Look-Up Table.
+         * @param[in] table_arg Pointer to the array of {x, y} structured data.
+         * @param[in] size_arg The number of elements in the table array.
+         */
+        void init(const ctl_lut1d_pair_t* table_arg, uint32_t size_arg)
+        {
+            if (table_arg != NULL && size_arg > 0)
+            {
+                this->table = table_arg;
+                this->size = size_arg;
             }
             else
             {
-                left = mid + 1;
+                this->table = NULL;
+                this->size = {};
             }
         }
-        return right;
-    }
+    };
 
-    /**
-     * @brief Performs 1D linear interpolation on paired data.
-     * @param[in] lut Pointer to the Paired 1D LUT instance.
-     * @param[in] target The input x-value at which to interpolate.
-     * @return ctrl_gt The interpolated y-value.
-     */
-    static inline ctrl_gt ctl_step_interpolate_paired_lut1d(const ctl_paired_lut1d_t* lut, ctrl_gt target)
-    {
-        int32_t index = ctl_search_paired_lut1d_index(lut, target);
-        if (index < 0)
-        {
-            return lut->table[0].y;
-        }
-        if ((uint32_t)index >= lut->size - 1)
-        {
-            return lut->table[lut->size - 1].y;
-        }
-        ctrl_gt x0 = lut->table[index].x;
-        ctrl_gt y0 = lut->table[index].y;
-        ctrl_gt x1 = lut->table[index + 1].x;
-        ctrl_gt y1 = lut->table[index + 1].y;
-        ctrl_gt dx = x1 - x0;
-        ctrl_gt dy = y1 - y0;
-        if (dx == ((ctrl_gt)((CtlScalar)(0.0))))
-        {
-            return y0;
-        }
-        ctrl_gt delta_x = target - x0;
-        ctrl_gt slope = control_math<CtlScalar>::scalar_div((dy), (dx));
-        ctrl_gt delta_y = control_math<CtlScalar>::scalar_mul((slope), (delta_x));
-        return y0 + delta_y;
-    }
-
-    /**
-     * @brief Initializes a Paired 1D Look-Up Table.
-     * @param[out] lut Pointer to the Paired 1D LUT instance.
-     * @param[in] table Pointer to the array of {x, y} structured data.
-     * @param[in] size The number of elements in the table array.
-     */
-    static inline void ctl_init_paired_lut1d(ctl_paired_lut1d_t* lut, const ctl_lut1d_pair_t* table, uint32_t size)
-    {
-        if (table != NULL && size > 0)
-        {
-            lut->table = table;
-            lut->size = size;
-        }
-        else
-        {
-            lut->table = NULL;
-            lut->size = 0;
-        }
-    }
+    using state = ctl_paired_lut1d_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

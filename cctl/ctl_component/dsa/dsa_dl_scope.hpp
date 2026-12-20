@@ -2,7 +2,7 @@
 /**
  * @file dsa_dl_scope.hpp
  * @brief Packages DSA trigger/capture state as a GMP Data Link Scope facility.
- * @details C++17 floating-point control API derived from ctl/component/dsa/dsa_dl_scope.h.
+ * @details C++17 control API derived from ctl/component/dsa/dsa_dl_scope.h.
  */
 // Implementation: ctl/component/dsa/src/dsa_dl_scope.c
 #pragma once
@@ -11,7 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/dsa/dsa_scope.hpp>
 #include <cctl/ctl_component/dsa/dsa_trigger.hpp>
-#include <cctl/ctl_component/intrinsic/basic/divider.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <core/base/gmp_base.h>
 #include <core/dev/datalink/scope.h>
@@ -21,12 +21,12 @@
 namespace cctl::ctl_component
 {
 /** @brief Packages DSA trigger/capture state as a GMP Data Link Scope facility.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar DataLink sample type, float or double.
  */
 template <typename CtlScalar = float> struct dsa_dl_scope
 {
     static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+        "DataLink supports only float or double.");
     using scalar_type = CtlScalar;                                          ///< Selected control and coefficient type.
     using ctl_dsa_scope_t = typename dsa_scope<CtlScalar>::ctl_dsa_scope_t; ///< Shared type from dsa_scope.
     using ctl_dsa_trigger_option_t =
@@ -40,7 +40,7 @@ template <typename CtlScalar = float> struct dsa_dl_scope
     /**
      * @brief Acquisition state and storage owned by one Data Link Scope.
      */
-    typedef struct
+    struct ctl_dsa_dl_scope_t
     {
         /**
          * @brief Data Link command service.
@@ -118,7 +118,7 @@ template <typename CtlScalar = float> struct dsa_dl_scope
          * @brief Current acquisition state.
          */
         volatile gmp_scope_capture_state_t state;
-    } ctl_dsa_dl_scope_t;
+    };
 
     /**
      * @brief Return the service descriptor appended to a Data Link.
@@ -211,14 +211,14 @@ template <typename CtlScalar = float> struct dsa_dl_scope
     {
         uint32_t timeout_ticks;
         uint32_t effective_sample_rate_hz;
-        dsa_trigger<CtlScalar>::ctl_clear_dsa_trigger(&scope->trigger);
+        scope->trigger.clear();
         scope->trigger.option = scope->trigger_mode;
-        scope->trigger.trigger_level = ((ctrl_gt)((CtlScalar)(scope->trigger_level)));
+        scope->trigger.trigger_level = CtlScalar(scope->trigger_level);
         effective_sample_rate_hz = scope->sample_rate_hz / ((uint32_t)scope->sample_divider + 1U);
         timeout_ticks = (scope->auto_timeout_ms * effective_sample_rate_hz) / 1000U;
         scope->trigger.auto_timeout_ticks = (timeout_ticks == 0U) ? 1U : timeout_ticks;
-        scope->trigger.flag_is_force_trigger = 0;
-        dsa_scope<CtlScalar>::ctl_reset_dsa_scope_tracker(&scope->recorder);
+        scope->trigger.flag_is_force_trigger = {};
+        scope->recorder.reset_tracker();
         scope->history_write = 0U;
         scope->history_count = 0U;
         scope->sample_divider_counter = 0U;
@@ -314,7 +314,7 @@ template <typename CtlScalar = float> struct dsa_dl_scope
         scope->sample_rate_hz = sample_rate_hz;
         scope->generation = 0U;
         scope->position_permille = 500U;
-        scope->trigger_channel = 0;
+        scope->trigger_channel = {};
         scope->trigger_mode = dsa_trigger<CtlScalar>::DSA_TRIGGER_OPTION_RISING_EDGE;
         scope->auto_timeout_ms = 1000U;
         scope->sample_divider = 0U;
@@ -333,13 +333,12 @@ template <typename CtlScalar = float> struct dsa_dl_scope
         scope->resource.get_status = ctl_dsa_dl_scope_status;
         scope->resource.user_context = scope;
         gmp_scope_init(&scope->service, dl, command, &scope->resource, 1);
-        dsa_trigger<CtlScalar>::ctl_init_dsa_trigger(&scope->trigger,
-            dsa_trigger<CtlScalar>::DSA_TRIGGER_OPTION_RISING_EDGE,
+        scope->trigger.init(dsa_trigger<CtlScalar>::DSA_TRIGGER_OPTION_RISING_EDGE,
             0.0F,
             1.0F,
-            (parameter_gt)sample_rate_hz);
-        dsa_scope<CtlScalar>::ctl_init_dsa_scope(&scope->recorder, buffer, depth * 4U, (parameter_gt)sample_rate_hz);
-        dsa_scope<CtlScalar>::ctl_config_dsa_scope(&scope->recorder, 4U, 1U);
+            CtlScalar(sample_rate_hz));
+        scope->recorder.init(buffer, depth * 4U, CtlScalar(sample_rate_hz));
+        scope->recorder.config(4U, 1U);
         ctl_dsa_dl_scope_arm_internal(scope);
     }
 
@@ -379,7 +378,7 @@ template <typename CtlScalar = float> struct dsa_dl_scope
         scope->resource.channels = channels;
         scope->resource.byte_length = depth * channels * ((uint32_t)sizeof(ctrl_gt) * ((uint32_t)CHAR_BIT / 8U));
         scope->recorder.mem.capacity = half_elements;
-        dsa_scope<CtlScalar>::ctl_config_dsa_scope(&scope->recorder, channels, 1U);
+        scope->recorder.config(channels, 1U);
         return 1;
     }
 
@@ -391,10 +390,7 @@ template <typename CtlScalar = float> struct dsa_dl_scope
      */
     static inline void ctl_step_dsa_dl_scope(ctl_dsa_dl_scope_t* scope, const ctrl_gt* channels, uint16_t channel_count)
     {
-        ctrl_gt values[4U] = {((ctrl_gt)((CtlScalar)(0.0))),
-            ((ctrl_gt)((CtlScalar)(0.0))),
-            ((ctrl_gt)((CtlScalar)(0.0))),
-            ((ctrl_gt)((CtlScalar)(0.0)))};
+        ctrl_gt values[4U] = {CtlScalar(0.0), CtlScalar(0.0), CtlScalar(0.0), CtlScalar(0.0)};
         uint16_t index;
         if (scope == NULL || channels == NULL || channel_count == 0U)
             return;
@@ -453,14 +449,14 @@ template <typename CtlScalar = float> struct dsa_dl_scope
         pretrigger_samples = ctl_dsa_dl_scope_pretrigger(scope);
         if (scope->state == GMP_SCOPE_STATE_WAITING)
         {
-            fast_gt triggered = dsa_trigger<CtlScalar>::ctl_step_dsa_trigger(&scope->trigger, trigger_sample);
+            fast_gt triggered = scope->trigger.step(trigger_sample);
             if (triggered && scope->history_count >= pretrigger_samples)
             {
                 ctl_dsa_dl_scope_copy_history(scope, pretrigger_samples);
                 for (channel = 0U; channel < scope->resource.channels; ++channel)
                     scope->buffer[channel * scope->depth + pretrigger_samples] = channels[channel];
                 scope->recorder.current_idx = pretrigger_samples + 1U;
-                divider<CtlScalar>::ctl_clear_divider(&scope->recorder.divider);
+                scope->recorder.divider.clear();
                 if (scope->recorder.current_idx >= scope->recorder.depth)
                 {
                     scope->generation++;
@@ -478,11 +474,7 @@ template <typename CtlScalar = float> struct dsa_dl_scope
         }
         else if (scope->state == GMP_SCOPE_STATE_CAPTURING)
         {
-            (void)dsa_scope<CtlScalar>::ctl_step_dsa_scope_4ch(&scope->recorder,
-                channel_0,
-                channel_1,
-                channel_2,
-                channel_3);
+            (void)scope->recorder.step_4ch(channel_0, channel_1, channel_2, channel_3);
             if (scope->recorder.current_idx >= scope->recorder.depth)
             {
                 scope->generation++;

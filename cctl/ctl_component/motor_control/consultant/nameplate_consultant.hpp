@@ -2,7 +2,7 @@
 /**
  * @file nameplate_consultant.hpp
  * @brief Implements the Nameplate Consultant (Factory Builder) for PMSM and IM.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/consultant/nameplate_consultant.h.
+ * @details C++17 control API derived from ctl/component/motor_control/consultant/nameplate_consultant.h.
  */
 // Implementation: ctl/component/motor_control/consultant/src/ctl_mc_nameplate_consultant.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/motor_control/consultant/acim_consultant.hpp>
 #include <cctl/ctl_component/motor_control/consultant/pmsm_consultant.hpp>
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Nameplate Consultant (Factory Builder) for PMSM and IM.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct nameplate_consultant
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_consultant_im_t =
         typename acim_consultant<CtlScalar>::ctl_consultant_im_t; ///< Shared type from acim_consultant.
@@ -39,7 +39,7 @@ template <typename CtlScalar = float> struct nameplate_consultant
     /**
      * @brief Nameplate PMSM data and operating state.
      */
-    typedef struct _tag_nameplate_pmsm
+    struct ctl_nameplate_pmsm_t
     {
         /**
          * @brief Rated mechanical power (W).
@@ -85,12 +85,42 @@ template <typename CtlScalar = float> struct nameplate_consultant
          * @brief Q-axis inductance (H).
          */
         parameter_gt lq_henry;
-    } ctl_nameplate_pmsm_t;
+
+        /**
+         * @brief Builds the rigorous PMSM physical model and PU base model from a nameplate.
+         * @details Automatically resolves missing Flux linkage from Ke or Kt if necessary,
+         * and converts RMS Line-to-Line ratings into Peak Phase bases for PU normalization.
+         * @param[out] out_motor Pointer to the destination PMSM physical model.
+         * @param[out] out_pu Pointer to the destination PU base model.
+         */
+        void nameplate_build_pmsm(ctl_consultant_pmsm_t* out_motor, ctl_consultant_pu_pmsm_t* out_pu) const
+        {
+            parameter_gt resolved_flux = this->flux_weber;
+            if (resolved_flux <= 1e-6f)
+            {
+                if (this->ke_vrms_krpm > 1e-6f)
+                {
+                    resolved_flux = pmsm_consultant<CtlScalar>::ctl_consultant_pmsm_flux_from_Ke(this->pole_pairs,
+                        this->ke_vrms_krpm);
+                }
+                else if (this->kt_nm_arms > 1e-6f)
+                {
+                    resolved_flux = pmsm_consultant<CtlScalar>::ctl_consultant_pmsm_flux_from_Kt_Arms(this->pole_pairs,
+                        this->kt_nm_arms);
+                }
+            }
+            out_motor->init(this->pole_pairs, this->rs_ohm, this->ld_henry, this->lq_henry, resolved_flux);
+            parameter_gt v_base_peak = this->rated_voltage_vrms * 1.41421356f / 1.73205081f;
+            parameter_gt i_base_peak = this->rated_current_arms * 1.41421356f;
+            parameter_gt w_base_elec = this->rated_speed_rpm * 0.104719755f * this->pole_pairs;
+            out_pu->init(v_base_peak, i_base_peak, w_base_elec, this->pole_pairs);
+        }
+    };
 
     /**
      * @brief Nameplate IM data and operating state.
      */
-    typedef struct _tag_nameplate_im
+    struct ctl_nameplate_im_t
     {
         /**
          * @brief Rated mechanical power (W).
@@ -136,98 +166,44 @@ template <typename CtlScalar = float> struct nameplate_consultant
          * @brief Mutual inductance (H).
          */
         parameter_gt lm_henry;
-    } ctl_nameplate_im_t;
 
-    /**
-     * @brief Builds the rigorous PMSM physical model and PU base model from a nameplate.
-     * @details Automatically resolves missing Flux linkage from Ke or Kt if necessary,
-     * and converts RMS Line-to-Line ratings into Peak Phase bases for PU normalization.
-     * @param[in] np Pointer to the populated PMSM nameplate data.
-     * @param[out] out_motor Pointer to the destination PMSM physical model.
-     * @param[out] out_pu Pointer to the destination PU base model.
-     */
-    static inline void ctl_nameplate_build_pmsm(const ctl_nameplate_pmsm_t* np,
-        ctl_consultant_pmsm_t* out_motor,
-        ctl_consultant_pu_pmsm_t* out_pu)
-    {
-        parameter_gt resolved_flux = np->flux_weber;
-        if (resolved_flux <= 1e-6f)
+        /**
+         * @brief Builds the rigorous IM physical model and PU base model from a nameplate.
+         * @details Automatically deduces the number of pole pairs from rated Hz and RPM,
+         * calculates nominal slip, and converts RMS ratings into PU bases.
+         * @param[out] out_motor Pointer to the destination IM physical model.
+         * @param[out] out_pu Pointer to the destination PU base model.
+         */
+        void nameplate_build_im(ctl_consultant_im_t* out_motor, ctl_consultant_pu_im_t* out_pu) const
         {
-            if (np->ke_vrms_krpm > 1e-6f)
-            {
-                resolved_flux =
-                    pmsm_consultant<CtlScalar>::ctl_consultant_pmsm_flux_from_Ke(np->pole_pairs, np->ke_vrms_krpm);
-            }
-            else if (np->kt_nm_arms > 1e-6f)
-            {
-                resolved_flux =
-                    pmsm_consultant<CtlScalar>::ctl_consultant_pmsm_flux_from_Kt_Arms(np->pole_pairs, np->kt_nm_arms);
-            }
+            parameter_gt p_float = (60.0f * this->rated_freq_hz) / this->rated_speed_rpm;
+            uint32_t deduced_pole_pairs = (uint32_t)(p_float + 0.2f);
+            if (deduced_pole_pairs < 1)
+                deduced_pole_pairs = 1;
+            out_motor
+                ->init(deduced_pole_pairs, this->rs_ohm, this->rr_ohm, this->ls_henry, this->lr_henry, this->lm_henry);
+            parameter_gt v_base_peak = this->rated_voltage_vrms * 1.41421356f / 1.73205081f;
+            parameter_gt i_base_peak = this->rated_current_arms * 1.41421356f;
+            parameter_gt w_base_elec = this->rated_freq_hz * CtlScalar(6.283185307179586476925286766559);
+            out_pu->init(v_base_peak, i_base_peak, w_base_elec, deduced_pole_pairs, 1.0f);
         }
-        pmsm_consultant<CtlScalar>::ctl_consultant_pmsm_init(out_motor,
-            np->pole_pairs,
-            np->rs_ohm,
-            np->ld_henry,
-            np->lq_henry,
-            resolved_flux);
-        parameter_gt v_base_peak = np->rated_voltage_vrms * 1.41421356f / 1.73205081f;
-        parameter_gt i_base_peak = np->rated_current_arms * 1.41421356f;
-        parameter_gt w_base_elec = np->rated_speed_rpm * 0.104719755f * np->pole_pairs;
-        pu_consultant<CtlScalar>::ctl_consultant_pu_pmsm_init(out_pu,
-            v_base_peak,
-            i_base_peak,
-            w_base_elec,
-            np->pole_pairs);
-    }
 
-    /**
-     * @brief Builds the rigorous IM physical model and PU base model from a nameplate.
-     * @details Automatically deduces the number of pole pairs from rated Hz and RPM,
-     * calculates nominal slip, and converts RMS ratings into PU bases.
-     * @param[in] np Pointer to the populated IM nameplate data.
-     * @param[out] out_motor Pointer to the destination IM physical model.
-     * @param[out] out_pu Pointer to the destination PU base model.
-     */
-    static inline void ctl_nameplate_build_im(const ctl_nameplate_im_t* np,
-        ctl_consultant_im_t* out_motor,
-        ctl_consultant_pu_im_t* out_pu)
-    {
-        parameter_gt p_float = (60.0f * np->rated_freq_hz) / np->rated_speed_rpm;
-        uint32_t deduced_pole_pairs = (uint32_t)(p_float + 0.2f);
-        if (deduced_pole_pairs < 1)
-            deduced_pole_pairs = 1;
-        acim_consultant<CtlScalar>::ctl_consultant_im_init(out_motor,
-            deduced_pole_pairs,
-            np->rs_ohm,
-            np->rr_ohm,
-            np->ls_henry,
-            np->lr_henry,
-            np->lm_henry);
-        parameter_gt v_base_peak = np->rated_voltage_vrms * 1.41421356f / 1.73205081f;
-        parameter_gt i_base_peak = np->rated_current_arms * 1.41421356f;
-        parameter_gt w_base_elec = np->rated_freq_hz * ((parameter_gt)(6.283185307179586476925286766559));
-        pu_consultant<CtlScalar>::ctl_consultant_pu_im_init(out_pu,
-            v_base_peak,
-            i_base_peak,
-            w_base_elec,
-            deduced_pole_pairs,
-            1.0f);
-    }
+        /**
+         * @brief Utility: Calculates nominal IM slip frequency from nameplate.
+         * @return parameter_gt Nominal slip frequency (rad/s electrical).
+         */
+        parameter_gt calc_rated_slip_rads() const
+        {
+            parameter_gt p_float = (60.0f * this->rated_freq_hz) / this->rated_speed_rpm;
+            uint32_t pp = (uint32_t)(p_float + 0.2f);
+            if (pp < 1)
+                pp = 1;
+            parameter_gt sync_rpm = (60.0f * this->rated_freq_hz) / CtlScalar(pp);
+            parameter_gt slip_rpm = sync_rpm - this->rated_speed_rpm;
+            return slip_rpm * 0.104719755f * CtlScalar(pp);
+        }
+    };
 
-    /**
-     * @brief Utility: Calculates nominal IM slip frequency from nameplate.
-     * @param[in] np Number of motor pole pairs.
-     * @return parameter_gt Nominal slip frequency (rad/s electrical).
-     */
-    static inline parameter_gt ctl_nameplate_im_calc_rated_slip_rads(const ctl_nameplate_im_t* np)
-    {
-        parameter_gt p_float = (60.0f * np->rated_freq_hz) / np->rated_speed_rpm;
-        uint32_t pp = (uint32_t)(p_float + 0.2f);
-        if (pp < 1)
-            pp = 1;
-        parameter_gt sync_rpm = (60.0f * np->rated_freq_hz) / (parameter_gt)pp;
-        parameter_gt slip_rpm = sync_rpm - np->rated_speed_rpm;
-        return slip_rpm * 0.104719755f * (parameter_gt)pp;
-    }
+    using state = ctl_nameplate_im_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

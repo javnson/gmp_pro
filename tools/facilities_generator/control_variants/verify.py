@@ -54,10 +54,14 @@ def cases():
     joined = []
     for p in files(T, ".hpp"):
         cls = p.stem.replace("-", "_")
-        code = (
-            f"#include <{p.relative_to(ROOT).as_posix()}>\n"
-            f"template struct cctl::ctl_component::{cls}<float>;\n"
-            f"template struct cctl::ctl_component::{cls}<double>;\n"
+        tag = "class" if cls in {"complex", "fixed", "dq_pi", "fir_filter"} else "struct"
+        params = {
+            "fixed": ["16", "8, std::int16_t"],
+            "vector": ["float, 2", "double, 3"],
+            "fir_filter": ["float, 5", "double, 5"],
+        }.get(cls, ["float", "double"])
+        code = f"#include <{p.relative_to(ROOT).as_posix()}>\n" + "".join(
+            f"template {tag} cctl::ctl_component::{cls}<{args}>;\n" for args in params
         )
         yield "template", p, code
         if p.stem != PLATFORM:

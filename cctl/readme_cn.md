@@ -8,7 +8,7 @@
 
 | 目录 | 作用 |
 | --- | --- |
-| [`ctl_component`](ctl_component/README_CN.md) | 由 CTL 派生的 float/double 控制模板，含[数值测试台](tb/ctl_component_test/README_CN.md) |
+| [`ctl_component`](ctl_component/README_CN.md) | C++17 控制对象、定点数、复数与向量运算，含[数值测试台](tb/ctl_component_test/README_CN.md) |
 | [`numerical_solver`](numerical_solver/readme_cn.md) | 数值方程与求解器实验 |
 | `component/circuit_model` | 电路侧被控对象接口与耦合电机模型 |
 | [`component/power_electronics_objects`](component/power_electronics_objects/readme_cn.md) | 变换器和被控对象的 C++ 模型 |

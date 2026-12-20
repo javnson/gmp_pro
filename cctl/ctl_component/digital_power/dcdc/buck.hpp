@@ -2,7 +2,7 @@
 /**
  * @file buck.hpp
  * @brief Provides a generic cascaded PID controller for a Buck converter.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/dcdc/buck.h.
+ * @details C++17 control API derived from ctl/component/digital_power/dcdc/buck.h.
  */
 // Implementation: ctl/component/digital_power/dcdc/src/dcdc_buck_hw.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/dcdc/dcdc_core.hpp>
 #include <cctl/ctl_component/interface/pwm_channel.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a generic cascaded PID controller for a Buck converter.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct buck
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_dcdc_core_init_t = typename dcdc_core<CtlScalar>::ctl_dcdc_core_init_t; ///< Shared type from dcdc_core.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;            ///< Shared type from control_math.
@@ -34,7 +34,7 @@ template <typename CtlScalar = float> struct buck
     /**
      * @brief Complete hardware, specification, and target dynamics for Buck auto-tuning.
      */
-    typedef struct _tag_buck_hardware_t
+    struct ctl_buck_hardware_t
     {
         /**
          * @brief System sampling and loop execution frequency (Hz).
@@ -92,12 +92,12 @@ template <typename CtlScalar = float> struct buck
          * @brief Target cross-over frequency for the outer voltage loop (Hz).
          */
         parameter_gt fc_voltage_loop;
-    } ctl_buck_hardware_t;
+    };
 
     /**
      * @brief Data structure for the Buck Modulator.
      */
-    typedef struct _tag_buck_modulator_t
+    struct buck_modulator_t
     {
         /**
          * @brief PWM.
@@ -111,39 +111,34 @@ template <typename CtlScalar = float> struct buck
          * @brief Min duty to ensure top switch minimum ON time.
          */
         ctrl_gt duty_min;
-    } buck_modulator_t;
 
-    /**
-     * @brief Initialize the buck modulator.
-     * @param[out] mod Buck modulator instance.
-     * @param[in] full_scale Timer count representing full modulation.
-     * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
-     * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
-     */
-    static inline void ctl_init_buck_modulator(buck_modulator_t* mod,
-        pwm_gt full_scale,
-        ctrl_gt duty_max,
-        ctrl_gt duty_min)
-    {
-        pwm_channel<CtlScalar>::ctl_init_pwm_channel(&mod->pwm, 0, full_scale);
-        mod->duty_max = duty_max;
-        mod->duty_min = duty_min;
-    }
+        /**
+         * @brief Initialize the buck modulator.
+         * @param[in] full_scale Timer count representing full modulation.
+         * @param[in] duty_max_arg Maximum duty ratio, where one denotes a full period.
+         * @param[in] duty_min_arg Minimum duty ratio, where one denotes a full period.
+         */
+        void init(pwm_gt full_scale, ctrl_gt duty_max_arg, ctrl_gt duty_min_arg)
+        {
+            this->pwm.init(0, full_scale);
+            this->duty_max = duty_max_arg;
+            this->duty_min = duty_min_arg;
+        }
 
-    /**
-     * @brief Advance the buck modulator once per update.
-     * @param[in,out] mod Buck modulator instance.
-     * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
-     * @param[in] v_in Measured input voltage in p.u.
-     * @return PWM compare value in timer counts.
-     */
-    static inline pwm_gt ctl_step_buck_modulator(buck_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_in)
-    {
-        ctrl_gt v_in_safe = (v_in > ((ctrl_gt)((CtlScalar)(0.1f)))) ? v_in : ((ctrl_gt)((CtlScalar)(0.1f)));
-        ctrl_gt duty = control_math<CtlScalar>::scalar_div((v_req), (v_in_safe));
-        duty = control_math<CtlScalar>::saturation_static_inline((duty), (mod->duty_max), (mod->duty_min));
-        return pwm_channel<CtlScalar>::ctl_step_pwm_channel(&mod->pwm, duty);
-    }
+        /**
+         * @brief Advance the buck modulator once per update.
+         * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+         * @param[in] v_in Measured input voltage in p.u.
+         * @return PWM compare value in timer counts.
+         */
+        pwm_gt step(ctrl_gt v_req, ctrl_gt v_in)
+        {
+            ctrl_gt v_in_safe = (v_in > CtlScalar(0.1f)) ? v_in : CtlScalar(0.1f);
+            ctrl_gt duty = (CtlScalar(v_req) / v_in_safe);
+            duty = control_math<CtlScalar>::saturation_static_inline((duty), (this->duty_max), (this->duty_min));
+            return this->pwm.step(duty);
+        }
+    };
 
     /**
      * @brief Clamps cutoff frequency below Nyquist limit, or forces pure bypass if limits exceeded.
@@ -184,13 +179,13 @@ template <typename CtlScalar = float> struct buck
         init_config->slope_v_pu_s = hw->slope_v_pu_s;
         init_config->slope_i_pu_s = hw->slope_i_pu_s;
         parameter_gt raw_i_kp =
-            (((parameter_gt)(6.283185307179586476925286766559)) * hw->fc_current_loop * hw->L_henry) / hw->v_in_nominal;
+            (CtlScalar(6.283185307179586476925286766559) * hw->fc_current_loop * hw->L_henry) / hw->v_in_nominal;
         init_config->i_kp = raw_i_kp * (hw->i_base / hw->v_base);
         init_config->i_ki = init_config->i_kp * (hw->R_esr_ohm / hw->L_henry);
         init_config->i_kd = 0.0f;
         init_config->i_out_max = hw->i_out_max;
         init_config->i_out_min = hw->i_out_min;
-        parameter_gt raw_v_kp = ((parameter_gt)(6.283185307179586476925286766559)) * hw->fc_voltage_loop * hw->C_farad;
+        parameter_gt raw_v_kp = CtlScalar(6.283185307179586476925286766559) * hw->fc_voltage_loop * hw->C_farad;
         init_config->v_kp = raw_v_kp * (hw->v_base / hw->i_base);
         if (hw->R_load_nominal > 0.0f)
         {
@@ -204,5 +199,7 @@ template <typename CtlScalar = float> struct buck
         init_config->v_out_max = hw->i_out_max;
         init_config->v_out_min = hw->i_out_min;
     }
+
+    using state = buck_modulator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

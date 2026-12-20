@@ -2,13 +2,14 @@
 /**
  * @file mrac.hpp
  * @brief Implements a Model Reference Adaptive Controller (MRAC) for SISO systems.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/mrac.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/mrac.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_mrac.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a Model Reference Adaptive Controller (MRAC) for SISO systems.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct mrac
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct mrac
     /**
      * @brief Initialization parameters for the MRAC module.
      */
-    typedef struct
+    struct ctl_mrac_init_t
     {
         /**
          * @brief The pole of the reference model (determines speed of response).
@@ -51,12 +51,12 @@ template <typename CtlScalar = float> struct mrac
          * @brief Controller execution frequency (Hz).
          */
         parameter_gt f_ctrl;
-    } ctl_mrac_init_t;
+    };
 
     /**
      * @brief Main structure for the MRAC controller.
      */
-    typedef struct
+    struct ctl_mrac_controller_t
     {
         /**
          * @brief The calculated control output.
@@ -90,64 +90,61 @@ template <typename CtlScalar = float> struct mrac
          * @brief Discrete-time adaptation rate for k_y.
          */
         ctrl_gt gamma_y_d;
-    } ctl_mrac_controller_t;
 
-    /**
-     * @brief Resets the internal states of the MRAC controller.
-     * @details This is useful for re-starting the controller. It resets the adaptive
-     * gains and the reference model state.
-     * @param[out] mrac Pointer to the MRAC structure.
-     */
-    static inline void ctl_clear_mrac(ctl_mrac_controller_t* mrac)
-    {
-        mrac->u_out = ((ctrl_gt)((CtlScalar)(0.0)));
-        mrac->k_r = ((ctrl_gt)((CtlScalar)(0.0)));
-        mrac->k_y = ((ctrl_gt)((CtlScalar)(0.0)));
-        mrac->y_m = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Resets the internal states of the MRAC controller.
+         * @details This is useful for re-starting the controller. It resets the adaptive
+         * gains and the reference model state.
+         */
+        void clear_mrac()
+        {
+            this->u_out = CtlScalar(0.0);
+            this->k_r = CtlScalar(0.0);
+            this->k_y = CtlScalar(0.0);
+            this->y_m = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Executes one step of the Model Reference Adaptive Control algorithm.
-     * @param[out] mrac Pointer to the MRAC structure.
-     * @param[in] r The reference command for the system.
-     * @param[in] y_p The measured output from the plant (e.g., actual motor speed).
-     * @return The calculated control signal `u` to be sent to the plant.
-     */
-    static inline ctrl_gt ctl_step_mrac(ctl_mrac_controller_t* mrac, ctrl_gt r, ctrl_gt y_p)
-    {
-        mrac->y_m = control_math<CtlScalar>::scalar_mul((mrac->a_m_d), (mrac->y_m)) +
-                    control_math<CtlScalar>::scalar_mul((mrac->b_m_d), (r));
-        ctrl_gt e = y_p - mrac->y_m;
-        ctrl_gt e_times_r = control_math<CtlScalar>::scalar_mul((e), (r));
-        mrac->k_r = mrac->k_r - control_math<CtlScalar>::scalar_mul((mrac->gamma_r_d), (e_times_r));
-        ctrl_gt e_times_yp = control_math<CtlScalar>::scalar_mul((e), (y_p));
-        mrac->k_y = mrac->k_y + control_math<CtlScalar>::scalar_mul((mrac->gamma_y_d), (e_times_yp));
-        mrac->u_out = control_math<CtlScalar>::scalar_mul((mrac->k_r), (r)) -
-                      control_math<CtlScalar>::scalar_mul((mrac->k_y), (y_p));
-        return mrac->u_out;
-    }
+        /**
+         * @brief Executes one step of the Model Reference Adaptive Control algorithm.
+         * @param[in] r The reference command for the system.
+         * @param[in] y_p The measured output from the plant (e.g., actual motor speed).
+         * @return The calculated control signal `u` to be sent to the plant.
+         */
+        ctrl_gt step_mrac(ctrl_gt r, ctrl_gt y_p)
+        {
+            this->y_m = (this->a_m_d * this->y_m) + (this->b_m_d * r);
+            ctrl_gt e = y_p - this->y_m;
+            ctrl_gt e_times_r = (e * r);
+            this->k_r = this->k_r - (this->gamma_r_d * e_times_r);
+            ctrl_gt e_times_yp = (e * y_p);
+            this->k_y = this->k_y + (this->gamma_y_d * e_times_yp);
+            this->u_out = (this->k_r * r) - (this->k_y * y_p);
+            return this->u_out;
+        }
 
-    /**
-     * @brief Initializes the MRAC module.
-     * @details Pre-calculates the discrete-time equivalents of the model and
-     * adaptation laws from the continuous-time parameters.
-     * @param[out] mrac Pointer to the MRAC structure.
-     * @param[in] init Pointer to the initialization parameters.
-     */
-    static inline void ctl_init_mrac(ctl_mrac_controller_t* mrac, const ctl_mrac_init_t* init)
-    {
-        assert(init->f_ctrl > 0.0f);
-        assert(init->a_m > ((parameter_gt)(1.0e-12)));
-        parameter_gt Ts = 1.0f / init->f_ctrl;
-        parameter_gt a_m_d_f = ((parameter_gt)std::exp((CtlScalar)(-(init->a_m * Ts))));
-        parameter_gt b_m_d_f = (init->b_m / init->a_m) * (1.0f - a_m_d_f);
-        parameter_gt gamma_r_d_f = init->gamma_r * Ts;
-        parameter_gt gamma_y_d_f = init->gamma_y * Ts;
-        mrac->a_m_d = ((ctrl_gt)((CtlScalar)(a_m_d_f)));
-        mrac->b_m_d = ((ctrl_gt)((CtlScalar)(b_m_d_f)));
-        mrac->gamma_r_d = ((ctrl_gt)((CtlScalar)(gamma_r_d_f)));
-        mrac->gamma_y_d = ((ctrl_gt)((CtlScalar)(gamma_y_d_f)));
-        ctl_clear_mrac(mrac);
-    }
+        /**
+         * @brief Initializes the MRAC module.
+         * @details Pre-calculates the discrete-time equivalents of the model and
+         * adaptation laws from the continuous-time parameters.
+         * @param[in] init Pointer to the initialization parameters.
+         */
+        void init_mrac(const ctl_mrac_init_t* init)
+        {
+            assert(init->f_ctrl > 0.0f);
+            assert(init->a_m > CtlScalar(1.0e-12));
+            parameter_gt Ts = 1.0f / init->f_ctrl;
+            parameter_gt a_m_d_f = CtlScalar(std::exp(CtlScalar(-(init->a_m * Ts))));
+            parameter_gt b_m_d_f = (init->b_m / init->a_m) * (1.0f - a_m_d_f);
+            parameter_gt gamma_r_d_f = init->gamma_r * Ts;
+            parameter_gt gamma_y_d_f = init->gamma_y * Ts;
+            this->a_m_d = CtlScalar(a_m_d_f);
+            this->b_m_d = CtlScalar(b_m_d_f);
+            this->gamma_r_d = CtlScalar(gamma_r_d_f);
+            this->gamma_y_d = CtlScalar(gamma_y_d_f);
+            this->clear_mrac();
+        }
+    };
+
+    using state = ctl_mrac_controller_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

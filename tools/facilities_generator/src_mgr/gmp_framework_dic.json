@@ -14319,10 +14319,13 @@
             "ctl_component|_internal": {
                 "type": "module",
                 "variant_of": "ctl|component|_internal",
-                "description": "C++17 | Typed control math",
+                "description": "C++17 | Typed math, fixed point, complex and vector arithmetic",
                 "src_patterns": [],
                 "inc_patterns": [
-                    "${GMP_PRO_LOCATION}/cctl/ctl_component/detail/control_math.hpp"
+                    "${GMP_PRO_LOCATION}/cctl/ctl_component/detail/control_math.hpp",
+                    "${GMP_PRO_LOCATION}/cctl/ctl_component/numeric/complex.hpp",
+                    "${GMP_PRO_LOCATION}/cctl/ctl_component/numeric/fixed.hpp",
+                    "${GMP_PRO_LOCATION}/cctl/ctl_component/numeric/vector.hpp"
                 ],
                 "inc_dirs": [
                     "${GMP_PRO_LOCATION}/"
@@ -15745,7 +15748,6 @@
                     "cctl|ctl_component|_internal",
                     "cctl|ctl_component|dsa|dsa_scope",
                     "cctl|ctl_component|dsa|dsa_trigger",
-                    "cctl|ctl_component|intrinsic|_internal",
                     "core|base|port",
                     "core|dev|_internal",
                     "core|dev|datalink|scope",
@@ -15884,7 +15886,9 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README.md",
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
-                "depends_on": [],
+                "depends_on": [
+                    "cctl|ctl_component|_internal"
+                ],
                 "tasks": [
                     {
                         "id": "sys_compile",
@@ -17908,9 +17912,7 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README.md",
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
-                "depends_on": [
-                    "cctl|ctl_component|_internal"
-                ],
+                "depends_on": [],
                 "tasks": [
                     {
                         "id": "sys_compile",
@@ -18820,7 +18822,9 @@
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README.md",
                     "${GMP_PRO_LOCATION}/cctl/tb/ctl_component_test/README_CN.md"
                 ],
-                "depends_on": []
+                "depends_on": [
+                    "cctl|ctl_component|_internal"
+                ]
             },
             "ctl_component|motor_control|consultant|acim": {
                 "type": "module",
@@ -19172,7 +19176,6 @@
                     "cctl|ctl_component|_internal",
                     "cctl|ctl_component|interface|base",
                     "cctl|ctl_component|intrinsic|complex|dq_pi",
-                    "cctl|ctl_component|intrinsic|continuous|pid",
                     "cctl|ctl_component|intrinsic|discrete|discrete_filter",
                     "cctl|ctl_component|intrinsic|discrete|lead_lag",
                     "cctl|ctl_component|motor_control|_internal"
@@ -19222,7 +19225,6 @@
                     "cctl|ctl_component|_internal",
                     "cctl|ctl_component|interface|base",
                     "cctl|ctl_component|intrinsic|complex|dq_pi",
-                    "cctl|ctl_component|intrinsic|continuous|pid",
                     "cctl|ctl_component|intrinsic|discrete|discrete_filter",
                     "cctl|ctl_component|motor_control|_internal",
                     "cctl|ctl_component|motor_control|consultant|acim",

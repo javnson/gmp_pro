@@ -2,13 +2,14 @@
 /**
  * @file divider.hpp
  * @brief Provides a simple counter-based frequency divider.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/basic/divider.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/basic/divider.h.
  */
 // Implementation: ctl/component/intrinsic/basic/src/ctl_divider.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,19 +17,18 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a simple counter-based frequency divider.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct divider
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using fast_gt = typename control_math<CtlScalar>::fast_gt; ///< Shared type from control_math.
 
     /**
      * @brief Data structure for the frequency divider.
      */
-    typedef struct _tag_divider_t
+    struct ctl_divider_t
     {
         /**
          * @brief The internal counter, increments at each step.
@@ -38,58 +38,56 @@ template <typename CtlScalar = float> struct divider
          * @brief The period of the divider. The output will trigger when counter reaches this value.
          */
         uint32_t target;
-    } ctl_divider_t;
 
-    /**
-     * @brief Executes one step of the frequency divider.
-     * @details Increments the internal counter. When the counter reaches the target value,
-     * it resets the counter and returns 1. Otherwise, it returns 0.
-     * @param[in,out] obj Pointer to the divider instance.
-     * @return fast_gt Returns 1 if the division period is complete (trigger event), otherwise 0.
-     */
-    static inline fast_gt ctl_step_divider(ctl_divider_t* obj)
-    {
-        obj->counter++;
-        if (obj->counter >= obj->target)
+        /**
+         * @brief Executes one step of the frequency divider.
+         * @details Increments the internal counter. When the counter reaches the target value,
+         * it resets the counter and returns 1. Otherwise, it returns 0.
+         * @return fast_gt Returns 1 if the division period is complete (trigger event), otherwise 0.
+         */
+        fast_gt step()
         {
-            obj->counter = 0;
-            return 1;
+            this->counter++;
+            if (this->counter >= this->target)
+            {
+                this->counter = {};
+                return 1;
+            }
+            return 0;
         }
-        return 0;
-    }
 
-    /**
-     * @brief Clears the internal counter of the divider.
-     * @details Resets the counter to 0, effectively restarting the division cycle.
-     * @param[out] obj Pointer to the divider instance.
-     */
-    static inline void ctl_clear_divider(ctl_divider_t* obj)
-    {
-        obj->counter = 0;
-    }
+        /**
+         * @brief Clears the internal counter of the divider.
+         * @details Resets the counter to 0, effectively restarting the division cycle.
+         */
+        void clear()
+        {
+            this->counter = {};
+        }
 
-    /**
-     * @brief Get counter of divider object.
-     * @details Get current divider's counter.
-     * @param[in] obj Pointer to the divider instance.
-     * @return Elapsed control ticks in the current divider period.
-     */
-    static inline uint32_t ctl_divider_get_cnt(ctl_divider_t* obj)
-    {
-        return obj->counter;
-    }
+        /**
+         * @brief Get counter of divider object.
+         * @details Get current divider's counter.
+         * @return Elapsed control ticks in the current divider period.
+         */
+        uint32_t get_cnt()
+        {
+            return this->counter;
+        }
 
-    /**
-     * @brief Initializes the frequency divider module.
-     * @param[out] obj Pointer to the divider instance.
-     * @param[in] counter_period The desired division ratio. The output frequency will be
-     * the input frequency divided by this value. A value of 1
-     * means the output triggers on every call.
-     */
-    static inline void ctl_init_divider(ctl_divider_t* obj, uint32_t counter_period)
-    {
-        obj->counter = 0;
-        obj->target = counter_period;
-    }
+        /**
+         * @brief Initializes the frequency divider module.
+         * @param[in] counter_period The desired division ratio. The output frequency will be
+         * the input frequency divided by this value. A value of 1
+         * means the output triggers on every call.
+         */
+        void init(uint32_t counter_period)
+        {
+            this->counter = {};
+            this->target = counter_period;
+        }
+    };
+
+    using state = ctl_divider_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

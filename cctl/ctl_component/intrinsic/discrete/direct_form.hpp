@@ -2,13 +2,14 @@
 /**
  * @file direct_form.hpp
  * @brief Provides implementations for Direct Form (DF) controllers.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/discrete/direct_form.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/discrete/direct_form.h.
  */
 // Implementation: ctl/component/intrinsic/discrete/src/ctl_discrete_df.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides implementations for Direct Form (DF) controllers.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct direct_form
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -34,7 +34,7 @@ template <typename CtlScalar = float> struct direct_form
      * The transfer function is:
      * @f[ H(z) = \frac{b_0 + b_1 z^{-1}}{1 + a_1 z^{-1}} @f]
      */
-    typedef struct _tag_df11_controller_t
+    struct ctl_df11_t
     {
         /**
          * @brief The pole coefficient a1. Note: The block diagram shows -a1, so the input should be the positive a1.
@@ -60,36 +60,88 @@ template <typename CtlScalar = float> struct direct_form
          * @brief The current controller output, u(k).
          */
         ctrl_gt output;
-    } ctl_df11_t;
 
-    /**
-     * @brief Clears the internal state variables of the DF11 controller.
-     * @param[out] df Pointer to the DF11 controller instance.
-     */
-    static inline void ctl_clear_df11(ctl_df11_t* df)
-    {
-        df->d1 = ((ctrl_gt)((CtlScalar)(0.0)));
-        df->d2 = ((ctrl_gt)((CtlScalar)(0.0)));
-        df->output = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears the internal state variables of the DF11 controller.
+         */
+        void clear()
+        {
+            this->d1 = CtlScalar(0.0);
+            this->d2 = CtlScalar(0.0);
+            this->output = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Executes one step of the DF11 controller.
-     * @param[in,out] df Pointer to the DF11 controller instance.
-     * @param[in] input The current input error signal, e(k).
-     * @return ctrl_gt The calculated output, u(k).
-     */
-    static inline ctrl_gt ctl_step_df11(ctl_df11_t* df, ctrl_gt input)
-    {
-        ctrl_gt v2 = control_math<CtlScalar>::scalar_mul((df->b0), (input));
-        ctrl_gt v3 = control_math<CtlScalar>::scalar_mul((df->b1), (df->d1));
-        ctrl_gt v6 = control_math<CtlScalar>::scalar_mul((-df->a1), (df->d2));
-        ctrl_gt v4 = v2 + v6;
-        df->output = v4 + v3;
-        df->d1 = input;
-        df->d2 = df->output;
-        return df->output;
-    }
+        /**
+         * @brief Executes one step of the DF11 controller.
+         * @param[in] input The current input error signal, e(k).
+         * @return ctrl_gt The calculated output, u(k).
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            ctrl_gt v2 = (this->b0 * input);
+            ctrl_gt v3 = (this->b1 * this->d1);
+            ctrl_gt v6 = (-this->a1 * this->d2);
+            ctrl_gt v4 = v2 + v6;
+            this->output = v4 + v3;
+            this->d1 = input;
+            this->d2 = this->output;
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes the DF11 controller.
+         * @param[in] b0_arg Numerator coefficient b0.
+         * @param[in] b1_arg Numerator coefficient b1.
+         * @param[in] a1_arg Denominator coefficient a1 (from 1 + a1*z^-1).
+         */
+        void init(parameter_gt b0_arg, parameter_gt b1_arg, parameter_gt a1_arg)
+        {
+            this->b0 = CtlScalar(b0_arg);
+            this->b1 = CtlScalar(b1_arg);
+            this->a1 = CtlScalar(a1_arg);
+            this->clear();
+        }
+
+        /**
+         * @brief Calculate DF11 gain at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Magnitude of the discrete frequency response as a linear ratio.
+         */
+        parameter_gt get_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w)));
+            parameter_gt sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w;
+            parameter_gt num_imag = -this->b1 * sin_w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w;
+            parameter_gt den_imag = -this->a1 * sin_w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            return (mag_den < CtlScalar(1.0e-12)) ? CtlScalar(0.0) : (mag_num / mag_den);
+        }
+
+        /**
+         * @brief Calculate DF11 phase lag at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Phase lag in radians, positive for a lagging response.
+         */
+        parameter_gt get_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w)));
+            parameter_gt sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w;
+            parameter_gt num_imag = -this->b1 * sin_w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w;
+            parameter_gt den_imag = -this->a1 * sin_w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            return -(phase_num - phase_den);
+        }
+    };
 
     /**
      * @brief Data structure for the DF22 controller.
@@ -100,7 +152,7 @@ template <typename CtlScalar = float> struct direct_form
      * The transfer function is:
      * @f[ H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2}}{1 + a_1 z^{-1} + a_2 z^{-2}} @f]
      */
-    typedef struct _tag_df22_controller_t
+    struct ctl_df22_t
     {
         /**
          * @brief Denominator coefficients. (a1)
@@ -134,38 +186,98 @@ template <typename CtlScalar = float> struct direct_form
          * @brief The current controller output, u(k).
          */
         ctrl_gt output;
-    } ctl_df22_t;
 
-    /**
-     * @brief Clears the internal state variables of the DF22 controller.
-     * @param[out] df Pointer to the DF22 controller instance.
-     */
-    static inline void ctl_clear_df22(ctl_df22_t* df)
-    {
-        df->x1d = 0;
-        df->x2d = 0;
-        df->output = 0;
-    }
+        /**
+         * @brief Clears the internal state variables of the DF22 controller.
+         */
+        void clear()
+        {
+            this->x1d = {};
+            this->x2d = {};
+            this->output = {};
+        }
 
-    /**
-     * @brief Executes one step of the DF22 controller.
-     * @param[in,out] df Pointer to the DF22 controller instance.
-     * @param[in] input The current input error signal, e(k).
-     * @return ctrl_gt The calculated output, u(k).
-     */
-    static inline ctrl_gt ctl_step_df22(ctl_df22_t* df, ctrl_gt input)
-    {
-        ctrl_gt v3 = control_math<CtlScalar>::scalar_mul((-df->a1), (df->x1d));
-        ctrl_gt v4 = control_math<CtlScalar>::scalar_mul((-df->a2), (df->x2d));
-        ctrl_gt x_k = input + v3 + v4;
-        ctrl_gt v0 = control_math<CtlScalar>::scalar_mul((df->b0), (x_k));
-        ctrl_gt v1 = control_math<CtlScalar>::scalar_mul((df->b1), (df->x1d));
-        ctrl_gt v2 = control_math<CtlScalar>::scalar_mul((df->b2), (df->x2d));
-        df->output = v0 + v1 + v2;
-        df->x2d = df->x1d;
-        df->x1d = x_k;
-        return df->output;
-    }
+        /**
+         * @brief Executes one step of the DF22 controller.
+         * @param[in] input The current input error signal, e(k).
+         * @return ctrl_gt The calculated output, u(k).
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            ctrl_gt v3 = (-this->a1 * this->x1d);
+            ctrl_gt v4 = (-this->a2 * this->x2d);
+            ctrl_gt x_k = input + v3 + v4;
+            ctrl_gt v0 = (this->b0 * x_k);
+            ctrl_gt v1 = (this->b1 * this->x1d);
+            ctrl_gt v2 = (this->b2 * this->x2d);
+            this->output = v0 + v1 + v2;
+            this->x2d = this->x1d;
+            this->x1d = x_k;
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes the DF22 controller.
+         * @param[in] b0_arg Numerator coefficient for the present sample.
+         * @param[in] a1_arg Denominator coefficient of order 1.
+         * @param[in] b1_arg Numerator coefficient of order 1.
+         * @param[in] b2_arg Numerator coefficient of order 2.
+         * @param[in] a2_arg Denominator coefficient of order 2.
+         */
+        void init(parameter_gt b0_arg,
+            parameter_gt b1_arg,
+            parameter_gt b2_arg,
+            parameter_gt a1_arg,
+            parameter_gt a2_arg)
+        {
+            this->b0 = CtlScalar(b0_arg);
+            this->b1 = CtlScalar(b1_arg);
+            this->b2 = CtlScalar(b2_arg);
+            this->a1 = CtlScalar(a1_arg);
+            this->a2 = CtlScalar(a2_arg);
+            this->clear();
+        }
+
+        /**
+         * @brief Calculate DF22 gain at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Magnitude of the discrete frequency response as a linear ratio.
+         */
+        parameter_gt get_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2 * w))), sin_2w = CtlScalar(std::sin(CtlScalar(2 * w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w + this->b2 * cos_2w;
+            parameter_gt num_imag = -this->b1 * sin_w - this->b2 * sin_2w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w + this->a2 * cos_2w;
+            parameter_gt den_imag = -this->a1 * sin_w - this->a2 * sin_2w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            return (mag_den < CtlScalar(1.0e-12)) ? CtlScalar(0.0) : (mag_num / mag_den);
+        }
+
+        /**
+         * @brief Calculate DF22 phase lag at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Phase lag in radians, positive for a lagging response.
+         */
+        parameter_gt get_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2 * w))), sin_2w = CtlScalar(std::sin(CtlScalar(2 * w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w + this->b2 * cos_2w;
+            parameter_gt num_imag = -this->b1 * sin_w - this->b2 * sin_2w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w + this->a2 * cos_2w;
+            parameter_gt den_imag = -this->a1 * sin_w - this->a2 * sin_2w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            return -(phase_num - phase_den);
+        }
+    };
 
     /**
      * @brief Data structure for the DF13 controller.
@@ -175,7 +287,7 @@ template <typename CtlScalar = float> struct direct_form
      * The transfer function is:
      * @f[ H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2} + b_3 z^{-3}}{1 + a_1 z^{-1} + a_2 z^{-2} + a_3 z^{-3}} @f]
      */
-    typedef struct _tag_df13_controller_t
+    struct ctl_df13_t
     {
         /**
          * @brief Denominator coefficients. (a1)
@@ -233,47 +345,115 @@ template <typename CtlScalar = float> struct direct_form
          * @brief The current controller output, u(k).
          */
         ctrl_gt output;
-    } ctl_df13_t;
 
-    /**
-     * @brief Clears the internal state variables of the DF13 controller.
-     * @param[out] df Pointer to the DF13 controller instance.
-     */
-    static inline void ctl_clear_df13(ctl_df13_t* df)
-    {
-        df->d1 = 0;
-        df->d2 = 0;
-        df->d3 = 0;
-        df->d5 = 0;
-        df->d6 = 0;
-        df->d7 = 0;
-        df->output = 0;
-    }
+        /**
+         * @brief Clears the internal state variables of the DF13 controller.
+         */
+        void clear()
+        {
+            this->d1 = {};
+            this->d2 = {};
+            this->d3 = {};
+            this->d5 = {};
+            this->d6 = {};
+            this->d7 = {};
+            this->output = {};
+        }
 
-    /**
-     * @brief Executes one step of the DF13 controller.
-     * @param[in,out] df Pointer to the DF13 controller instance.
-     * @param[in] input The current input error signal, e(k).
-     * @return ctrl_gt The calculated output, u(k).
-     */
-    static inline ctrl_gt ctl_step_df13(ctl_df13_t* df, ctrl_gt input)
-    {
-        ctrl_gt v5 = control_math<CtlScalar>::scalar_mul((-df->a1), (df->d5));
-        ctrl_gt v6 = control_math<CtlScalar>::scalar_mul((-df->a2), (df->d6));
-        ctrl_gt v7 = control_math<CtlScalar>::scalar_mul((-df->a3), (df->d7));
-        ctrl_gt v0 = control_math<CtlScalar>::scalar_mul((df->b0), (input));
-        ctrl_gt v1 = control_math<CtlScalar>::scalar_mul((df->b1), (df->d1));
-        ctrl_gt v2 = control_math<CtlScalar>::scalar_mul((df->b2), (df->d2));
-        ctrl_gt v3 = control_math<CtlScalar>::scalar_mul((df->b3), (df->d3));
-        df->output = v0 + v1 + v2 + v3 + v5 + v6 + v7;
-        df->d7 = df->d6;
-        df->d6 = df->d5;
-        df->d5 = df->output;
-        df->d3 = df->d2;
-        df->d2 = df->d1;
-        df->d1 = input;
-        return df->output;
-    }
+        /**
+         * @brief Executes one step of the DF13 controller.
+         * @param[in] input The current input error signal, e(k).
+         * @return ctrl_gt The calculated output, u(k).
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            ctrl_gt v5 = (-this->a1 * this->d5);
+            ctrl_gt v6 = (-this->a2 * this->d6);
+            ctrl_gt v7 = (-this->a3 * this->d7);
+            ctrl_gt v0 = (this->b0 * input);
+            ctrl_gt v1 = (this->b1 * this->d1);
+            ctrl_gt v2 = (this->b2 * this->d2);
+            ctrl_gt v3 = (this->b3 * this->d3);
+            this->output = v0 + v1 + v2 + v3 + v5 + v6 + v7;
+            this->d7 = this->d6;
+            this->d6 = this->d5;
+            this->d5 = this->output;
+            this->d3 = this->d2;
+            this->d2 = this->d1;
+            this->d1 = input;
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes the DF13 controller.
+         * @param[in] b0_arg Numerator coefficient for the present sample.
+         * @param[in] a1_arg Denominator coefficient of order 1.
+         * @param[in] b1_arg Numerator coefficient of order 1.
+         * @param[in] b2_arg Numerator coefficient of order 2.
+         * @param[in] b3_arg Numerator coefficient of order 3.
+         * @param[in] a2_arg Denominator coefficient of order 2.
+         * @param[in] a3_arg Denominator coefficient of order 3.
+         */
+        void init(parameter_gt b0_arg,
+            parameter_gt b1_arg,
+            parameter_gt b2_arg,
+            parameter_gt b3_arg,
+            parameter_gt a1_arg,
+            parameter_gt a2_arg,
+            parameter_gt a3_arg)
+        {
+            this->b0 = CtlScalar(b0_arg);
+            this->b1 = CtlScalar(b1_arg);
+            this->b2 = CtlScalar(b2_arg);
+            this->b3 = CtlScalar(b3_arg);
+            this->a1 = CtlScalar(a1_arg);
+            this->a2 = CtlScalar(a2_arg);
+            this->a3 = CtlScalar(a3_arg);
+            this->clear();
+        }
+
+        /**
+         * @brief Calculate DF13 gain at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Magnitude of the discrete frequency response as a linear ratio.
+         */
+        parameter_gt get_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2 * w))), sin_2w = CtlScalar(std::sin(CtlScalar(2 * w)));
+            parameter_gt cos_3w = CtlScalar(std::cos(CtlScalar(3 * w))), sin_3w = CtlScalar(std::sin(CtlScalar(3 * w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w + this->b2 * cos_2w + this->b3 * cos_3w;
+            parameter_gt num_imag = -this->b1 * sin_w - this->b2 * sin_2w - this->b3 * sin_3w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w + this->a2 * cos_2w + this->a3 * cos_3w;
+            parameter_gt den_imag = -this->a1 * sin_w - this->a2 * sin_2w - this->a3 * sin_3w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            return (mag_den < CtlScalar(1.0e-12)) ? CtlScalar(0.0) : (mag_num / mag_den);
+        }
+
+        /**
+         * @brief Calculate DF13 phase lag at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Phase lag in radians, positive for a lagging response.
+         */
+        parameter_gt get_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2 * w))), sin_2w = CtlScalar(std::sin(CtlScalar(2 * w)));
+            parameter_gt cos_3w = CtlScalar(std::cos(CtlScalar(3 * w))), sin_3w = CtlScalar(std::sin(CtlScalar(3 * w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w + this->b2 * cos_2w + this->b3 * cos_3w;
+            parameter_gt num_imag = -this->b1 * sin_w - this->b2 * sin_2w - this->b3 * sin_3w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w + this->a2 * cos_2w + this->a3 * cos_3w;
+            parameter_gt den_imag = -this->a1 * sin_w - this->a2 * sin_2w - this->a3 * sin_3w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            return -(phase_num - phase_den);
+        }
+    };
 
     /**
      * @brief Data structure for the DF23 controller.
@@ -284,7 +464,7 @@ template <typename CtlScalar = float> struct direct_form
      * The transfer function is:
      * @f[ H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2} + b_3 z^{-3}}{1 + a_1 z^{-1} + a_2 z^{-2} + a_3 z^{-3}} @f]
      */
-    typedef struct _tag_df23_controller_t
+    struct ctl_df23_t
     {
         /**
          * @brief Denominator coefficients. (a1)
@@ -330,320 +510,106 @@ template <typename CtlScalar = float> struct direct_form
          * @brief The current controller output, u(k).
          */
         ctrl_gt output;
-    } ctl_df23_t;
 
-    /**
-     * @brief Clears the internal state variables of the DF23 controller.
-     * @param[out] df Pointer to the DF23 controller instance.
-     */
-    static inline void ctl_clear_df23(ctl_df23_t* df)
-    {
-        df->d1 = 0;
-        df->d2 = 0;
-        df->d3 = 0;
-        df->output = 0;
-    }
+        /**
+         * @brief Clears the internal state variables of the DF23 controller.
+         */
+        void clear()
+        {
+            this->d1 = {};
+            this->d2 = {};
+            this->d3 = {};
+            this->output = {};
+        }
 
-    /**
-     * @brief Executes one step of the DF23 controller.
-     * @param[in,out] df Pointer to the DF23 controller instance.
-     * @param[in] input The current input error signal, e(k).
-     * @return ctrl_gt The calculated output, u(k).
-     */
-    static inline ctrl_gt ctl_step_df23(ctl_df23_t* df, ctrl_gt input)
-    {
-        df->output = control_math<CtlScalar>::scalar_mul((df->b0), (input)) + df->d1;
-        ctrl_gt d1_new = control_math<CtlScalar>::scalar_mul((df->b1), (input)) -
-                         control_math<CtlScalar>::scalar_mul((df->a1), (df->output)) + df->d2;
-        ctrl_gt d2_new = control_math<CtlScalar>::scalar_mul((df->b2), (input)) -
-                         control_math<CtlScalar>::scalar_mul((df->a2), (df->output)) + df->d3;
-        ctrl_gt d3_new = control_math<CtlScalar>::scalar_mul((df->b3), (input)) -
-                         control_math<CtlScalar>::scalar_mul((df->a3), (df->output));
-        df->d1 = d1_new;
-        df->d2 = d2_new;
-        df->d3 = d3_new;
-        return df->output;
-    }
+        /**
+         * @brief Executes one step of the DF23 controller.
+         * @param[in] input The current input error signal, e(k).
+         * @return ctrl_gt The calculated output, u(k).
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            this->output = (this->b0 * input) + this->d1;
+            ctrl_gt d1_new = (this->b1 * input) - (this->a1 * this->output) + this->d2;
+            ctrl_gt d2_new = (this->b2 * input) - (this->a2 * this->output) + this->d3;
+            ctrl_gt d3_new = (this->b3 * input) - (this->a3 * this->output);
+            this->d1 = d1_new;
+            this->d2 = d2_new;
+            this->d3 = d3_new;
+            return this->output;
+        }
 
-    /**
-     * @brief Initializes the DF11 controller.
-     * @param[out] df Pointer to the DF11 controller instance.
-     * @param[in] b0 Numerator coefficient b0.
-     * @param[in] b1 Numerator coefficient b1.
-     * @param[in] a1 Denominator coefficient a1 (from 1 + a1*z^-1).
-     */
-    static inline void ctl_init_df11(ctl_df11_t* df, parameter_gt b0, parameter_gt b1, parameter_gt a1)
-    {
-        df->b0 = ((ctrl_gt)((CtlScalar)(b0)));
-        df->b1 = ((ctrl_gt)((CtlScalar)(b1)));
-        df->a1 = ((ctrl_gt)((CtlScalar)(a1)));
-        ctl_clear_df11(df);
-    }
+        /**
+         * @brief Initializes the DF23 controller.
+         * @param[in] b0_arg Numerator coefficient for the present sample.
+         * @param[in] a1_arg Denominator coefficient of order 1.
+         * @param[in] b1_arg Numerator coefficient of order 1.
+         * @param[in] b2_arg Numerator coefficient of order 2.
+         * @param[in] b3_arg Numerator coefficient of order 3.
+         * @param[in] a2_arg Denominator coefficient of order 2.
+         * @param[in] a3_arg Denominator coefficient of order 3.
+         */
+        void init(parameter_gt b0_arg,
+            parameter_gt b1_arg,
+            parameter_gt b2_arg,
+            parameter_gt b3_arg,
+            parameter_gt a1_arg,
+            parameter_gt a2_arg,
+            parameter_gt a3_arg)
+        {
+            this->b0 = CtlScalar(b0_arg);
+            this->b1 = CtlScalar(b1_arg);
+            this->b2 = CtlScalar(b2_arg);
+            this->b3 = CtlScalar(b3_arg);
+            this->a1 = CtlScalar(a1_arg);
+            this->a2 = CtlScalar(a2_arg);
+            this->a3 = CtlScalar(a3_arg);
+            this->clear();
+        }
 
-    /**
-     * @brief Calculate DF11 gain at specified frequency f
-     * @param[in] df Pointer to the DF11 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Magnitude of the discrete frequency response as a linear ratio.
-     */
-    static inline parameter_gt ctl_get_df11_gain(ctl_df11_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w)));
-        parameter_gt sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w;
-        parameter_gt num_imag = -df->b1 * sin_w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w;
-        parameter_gt den_imag = -df->a1 * sin_w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        return (mag_den < ((parameter_gt)(1.0e-12))) ? ((parameter_gt)(0.0)) : (mag_num / mag_den);
-    }
+        /**
+         * @brief Calculate DF23 gain at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Magnitude of the discrete frequency response as a linear ratio.
+         */
+        parameter_gt get_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2 * w))), sin_2w = CtlScalar(std::sin(CtlScalar(2 * w)));
+            parameter_gt cos_3w = CtlScalar(std::cos(CtlScalar(3 * w))), sin_3w = CtlScalar(std::sin(CtlScalar(3 * w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w + this->b2 * cos_2w + this->b3 * cos_3w;
+            parameter_gt num_imag = -this->b1 * sin_w - this->b2 * sin_2w - this->b3 * sin_3w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w + this->a2 * cos_2w + this->a3 * cos_3w;
+            parameter_gt den_imag = -this->a1 * sin_w - this->a2 * sin_2w - this->a3 * sin_3w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            return (mag_den < CtlScalar(1.0e-12)) ? CtlScalar(0.0) : (mag_num / mag_den);
+        }
 
-    /**
-     * @brief Calculate DF11 phase lag at specified frequency f
-     * @param[in] df Pointer to the DF11 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Phase lag in radians, positive for a lagging response.
-     */
-    static inline parameter_gt ctl_get_df11_phase_lag(ctl_df11_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w)));
-        parameter_gt sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w;
-        parameter_gt num_imag = -df->b1 * sin_w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w;
-        parameter_gt den_imag = -df->a1 * sin_w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        return -(phase_num - phase_den);
-    }
+        /**
+         * @brief Calculate DF23 phase lag at specified frequency f
+         * @param[in] fs controller sample frequency, unit Hz.
+         * @param[in] f target frequency, unit Hz.
+         * @return Phase lag in radians, positive for a lagging response.
+         */
+        parameter_gt get_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w))), sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2 * w))), sin_2w = CtlScalar(std::sin(CtlScalar(2 * w)));
+            parameter_gt cos_3w = CtlScalar(std::cos(CtlScalar(3 * w))), sin_3w = CtlScalar(std::sin(CtlScalar(3 * w)));
+            parameter_gt num_real = this->b0 + this->b1 * cos_w + this->b2 * cos_2w + this->b3 * cos_3w;
+            parameter_gt num_imag = -this->b1 * sin_w - this->b2 * sin_2w - this->b3 * sin_3w;
+            parameter_gt den_real = 1.0f + this->a1 * cos_w + this->a2 * cos_2w + this->a3 * cos_3w;
+            parameter_gt den_imag = -this->a1 * sin_w - this->a2 * sin_2w - this->a3 * sin_3w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            return -(phase_num - phase_den);
+        }
+    };
 
-    /**
-     * @brief Initializes the DF22 controller.
-     * @param[out] df Pointer to the DF22 controller instance.
-     * @param[in] b0 Numerator coefficient for the present sample.
-     * @param[in] a1 Denominator coefficient of order 1.
-     * @param[in] b1 Numerator coefficient of order 1.
-     * @param[in] b2 Numerator coefficient of order 2.
-     * @param[in] a2 Denominator coefficient of order 2.
-     */
-    static inline void ctl_init_df22(ctl_df22_t* df,
-        parameter_gt b0,
-        parameter_gt b1,
-        parameter_gt b2,
-        parameter_gt a1,
-        parameter_gt a2)
-    {
-        df->b0 = ((ctrl_gt)((CtlScalar)(b0)));
-        df->b1 = ((ctrl_gt)((CtlScalar)(b1)));
-        df->b2 = ((ctrl_gt)((CtlScalar)(b2)));
-        df->a1 = ((ctrl_gt)((CtlScalar)(a1)));
-        df->a2 = ((ctrl_gt)((CtlScalar)(a2)));
-        ctl_clear_df22(df);
-    }
-
-    /**
-     * @brief Calculate DF22 gain at specified frequency f
-     * @param[in] df Pointer to the DF22 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Magnitude of the discrete frequency response as a linear ratio.
-     */
-    static inline parameter_gt ctl_get_df22_gain(ctl_df22_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2 * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2 * w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w;
-        parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w;
-        parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        return (mag_den < ((parameter_gt)(1.0e-12))) ? ((parameter_gt)(0.0)) : (mag_num / mag_den);
-    }
-
-    /**
-     * @brief Calculate DF22 phase lag at specified frequency f
-     * @param[in] df Pointer to the DF22 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Phase lag in radians, positive for a lagging response.
-     */
-    static inline parameter_gt ctl_get_df22_phase_lag(ctl_df22_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2 * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2 * w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w;
-        parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w;
-        parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        return -(phase_num - phase_den);
-    }
-
-    /**
-     * @brief Initializes the DF13 controller.
-     * @param[out] df Pointer to the DF13 controller instance.
-     * @param[in] b0 Numerator coefficient for the present sample.
-     * @param[in] a1 Denominator coefficient of order 1.
-     * @param[in] b1 Numerator coefficient of order 1.
-     * @param[in] b2 Numerator coefficient of order 2.
-     * @param[in] b3 Numerator coefficient of order 3.
-     * @param[in] a2 Denominator coefficient of order 2.
-     * @param[in] a3 Denominator coefficient of order 3.
-     */
-    static inline void ctl_init_df13(ctl_df13_t* df,
-        parameter_gt b0,
-        parameter_gt b1,
-        parameter_gt b2,
-        parameter_gt b3,
-        parameter_gt a1,
-        parameter_gt a2,
-        parameter_gt a3)
-    {
-        df->b0 = ((ctrl_gt)((CtlScalar)(b0)));
-        df->b1 = ((ctrl_gt)((CtlScalar)(b1)));
-        df->b2 = ((ctrl_gt)((CtlScalar)(b2)));
-        df->b3 = ((ctrl_gt)((CtlScalar)(b3)));
-        df->a1 = ((ctrl_gt)((CtlScalar)(a1)));
-        df->a2 = ((ctrl_gt)((CtlScalar)(a2)));
-        df->a3 = ((ctrl_gt)((CtlScalar)(a3)));
-        ctl_clear_df13(df);
-    }
-
-    /**
-     * @brief Calculate DF13 gain at specified frequency f
-     * @param[in] df Pointer to the DF13 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Magnitude of the discrete frequency response as a linear ratio.
-     */
-    static inline parameter_gt ctl_get_df13_gain(ctl_df13_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2 * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2 * w)));
-        parameter_gt cos_3w = ((parameter_gt)std::cos((CtlScalar)(3 * w))),
-                     sin_3w = ((parameter_gt)std::sin((CtlScalar)(3 * w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
-        parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
-        parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        return (mag_den < ((parameter_gt)(1.0e-12))) ? ((parameter_gt)(0.0)) : (mag_num / mag_den);
-    }
-
-    /**
-     * @brief Calculate DF13 phase lag at specified frequency f
-     * @param[in] df Pointer to the DF13 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Phase lag in radians, positive for a lagging response.
-     */
-    static inline parameter_gt ctl_get_df13_phase_lag(ctl_df13_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2 * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2 * w)));
-        parameter_gt cos_3w = ((parameter_gt)std::cos((CtlScalar)(3 * w))),
-                     sin_3w = ((parameter_gt)std::sin((CtlScalar)(3 * w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
-        parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
-        parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        return -(phase_num - phase_den);
-    }
-
-    /**
-     * @brief Initializes the DF23 controller.
-     * @param[out] df Pointer to the DF23 controller instance.
-     * @param[in] b0 Numerator coefficient for the present sample.
-     * @param[in] a1 Denominator coefficient of order 1.
-     * @param[in] b1 Numerator coefficient of order 1.
-     * @param[in] b2 Numerator coefficient of order 2.
-     * @param[in] b3 Numerator coefficient of order 3.
-     * @param[in] a2 Denominator coefficient of order 2.
-     * @param[in] a3 Denominator coefficient of order 3.
-     */
-    static inline void ctl_init_df23(ctl_df23_t* df,
-        parameter_gt b0,
-        parameter_gt b1,
-        parameter_gt b2,
-        parameter_gt b3,
-        parameter_gt a1,
-        parameter_gt a2,
-        parameter_gt a3)
-    {
-        df->b0 = ((ctrl_gt)((CtlScalar)(b0)));
-        df->b1 = ((ctrl_gt)((CtlScalar)(b1)));
-        df->b2 = ((ctrl_gt)((CtlScalar)(b2)));
-        df->b3 = ((ctrl_gt)((CtlScalar)(b3)));
-        df->a1 = ((ctrl_gt)((CtlScalar)(a1)));
-        df->a2 = ((ctrl_gt)((CtlScalar)(a2)));
-        df->a3 = ((ctrl_gt)((CtlScalar)(a3)));
-        ctl_clear_df23(df);
-    }
-
-    /**
-     * @brief Calculate DF23 gain at specified frequency f
-     * @param[in] df Pointer to the DF23 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Magnitude of the discrete frequency response as a linear ratio.
-     */
-    static inline parameter_gt ctl_get_df23_gain(ctl_df23_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2 * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2 * w)));
-        parameter_gt cos_3w = ((parameter_gt)std::cos((CtlScalar)(3 * w))),
-                     sin_3w = ((parameter_gt)std::sin((CtlScalar)(3 * w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
-        parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
-        parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        return (mag_den < ((parameter_gt)(1.0e-12))) ? ((parameter_gt)(0.0)) : (mag_num / mag_den);
-    }
-
-    /**
-     * @brief Calculate DF23 phase lag at specified frequency f
-     * @param[in] df Pointer to the DF23 controller instance.
-     * @param[in] fs controller sample frequency, unit Hz.
-     * @param[in] f target frequency, unit Hz.
-     * @return Phase lag in radians, positive for a lagging response.
-     */
-    static inline parameter_gt ctl_get_df23_phase_lag(ctl_df23_t* df, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w))), sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2 * w))),
-                     sin_2w = ((parameter_gt)std::sin((CtlScalar)(2 * w)));
-        parameter_gt cos_3w = ((parameter_gt)std::cos((CtlScalar)(3 * w))),
-                     sin_3w = ((parameter_gt)std::sin((CtlScalar)(3 * w)));
-        parameter_gt num_real = df->b0 + df->b1 * cos_w + df->b2 * cos_2w + df->b3 * cos_3w;
-        parameter_gt num_imag = -df->b1 * sin_w - df->b2 * sin_2w - df->b3 * sin_3w;
-        parameter_gt den_real = 1.0f + df->a1 * cos_w + df->a2 * cos_2w + df->a3 * cos_3w;
-        parameter_gt den_imag = -df->a1 * sin_w - df->a2 * sin_2w - df->a3 * sin_3w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        return -(phase_num - phase_den);
-    }
+    using state = ctl_df11_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

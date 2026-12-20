@@ -2,7 +2,7 @@
 /**
  * @file bldc_zcd_obs.hpp
  * @brief Implements a Sensorless Back-EMF Zero-Crossing Detection (ZCD) Observer for BLDC.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/bldc_zcd_obs.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/bldc_zcd_obs.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_bldc_zcd_obs.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a Sensorless Back-EMF Zero-Crossing Detection (ZCD) Observer for BLDC.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct bldc_zcd_obs
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using byte_gt = typename control_math<CtlScalar>::byte_gt; ///< Shared type from control_math.
     using ctl_filter_IIR1_t =
@@ -38,7 +38,7 @@ template <typename CtlScalar = float> struct bldc_zcd_obs
     /**
      * @brief Raw initialization structure for the BLDC ZCD Observer.
      */
-    typedef struct _tag_bldc_zcd_obs_init_t
+    struct ctl_bldc_zcd_obs_init_t
     {
         /**
          * @brief Controller execution frequency (Hz).
@@ -60,12 +60,12 @@ template <typename CtlScalar = float> struct bldc_zcd_obs
          * @brief Max time without ZCD before declaring stall/fault (ms).
          */
         parameter_gt timeout_ms;
-    } ctl_bldc_zcd_obs_init_t;
+    };
 
     /**
      * @brief Main state structure for the BLDC ZCD Observer.
      */
-    typedef struct _tag_bldc_zcd_obs_t
+    struct ctl_bldc_zcd_obs_t
     {
         /**
          * @brief Estimated electrical speed (PU).
@@ -139,178 +139,170 @@ template <typename CtlScalar = float> struct bldc_zcd_obs
          * @brief 1 if motor is spinning and ZCD is regularly detected.
          */
         fast_gt flag_observer_locked;
-    } ctl_bldc_zcd_obs_t;
 
-    /**
-     * @brief Safely clears internal state machines, timers, and flags.
-     * @param[in,out] obs BLDC zero crossing observer instance.
-     */
-    static inline void ctl_clear_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
-    {
-        obs->tick_since_last_zcd = 0;
-        obs->tick_since_comm = 0;
-        obs->debounce_cnt = 0;
-        obs->spd_est_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        obs->theta_delay_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        obs->flag_comm_trigger = 0;
-        obs->flag_zcd_detected = 0;
-        obs->flag_observer_locked = 0;
-        obs->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&obs->filter_spd);
-    }
-
-    /**
-     * @brief Enable the BLDC zero crossing observer.
-     * @param[in,out] obs BLDC zero crossing observer instance.
-     */
-    static inline void ctl_enable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
-    {
-        obs->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disable the BLDC zero crossing observer.
-     * @param[in,out] obs BLDC zero crossing observer instance.
-     */
-    static inline void ctl_disable_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs)
-    {
-        obs->flag_enable = 0;
-    }
-
-    /**
-     * @brief Initializes the BLDC ZCD Observer.
-     * @param[out] obs Pointer to the ZCD Observer instance.
-     * @param[in] init Pointer to the initialization structure.
-     */
-    static inline void ctl_init_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs, const ctl_bldc_zcd_obs_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
-        parameter_gt Ts = 1.0f / fs_safe;
-        parameter_gt f_base = init->w_base / ((parameter_gt)(6.283185307179586476925286766559));
-        obs->sf_speed_calc = ((ctrl_gt)((CtlScalar)((1.0f / 6.0f) / (Ts * f_base))));
-        obs->sf_w_to_angle = ((ctrl_gt)((CtlScalar)(f_base * Ts)));
-        obs->delay_target_pu = ((ctrl_gt)((CtlScalar)(1.0f / 12.0f)));
-        obs->blanking_ticks = (time_gt)(init->blanking_time_ms * fs_safe / 1000.0f);
-        obs->debounce_limit = (time_gt)(init->debounce_time_ms * fs_safe / 1000.0f);
-        if (obs->debounce_limit < 1)
-            obs->debounce_limit = 1;
-        obs->timeout_ticks = (time_gt)(init->timeout_ms * fs_safe / 1000.0f);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&obs->filter_spd, fs_safe, 10.0f);
-        ctl_clear_bldc_zcd_obs(obs);
-        ctl_disable_bldc_zcd_obs(obs);
-    }
-
-    /**
-     * @brief Executes one high-frequency step of the BLDC BEMF Observer.
-     * @details Identifies the floating phase, applies flyback blanking, detects the ZCD
-     * with digital debouncing, integrates the angle for a 30-degree delay, and generates
-     * the commutation trigger.
-     * @param[in,out] obs Pointer to the Observer instance.
-     * @param[in] v_u_pu Measured Phase U voltage (PU).
-     * @param[in] v_v_pu Measured Phase V voltage (PU).
-     * @param[in] v_w_pu Measured Phase W voltage (PU).
-     * @param[in] v_bus_pu Measured DC Bus voltage (PU). Used for Virtual Neutral Point.
-     * @param[in] curr_state Current 6-step commutation state (1-6).
-     */
-    static inline void ctl_step_bldc_zcd_obs(ctl_bldc_zcd_obs_t* obs,
-        ctrl_gt v_u_pu,
-        ctrl_gt v_v_pu,
-        ctrl_gt v_w_pu,
-        ctrl_gt v_bus_pu,
-        byte_gt curr_state)
-    {
-        if (!obs->flag_enable)
-            return;
-        obs->flag_comm_trigger = 0;
-        obs->tick_since_last_zcd++;
-        obs->tick_since_comm++;
-        if (obs->tick_since_last_zcd > obs->timeout_ticks)
+        /**
+         * @brief Safely clears internal state machines, timers, and flags.
+         */
+        void clear()
         {
-            obs->flag_observer_locked = 0;
-            obs->spd_est_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&obs->filter_spd);
+            this->tick_since_last_zcd = {};
+            this->tick_since_comm = {};
+            this->debounce_cnt = {};
+            this->spd_est_pu = CtlScalar(0.0);
+            this->theta_delay_pu = CtlScalar(0.0);
+            this->flag_comm_trigger = {};
+            this->flag_zcd_detected = {};
+            this->flag_observer_locked = {};
+            this->spd_out.speed = CtlScalar(0.0);
+            this->filter_spd.clear_filter_iir1();
         }
-        if (obs->flag_zcd_detected)
+
+        /**
+         * @brief Enable the BLDC zero crossing observer.
+         */
+        void enable()
         {
-            obs->theta_delay_pu += control_math<CtlScalar>::scalar_mul((obs->spd_est_pu), (obs->sf_w_to_angle));
-            if (obs->theta_delay_pu >= obs->delay_target_pu)
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Disable the BLDC zero crossing observer.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Initializes the BLDC ZCD Observer.
+         * @param[in] init Pointer to the initialization structure.
+         */
+        void init(const ctl_bldc_zcd_obs_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+            parameter_gt Ts = 1.0f / fs_safe;
+            parameter_gt f_base = init->w_base / CtlScalar(6.283185307179586476925286766559);
+            this->sf_speed_calc = ((ctrl_gt)(CtlScalar((1.0f / 6.0f) / (Ts * f_base))));
+            this->sf_w_to_angle = CtlScalar(f_base * Ts);
+            this->delay_target_pu = CtlScalar(1.0f / 12.0f);
+            this->blanking_ticks = (time_gt)(init->blanking_time_ms * fs_safe / 1000.0f);
+            this->debounce_limit = (time_gt)(init->debounce_time_ms * fs_safe / 1000.0f);
+            if (this->debounce_limit < 1)
+                this->debounce_limit = 1;
+            this->timeout_ticks = (time_gt)(init->timeout_ms * fs_safe / 1000.0f);
+            this->filter_spd.init_filter_iir1_lpf(fs_safe, 10.0f);
+            this->clear();
+            this->disable();
+        }
+
+        /**
+         * @brief Executes one high-frequency step of the BLDC BEMF Observer.
+         * @details Identifies the floating phase, applies flyback blanking, detects the ZCD
+         * with digital debouncing, integrates the angle for a 30-degree delay, and generates
+         * the commutation trigger.
+         * @param[in] v_u_pu Measured Phase U voltage (PU).
+         * @param[in] v_v_pu Measured Phase V voltage (PU).
+         * @param[in] v_w_pu Measured Phase W voltage (PU).
+         * @param[in] v_bus_pu Measured DC Bus voltage (PU). Used for Virtual Neutral Point.
+         * @param[in] curr_state Current 6-step commutation state (1-6).
+         */
+        void step(ctrl_gt v_u_pu, ctrl_gt v_v_pu, ctrl_gt v_w_pu, ctrl_gt v_bus_pu, byte_gt curr_state)
+        {
+            if (!this->flag_enable)
+                return;
+            this->flag_comm_trigger = {};
+            this->tick_since_last_zcd++;
+            this->tick_since_comm++;
+            if (this->tick_since_last_zcd > this->timeout_ticks)
             {
-                obs->flag_comm_trigger = 1;
-                obs->flag_zcd_detected = 0;
-                obs->tick_since_comm = 0;
-                obs->debounce_cnt = 0;
-                obs->next_comm_state = curr_state + 1;
-                if (obs->next_comm_state > 6)
-                    obs->next_comm_state = 1;
+                this->flag_observer_locked = {};
+                this->spd_est_pu = CtlScalar(0.0);
+                this->filter_spd.clear_filter_iir1();
             }
-            return;
-        }
-        if (obs->tick_since_comm < obs->blanking_ticks)
-            return;
-        ctrl_gt v_neutral = control_math<CtlScalar>::scalar_mul((v_bus_pu), (((ctrl_gt)((CtlScalar)(0.5)))));
-        ctrl_gt v_float = ((ctrl_gt)((CtlScalar)(0.0)));
-        fast_gt is_falling_edge = 0;
-        switch (curr_state)
-        {
-        case 1:
-            v_float = v_w_pu;
-            is_falling_edge = 1;
-            break;
-        case 2:
-            v_float = v_v_pu;
-            is_falling_edge = 0;
-            break;
-        case 3:
-            v_float = v_u_pu;
-            is_falling_edge = 1;
-            break;
-        case 4:
-            v_float = v_w_pu;
-            is_falling_edge = 0;
-            break;
-        case 5:
-            v_float = v_v_pu;
-            is_falling_edge = 1;
-            break;
-        case 6:
-            v_float = v_u_pu;
-            is_falling_edge = 0;
-            break;
-        default:
-            return;
-        }
-        fast_gt zcd_condition_met = 0;
-        if (is_falling_edge)
-        {
-            zcd_condition_met = (v_float < v_neutral);
-        }
-        else
-        {
-            zcd_condition_met = (v_float > v_neutral);
-        }
-        if (zcd_condition_met)
-        {
-            obs->debounce_cnt++;
-            if (obs->debounce_cnt >= obs->debounce_limit)
+            if (this->flag_zcd_detected)
             {
-                obs->flag_zcd_detected = 1;
-                obs->flag_observer_locked = 1;
-                obs->theta_delay_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                ctrl_gt ticks = ((ctrl_gt)((CtlScalar)((CtlScalar)obs->tick_since_last_zcd)));
-                if (ticks < ((ctrl_gt)((CtlScalar)(1.0))))
-                    ticks = ((ctrl_gt)((CtlScalar)(1.0)));
-                ctrl_gt raw_spd_pu = control_math<CtlScalar>::scalar_div((obs->sf_speed_calc), (ticks));
-                obs->spd_est_pu = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&obs->filter_spd, raw_spd_pu);
-                obs->spd_out.speed = obs->spd_est_pu;
-                obs->tick_since_last_zcd = 0;
-                obs->debounce_cnt = 0;
+                this->theta_delay_pu += (this->spd_est_pu * this->sf_w_to_angle);
+                if (this->theta_delay_pu >= this->delay_target_pu)
+                {
+                    this->flag_comm_trigger = 1;
+                    this->flag_zcd_detected = {};
+                    this->tick_since_comm = {};
+                    this->debounce_cnt = {};
+                    this->next_comm_state = curr_state + 1;
+                    if (this->next_comm_state > 6)
+                        this->next_comm_state = 1;
+                }
+                return;
+            }
+            if (this->tick_since_comm < this->blanking_ticks)
+                return;
+            ctrl_gt v_neutral = (v_bus_pu * (ctrl_gt)(CtlScalar(0.5)));
+            ctrl_gt v_float = CtlScalar(0.0);
+            fast_gt is_falling_edge = 0;
+            switch (curr_state)
+            {
+            case 1:
+                v_float = v_w_pu;
+                is_falling_edge = 1;
+                break;
+            case 2:
+                v_float = v_v_pu;
+                is_falling_edge = 0;
+                break;
+            case 3:
+                v_float = v_u_pu;
+                is_falling_edge = 1;
+                break;
+            case 4:
+                v_float = v_w_pu;
+                is_falling_edge = 0;
+                break;
+            case 5:
+                v_float = v_v_pu;
+                is_falling_edge = 1;
+                break;
+            case 6:
+                v_float = v_u_pu;
+                is_falling_edge = 0;
+                break;
+            default:
+                return;
+            }
+            fast_gt zcd_condition_met = 0;
+            if (is_falling_edge)
+            {
+                zcd_condition_met = (v_float < v_neutral);
+            }
+            else
+            {
+                zcd_condition_met = (v_float > v_neutral);
+            }
+            if (zcd_condition_met)
+            {
+                this->debounce_cnt++;
+                if (this->debounce_cnt >= this->debounce_limit)
+                {
+                    this->flag_zcd_detected = 1;
+                    this->flag_observer_locked = 1;
+                    this->theta_delay_pu = CtlScalar(0.0);
+                    ctrl_gt ticks = ((ctrl_gt)(CtlScalar((CtlScalar)this->tick_since_last_zcd)));
+                    if (ticks < CtlScalar(1.0))
+                        ticks = CtlScalar(1.0);
+                    ctrl_gt raw_spd_pu = (CtlScalar(this->sf_speed_calc) / ticks);
+                    this->spd_est_pu = this->filter_spd.step_filter_iir1(raw_spd_pu);
+                    this->spd_out.speed = this->spd_est_pu;
+                    this->tick_since_last_zcd = {};
+                    this->debounce_cnt = {};
+                }
+            }
+            else
+            {
+                if (this->debounce_cnt > 0)
+                    this->debounce_cnt--;
             }
         }
-        else
-        {
-            if (obs->debounce_cnt > 0)
-                obs->debounce_cnt--;
-        }
-    }
+    };
+
+    using state = ctl_bldc_zcd_obs_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

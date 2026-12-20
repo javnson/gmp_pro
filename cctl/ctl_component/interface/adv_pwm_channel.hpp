@@ -2,13 +2,14 @@
 /**
  * @file adv_pwm_channel.hpp
  * @brief Advanced Per-Unitized PWM Modulation Engine for Digital Power Electronics.
- * @details C++17 floating-point control API derived from ctl/component/interface/adv_pwm_channel.h.
+ * @details C++17 control API derived from ctl/component/interface/adv_pwm_channel.h.
  */
 // Implementation: ctl/component/interface/src/ctl_component_interface.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Advanced Per-Unitized PWM Modulation Engine for Digital Power Electronics.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct adv_pwm_channel
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt; ///< Shared type from control_math.
@@ -31,7 +31,7 @@ template <typename CtlScalar = float> struct adv_pwm_channel
      * @brief Normalized Per-Unit control interface bundle for advanced PWM tracking.
      * @details All components hold standard per-unit values (ctrl_gt) mapped to the period timebase.
      */
-    typedef struct _tag_adv_pwm_ift
+    struct adv_pwm_ift
     {
         /**
          * @brief INPUT: Per-unit scaled period. 1.0 PU represents nominal period base. Higher values extend period (decrease frequency).
@@ -51,12 +51,12 @@ template <typename CtlScalar = float> struct adv_pwm_channel
          * adapter may write the result to both DBRED and DBFED.
          */
         ctrl_gt deadband;
-    } adv_pwm_ift;
+    };
 
     /**
      * @brief Hard runtime instance structure for the advanced decoupled PWM channel.
      */
-    typedef struct _tag_adv_pwm_channel
+    struct adv_pwm_channel_t
     {
         /**
          * @brief Internal copy of the continuous per-unit control reference commands.
@@ -82,85 +82,100 @@ template <typename CtlScalar = float> struct adv_pwm_channel
          * @brief OUTPUT: Absolute dead-band ticks (DBRED/DBFED).
          */
         pwm_gt deadband;
-    } adv_pwm_channel_t;
 
-    /**
-     * @brief Executes one advanced unipolar modulation step compiling raw PU commands into hardware registers ticks.
-     * @details All calculations derive from the real-time compiled period to sustain absolute mathematical linearity.
-     * @param[in,out] pwm_obj Pointer to the advanced PWM channel instance.
-     * @param[in] input_ref Pointer to the upstream normalized triple-control command interface bundle.
-     */
-    static inline void ctl_step_adv_pwm_channel(adv_pwm_channel_t* pwm_obj, const adv_pwm_ift* input_ref)
-    {
-        if (input_ref->period <= ((ctrl_gt)((CtlScalar)(0.01f))))
+        /**
+         * @brief Executes one advanced unipolar modulation step compiling raw PU commands into hardware registers ticks.
+         * @details All calculations derive from the real-time compiled period to sustain absolute mathematical linearity.
+         * @param[in] input_ref Pointer to the upstream normalized triple-control command interface bundle.
+         */
+        void step(const adv_pwm_ift* input_ref)
         {
-            pwm_obj->raw.period = ((ctrl_gt)((CtlScalar)(0.01f)));
+            if (input_ref->period <= CtlScalar(0.01f))
+            {
+                this->raw.period = CtlScalar(0.01f);
+            }
+            else
+            {
+                this->raw.period = input_ref->period;
+            }
+            this->period = ((pwm_gt)(CtlScalar(this->raw.period) * CtlScalar(this->period_base)));
+            this->raw.phase = input_ref->phase;
+            while (this->raw.phase < CtlScalar(0.0))
+                this->raw.phase += CtlScalar(1.0);
+            while (this->raw.phase >= CtlScalar(1.0))
+                this->raw.phase -= CtlScalar(1.0);
+            this->phase = ((pwm_gt)(CtlScalar(this->raw.phase) * CtlScalar(this->period)));
+            if (input_ref->duty <= CtlScalar(0.0))
+            {
+                this->raw.duty = CtlScalar(0.0);
+                this->duty = {};
+            }
+            else if (input_ref->duty >= CtlScalar(1.0))
+            {
+                this->raw.duty = CtlScalar(1.0);
+                this->duty = this->period;
+            }
+            else
+            {
+                this->raw.duty = input_ref->duty;
+                this->duty = ((pwm_gt)(CtlScalar(this->raw.duty) * CtlScalar(this->period)));
+            }
+            this->phase = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->phase),
+                CtlScalar(this->period),
+                CtlScalar(0)));
+            this->duty = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->duty),
+                CtlScalar(this->period),
+                CtlScalar(0)));
+            this->raw.deadband = control_math<CtlScalar>::saturation_static_inline((input_ref->deadband),
+                (CtlScalar(0.49f)),
+                (CtlScalar(0.0)));
+            this->deadband = ((pwm_gt)(CtlScalar(this->raw.deadband) * CtlScalar(this->period)));
         }
-        else
-        {
-            pwm_obj->raw.period = input_ref->period;
-        }
-        pwm_obj->period = ((pwm_gt)((CtlScalar)(pwm_obj->raw.period) * (CtlScalar)(pwm_obj->period_base)));
-        pwm_obj->raw.phase = input_ref->phase;
-        while (pwm_obj->raw.phase < ((ctrl_gt)((CtlScalar)(0.0))))
-            pwm_obj->raw.phase += ((ctrl_gt)((CtlScalar)(1.0)));
-        while (pwm_obj->raw.phase >= ((ctrl_gt)((CtlScalar)(1.0))))
-            pwm_obj->raw.phase -= ((ctrl_gt)((CtlScalar)(1.0)));
-        pwm_obj->phase = ((pwm_gt)((CtlScalar)(pwm_obj->raw.phase) * (CtlScalar)(pwm_obj->period)));
-        if (input_ref->duty <= ((ctrl_gt)((CtlScalar)(0.0))))
-        {
-            pwm_obj->raw.duty = ((ctrl_gt)((CtlScalar)(0.0)));
-            pwm_obj->duty = 0;
-        }
-        else if (input_ref->duty >= ((ctrl_gt)((CtlScalar)(1.0))))
-        {
-            pwm_obj->raw.duty = ((ctrl_gt)((CtlScalar)(1.0)));
-            pwm_obj->duty = pwm_obj->period;
-        }
-        else
-        {
-            pwm_obj->raw.duty = input_ref->duty;
-            pwm_obj->duty = ((pwm_gt)((CtlScalar)(pwm_obj->raw.duty) * (CtlScalar)(pwm_obj->period)));
-        }
-        pwm_obj->phase = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->phase)),
-            ((CtlScalar)(pwm_obj->period)),
-            ((CtlScalar)(0))));
-        pwm_obj->duty = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->duty)),
-            ((CtlScalar)(pwm_obj->period)),
-            ((CtlScalar)(0))));
-        pwm_obj->raw.deadband = control_math<CtlScalar>::saturation_static_inline((input_ref->deadband),
-            (((ctrl_gt)((CtlScalar)(0.49f)))),
-            (((ctrl_gt)((CtlScalar)(0.0)))));
-        pwm_obj->deadband = ((pwm_gt)((CtlScalar)(pwm_obj->raw.deadband) * (CtlScalar)(pwm_obj->period)));
-    }
 
-    /**
-     * @brief Executes one advanced step compiling inverse complementary thresholds.
-     * @details Mappings: Period = period, Phase = phase, Duty = (period - (duty * period)).
-     * @param[in,out] pwm_obj Pointer to the advanced PWM channel instance.
-     * @param[in] input_ref Pointer to the upstream normalized triple-control command interface bundle.
-     */
-    static inline void ctl_step_adv_pwm_channel_inv(adv_pwm_channel_t* pwm_obj, const adv_pwm_ift* input_ref)
-    {
-        ctl_step_adv_pwm_channel(pwm_obj, input_ref);
-        pwm_obj->duty = pwm_obj->period - pwm_obj->duty;
-    }
+        /**
+         * @brief Executes one advanced step compiling inverse complementary thresholds.
+         * @details Mappings: Period = period, Phase = phase, Duty = (period - (duty * period)).
+         * @param[in] input_ref Pointer to the upstream normalized triple-control command interface bundle.
+         */
+        void step_inv(const adv_pwm_ift* input_ref)
+        {
+            this->step(input_ref);
+            this->duty = this->period - this->duty;
+        }
 
-    /**
-     * @brief Fetches control interface reference intercept port of the advanced channel.
-     * @param[in] pwm Pointer to the advanced channel instance.
-     * @return adv_pwm_ift* External normalized control port reference pointer.
-     */
-    static inline adv_pwm_ift* ctl_get_adv_pwm_channel_ctrl_port(adv_pwm_channel_t* pwm)
-    {
-        return &pwm->raw;
-    }
+        /**
+         * @brief Fetches control interface reference intercept port of the advanced channel.
+         * @return adv_pwm_ift* External normalized control port reference pointer.
+         */
+        adv_pwm_ift* get_ctrl_port()
+        {
+            return &this->raw;
+        }
+
+        /**
+         * @brief Initializes the advanced decoupled PU PWM channel.
+         * @param[in] nominal_period_base Base period counts (ticks) defining the 1.0 PU period threshold.
+         */
+        void init(pwm_gt nominal_period_base)
+        {
+            assert(nominal_period_base > 0);
+            this->raw.period = CtlScalar(0.0);
+            this->raw.phase = CtlScalar(0.0);
+            this->raw.duty = CtlScalar(0.0);
+            this->raw.deadband = CtlScalar(0.0);
+            this->period_base = nominal_period_base;
+            this->period = nominal_period_base;
+            this->phase = {};
+            this->duty = {};
+            this->deadband = {};
+        }
+    };
 
     /**
      * @brief Fully symmetric Per-Unit control interface bundle for advanced dual-channel tracking.
      * @details Eliminates hard-coded functional naming dependencies to allow maximum mathematical scalability.
      */
-    typedef struct _tag_adv_pwm_dual_ift
+    struct adv_pwm_dual_ift
     {
         /**
          * @brief INPUT: Per-unit scaled period. 1.0 PU represents nominal period base.
@@ -178,13 +193,13 @@ template <typename CtlScalar = float> struct adv_pwm_channel
          * @brief INPUT: Shared per-unit dead time for both complementary legs.
          */
         ctrl_gt deadband;
-    } adv_pwm_dual_ift;
+    };
 
     /**
      * @brief Fully symmetric runtime instance structure for the advanced dual-channel full-bridge module.
      * @details Mirrors the input interface array layout to achieve single-cycle structural assembly blocks moving.
      */
-    typedef struct _tag_adv_pwm_dual_channel
+    struct adv_pwm_dual_channel_t
     {
         /**
          * @brief Internal copy of the continuous vectorized per-unit control references.
@@ -210,147 +225,121 @@ template <typename CtlScalar = float> struct adv_pwm_channel
          * @brief OUTPUT: Shared absolute dead-band ticks.
          */
         pwm_gt deadband;
-    } adv_pwm_dual_channel_t;
 
-    /**
-     * @brief Executes one advanced matrix full-bridge modulation step compiling raw PU vectors into ticks matrices.
-     * @details Linearly scales all phase and duty ticks concurrently based on the real-time calculated active period.
-     * @param[in,out] pwm_obj Pointer to the advanced dual PWM channel instance.
-     * @param[in] input_ref Pointer to the upstream normalized symmetric control vector interface bundle.
-     */
-    static inline void ctl_step_adv_pwm_dual_channel(adv_pwm_dual_channel_t* pwm_obj, const adv_pwm_dual_ift* input_ref)
-    {
-        int i;
-        if (input_ref->period <= ((ctrl_gt)((CtlScalar)(0.01f))))
+        /**
+         * @brief Executes one advanced matrix full-bridge modulation step compiling raw PU vectors into ticks matrices.
+         * @details Linearly scales all phase and duty ticks concurrently based on the real-time calculated active period.
+         * @param[in] input_ref Pointer to the upstream normalized symmetric control vector interface bundle.
+         */
+        void step(const adv_pwm_dual_ift* input_ref)
         {
-            pwm_obj->raw.period = ((ctrl_gt)((CtlScalar)(0.01f)));
-        }
-        else
-        {
-            pwm_obj->raw.period = input_ref->period;
-        }
-        pwm_obj->period = ((pwm_gt)((CtlScalar)(pwm_obj->raw.period) * (CtlScalar)(pwm_obj->period_base)));
-        pwm_obj->raw.deadband = control_math<CtlScalar>::saturation_static_inline((input_ref->deadband),
-            (((ctrl_gt)((CtlScalar)(0.49f)))),
-            (((ctrl_gt)((CtlScalar)(0.0)))));
-        pwm_obj->deadband = ((pwm_gt)((CtlScalar)(pwm_obj->raw.deadband) * (CtlScalar)(pwm_obj->period)));
-        for (i = 0; i < 2; ++i)
-        {
-            ctrl_gt phase_cmd = input_ref->phase[i];
-            while (phase_cmd < ((ctrl_gt)((CtlScalar)(0.0))))
-                phase_cmd += ((ctrl_gt)((CtlScalar)(1.0)));
-            while (phase_cmd >= ((ctrl_gt)((CtlScalar)(1.0))))
-                phase_cmd -= ((ctrl_gt)((CtlScalar)(1.0)));
-            pwm_obj->raw.phase[i] = phase_cmd;
-            pwm_obj->phase[i] = ((pwm_gt)((CtlScalar)(phase_cmd) * (CtlScalar)(pwm_obj->period)));
-            pwm_obj->phase[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->phase[i])),
-                    ((CtlScalar)(pwm_obj->period)),
-                    ((CtlScalar)(0))));
-            ctrl_gt duty_cmd = input_ref->duty[i];
-            if (duty_cmd <= ((ctrl_gt)((CtlScalar)(0.0))))
+            int i;
+            if (input_ref->period <= CtlScalar(0.01f))
             {
-                pwm_obj->raw.duty[i] = ((ctrl_gt)((CtlScalar)(0.0)));
-                pwm_obj->duty[i] = 0;
-            }
-            else if (duty_cmd >= ((ctrl_gt)((CtlScalar)(1.0))))
-            {
-                pwm_obj->raw.duty[i] = ((ctrl_gt)((CtlScalar)(1.0)));
-                pwm_obj->duty[i] = pwm_obj->period;
+                this->raw.period = CtlScalar(0.01f);
             }
             else
             {
-                pwm_obj->raw.duty[i] = duty_cmd;
-                pwm_obj->duty[i] = ((pwm_gt)((CtlScalar)(pwm_obj->raw.duty[i]) * (CtlScalar)(pwm_obj->period)));
+                this->raw.period = input_ref->period;
             }
-            pwm_obj->duty[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->duty[i])),
-                    ((CtlScalar)(pwm_obj->period)),
-                    ((CtlScalar)(0))));
-        }
-    }
-
-    /**
-     * @brief Executes one advanced symmetric step compiling inverse complementary full-bridge thresholds matrix.
-     * @details Formula: Output Period = period, Phase[i] = phase[i], Duty[i] = (period - forward_duty[i]).
-     * @param[in,out] pwm_obj Pointer to the advanced dual PWM channel instance.
-     * @param[in] input_ref Pointer to the upstream normalized symmetric control vector interface bundle.
-     */
-    static inline void ctl_step_adv_pwm_dual_channel_inv(adv_pwm_dual_channel_t* pwm_obj,
-        const adv_pwm_dual_ift* input_ref)
-    {
-        int i;
-        ctl_step_adv_pwm_dual_channel(pwm_obj, input_ref);
-        for (i = 0; i < 2; ++i)
-        {
-            pwm_gt forward_duty_ticks = pwm_obj->duty[i];
-            if (pwm_obj->period >= forward_duty_ticks)
+            this->period = ((pwm_gt)(CtlScalar(this->raw.period) * CtlScalar(this->period_base)));
+            this->raw.deadband = control_math<CtlScalar>::saturation_static_inline((input_ref->deadband),
+                (CtlScalar(0.49f)),
+                (CtlScalar(0.0)));
+            this->deadband = ((pwm_gt)(CtlScalar(this->raw.deadband) * CtlScalar(this->period)));
+            for (i = 0; i < 2; ++i)
             {
-                pwm_obj->duty[i] = pwm_obj->period - forward_duty_ticks;
+                ctrl_gt phase_cmd = input_ref->phase[i];
+                while (phase_cmd < CtlScalar(0.0))
+                    phase_cmd += CtlScalar(1.0);
+                while (phase_cmd >= CtlScalar(1.0))
+                    phase_cmd -= CtlScalar(1.0);
+                this->raw.phase[i] = phase_cmd;
+                this->phase[i] = ((pwm_gt)(CtlScalar(phase_cmd) * CtlScalar(this->period)));
+                this->phase[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->phase[i]),
+                    CtlScalar(this->period),
+                    CtlScalar(0)));
+                ctrl_gt duty_cmd = input_ref->duty[i];
+                if (duty_cmd <= CtlScalar(0.0))
+                {
+                    this->raw.duty[i] = CtlScalar(0.0);
+                    this->duty[i] = {};
+                }
+                else if (duty_cmd >= CtlScalar(1.0))
+                {
+                    this->raw.duty[i] = CtlScalar(1.0);
+                    this->duty[i] = this->period;
+                }
+                else
+                {
+                    this->raw.duty[i] = duty_cmd;
+                    this->duty[i] = ((pwm_gt)(CtlScalar(this->raw.duty[i]) * CtlScalar(this->period)));
+                }
+                this->duty[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->duty[i]),
+                    CtlScalar(this->period),
+                    CtlScalar(0)));
             }
-            else
-            {
-                pwm_obj->duty[i] = 0;
-            }
-            pwm_obj->duty[i] =
-                ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(((CtlScalar)(pwm_obj->duty[i])),
-                    ((CtlScalar)(pwm_obj->period)),
-                    ((CtlScalar)(0))));
         }
-    }
 
-    /**
-     * @brief Fetches control ports intercept bundle reference of the symmetrical advanced channel.
-     * @param[in] pwm Pointer to the advanced dual channel instance.
-     * @return adv_pwm_dual_ift* External normalized symmetric control vector reference pointer.
-     */
-    static inline adv_pwm_dual_ift* ctl_get_adv_pwm_dual_channel_ctrl_port(adv_pwm_dual_channel_t* pwm)
-    {
-        return &pwm->raw;
-    }
-
-    /**
-     * @brief Initializes the advanced decoupled PU PWM channel.
-     * @param[out] pwm_obj Pointer to the advanced PWM channel instance.
-     * @param[in] nominal_period_base Base period counts (ticks) defining the 1.0 PU period threshold.
-     */
-    static inline void ctl_init_adv_pwm_channel(adv_pwm_channel_t* pwm_obj, pwm_gt nominal_period_base)
-    {
-        assert(pwm_obj != NULL);
-        assert(nominal_period_base > 0);
-        pwm_obj->raw.period = ((ctrl_gt)((CtlScalar)(0.0)));
-        pwm_obj->raw.phase = ((ctrl_gt)((CtlScalar)(0.0)));
-        pwm_obj->raw.duty = ((ctrl_gt)((CtlScalar)(0.0)));
-        pwm_obj->raw.deadband = ((ctrl_gt)((CtlScalar)(0.0)));
-        pwm_obj->period_base = nominal_period_base;
-        pwm_obj->period = nominal_period_base;
-        pwm_obj->phase = 0;
-        pwm_obj->duty = 0;
-        pwm_obj->deadband = 0;
-    }
-
-    /**
-     * @brief Initializes the lean symmetric advanced dual-channel/full-bridge PWM entity.
-     * @param[out] pwm_obj Pointer to the advanced dual PWM channel instance.
-     * @param[in] nominal_period_base Base period counts (ticks) defining the 1.0 PU period threshold.
-     */
-    static inline void ctl_init_adv_pwm_dual_channel(adv_pwm_dual_channel_t* pwm_obj, pwm_gt nominal_period_base)
-    {
-        fast_gt i;
-        assert(pwm_obj != NULL);
-        assert(nominal_period_base > 0);
-        pwm_obj->raw.period = ((ctrl_gt)((CtlScalar)(0.0)));
-        pwm_obj->raw.deadband = ((ctrl_gt)((CtlScalar)(0.0)));
-        for (i = 0; i < 2; ++i)
+        /**
+         * @brief Executes one advanced symmetric step compiling inverse complementary full-bridge thresholds matrix.
+         * @details Formula: Output Period = period, Phase[i] = phase[i], Duty[i] = (period - forward_duty[i]).
+         * @param[in] input_ref Pointer to the upstream normalized symmetric control vector interface bundle.
+         */
+        void step_inv(const adv_pwm_dual_ift* input_ref)
         {
-            pwm_obj->raw.phase[i] = ((ctrl_gt)((CtlScalar)(0.0)));
-            pwm_obj->raw.duty[i] = ((ctrl_gt)((CtlScalar)(0.0)));
-            pwm_obj->phase[i] = 0;
-            pwm_obj->duty[i] = 0;
+            int i;
+            this->step(input_ref);
+            for (i = 0; i < 2; ++i)
+            {
+                pwm_gt forward_duty_ticks = this->duty[i];
+                if (this->period >= forward_duty_ticks)
+                {
+                    this->duty[i] = this->period - forward_duty_ticks;
+                }
+                else
+                {
+                    this->duty[i] = {};
+                }
+                this->duty[i] = ((pwm_gt)control_math<CtlScalar>::saturation_static_inline(CtlScalar(this->duty[i]),
+                    CtlScalar(this->period),
+                    CtlScalar(0)));
+            }
         }
-        pwm_obj->period_base = nominal_period_base;
-        pwm_obj->period = nominal_period_base;
-        pwm_obj->deadband = 0;
-    }
+
+        /**
+         * @brief Fetches control ports intercept bundle reference of the symmetrical advanced channel.
+         * @return adv_pwm_dual_ift* External normalized symmetric control vector reference pointer.
+         */
+        adv_pwm_dual_ift* get_ctrl_port()
+        {
+            return &this->raw;
+        }
+
+        /**
+         * @brief Initializes the lean symmetric advanced dual-channel/full-bridge PWM entity.
+         * @param[in] nominal_period_base Base period counts (ticks) defining the 1.0 PU period threshold.
+         */
+        void init(pwm_gt nominal_period_base)
+        {
+            fast_gt i;
+
+            assert(nominal_period_base > 0);
+            this->raw.period = CtlScalar(0.0);
+            this->raw.deadband = CtlScalar(0.0);
+            for (i = 0; i < 2; ++i)
+            {
+                this->raw.phase[i] = CtlScalar(0.0);
+                this->raw.duty[i] = CtlScalar(0.0);
+                this->phase[i] = {};
+                this->duty[i] = {};
+            }
+            this->period_base = nominal_period_base;
+            this->period = nominal_period_base;
+            this->deadband = {};
+        }
+    };
+
+    using state = adv_pwm_channel_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

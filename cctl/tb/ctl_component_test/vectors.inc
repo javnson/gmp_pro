@@ -14,6 +14,10 @@
 #define DATA(type) typename Module::type
 /** @brief Resolve a public API or enum member of the active module. */
 #define OP(method) Module::method
+/** @brief Invoke an object method or the corresponding state-first C function. */
+#define CALL(object, member, fn, ...) object.member(__VA_ARGS__)
+/** @brief Invoke a state-only operation. */
+#define CALL0(object, member, fn) object.member()
 /** @brief Value-initialize a test fixture with zero state. */
 #define EMPTY                                                                                                          \
     {                                                                                                                  \
@@ -30,6 +34,10 @@ typedef ctrl_gt Real;
 #define DATA(type) type
 /** @brief Resolve a public API or enum member of the active module. */
 #define OP(method) method
+/** @brief Invoke an object method or the corresponding state-first C function. */
+#define CALL(object, member, fn, ...) fn(&object, __VA_ARGS__)
+/** @brief Invoke a state-only operation. */
+#define CALL0(object, member, fn) fn(&object)
 /** @brief Value-initialize a test fixture with zero state. */
 #define EMPTY      {0}
 /** @brief Invoke the case in the active precision. */
@@ -122,6 +130,8 @@ int bench_run_native(const char* test, bench_trace_t trace)
 #undef POINT
 #undef RUN
 #undef EMPTY
+#undef CALL0
+#undef CALL
 #undef OP
 #undef DATA
 #undef BIND

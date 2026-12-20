@@ -2,7 +2,7 @@
 /**
  * @file s_curve_traj.hpp
  * @brief Implements an industrial-grade Jerk-limited S-Curve Trajectory Planner (Speed PU Base).
- * @details C++17 floating-point control API derived from ctl/component/motor_control/motion/s_curve_traj.h.
+ * @details C++17 control API derived from ctl/component/motor_control/motion/s_curve_traj.h.
  */
 // Implementation: ctl/component/motor_control/motion/src/ctl_mc_s_curve_traj.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements an industrial-grade Jerk-limited S-Curve Trajectory Planner (Speed PU Base).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct s_curve_traj
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t;    ///< Shared type from divider.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
@@ -35,7 +35,7 @@ template <typename CtlScalar = float> struct s_curve_traj
     /**
      * @brief Initialization parameters for the S-Curve Planner.
      */
-    typedef struct _tag_scurve_planner_init
+    struct ctl_scurve_planner_init_t
     {
         /**
          * @brief Execution frequency of the motion layer (Hz).
@@ -65,12 +65,12 @@ template <typename CtlScalar = float> struct s_curve_traj
          * @brief Time threshold to trigger divergence fault (ms).
          */
         parameter_gt fault_time_ms;
-    } ctl_scurve_planner_init_t;
+    };
 
     /**
      * @brief Main structure for the S-Curve trajectory planner.
      */
-    typedef struct _tag_scurve_planner
+    struct ctl_scurve_planner_t
     {
         /**
          * @brief Real position feedback (Used for divergence protection).
@@ -168,7 +168,195 @@ template <typename CtlScalar = float> struct s_curve_traj
          * @brief Status: Target has been reached exactly.
          */
         fast_gt flag_target_reached;
-    } ctl_scurve_planner_t;
+
+        /**
+         * @brief Attaches feedback and shared divider to the planner.
+         * @param[in] pos_if_arg Position feedback interface. Keep it valid while attached.
+         * @param[in] div_shared_arg Divider interface for div shared.
+         */
+        void attach(rotation_ift* pos_if_arg, ctl_divider_t* div_shared_arg)
+        {
+            assert(pos_if_arg != NULL);
+            assert(div_shared_arg != NULL);
+            assert(div_shared_arg->target >= 3);
+            this->pos_if = pos_if_arg;
+            this->div_shared = div_shared_arg;
+        }
+
+        /**
+         * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
+         */
+        void sync()
+        {
+            if (this->pos_if)
+            {
+                this->planner_revs = this->pos_if->revolutions;
+                this->planner_angle = this->pos_if->position;
+                this->target_revs = this->planner_revs;
+                this->target_angle = this->planner_angle;
+            }
+            this->planner_vel_pu = CtlScalar(0.0);
+            this->planner_acc_pu = CtlScalar(0.0);
+            this->divergence_cnt = {};
+            this->flag_fault_divergence = {};
+            this->flag_target_reached = 1;
+        }
+
+        /**
+         * @brief Sets a new absolute target position.
+         * @param[in] target_revs_arg Whole turns of the position reference.
+         * @param[in] target_angle_arg Fractional turn of the commanded mechanical position.
+         */
+        void set_scurve_target(int32_t target_revs_arg, ctrl_gt target_angle_arg)
+        {
+            this->target_revs = target_revs_arg;
+            this->target_angle = target_angle_arg;
+            this->flag_target_reached = {};
+        }
+
+        /**
+         * @brief Executes Time-Division Multiplexed (TDM) S-Curve Trajectory Planning.
+         */
+        void step_tdm()
+        {
+            if (!this->flag_enable || this->flag_fault_divergence)
+                return;
+            uint32_t cur_slot = this->div_shared->get_cnt();
+            if (cur_slot == 1)
+            {
+                ctrl_gt dist_to_go = ctl_calc_pos_err_4param(this->target_revs,
+                    this->target_angle,
+                    this->planner_revs,
+                    this->planner_angle);
+                ctrl_gt abs_v = (this->planner_vel_pu > CtlScalar(0.0)) ? this->planner_vel_pu : -this->planner_vel_pu;
+                ctrl_gt abs_a = (this->planner_acc_pu > CtlScalar(0.0)) ? this->planner_acc_pu : -this->planner_acc_pu;
+                ctrl_gt abs_dist = (dist_to_go > CtlScalar(0.0)) ? dist_to_go : -dist_to_go;
+                if (abs_dist <= this->arrival_tol_revs && abs_v <= this->arrival_tol_vel)
+                {
+                    this->planner_acc_pu = CtlScalar(0.0);
+                    this->planner_vel_pu = CtlScalar(0.0);
+                    this->planner_revs = this->target_revs;
+                    this->planner_angle = this->target_angle;
+                    this->flag_target_reached = 1;
+                    return;
+                }
+                ctrl_gt dir_judge = (dist_to_go * this->planner_vel_pu);
+                fast_gt moving_towards = (dir_judge >= CtlScalar(0.0)) ? 1 : 0;
+                ctrl_gt direction = (dist_to_go > CtlScalar(0.0)) ? CtlScalar(1.0) : (-CtlScalar(1.0));
+                ctrl_gt s_brake = (this->coef_k1_vsq * (abs_v * abs_v)) + (this->coef_k2_v * abs_v);
+                ctrl_gt v_flare = (this->coef_k3_flare * (abs_a * abs_a));
+                ctrl_gt target_acc = CtlScalar(0.0);
+                if (moving_towards && (abs_dist <= s_brake))
+                {
+                    if (abs_v <= v_flare)
+                    {
+                        target_acc = CtlScalar(0.0);
+                    }
+                    else
+                    {
+                        target_acc = (-direction * this->max_accel_limit);
+                    }
+                }
+                else
+                {
+                    target_acc = (direction * this->max_accel_limit);
+                }
+                ctrl_gt delta_acc = target_acc - this->planner_acc_pu;
+                delta_acc = control_math<CtlScalar>::saturation_static_inline((delta_acc),
+                    (this->max_jerk_step),
+                    (-this->max_jerk_step));
+                this->planner_acc_pu += delta_acc;
+                this->planner_vel_pu += (this->planner_acc_pu * this->dt);
+                if (this->planner_vel_pu > this->max_vel_limit)
+                {
+                    this->planner_vel_pu = this->max_vel_limit;
+                    this->planner_acc_pu = CtlScalar(0.0);
+                }
+                else if (this->planner_vel_pu < -this->max_vel_limit)
+                {
+                    this->planner_vel_pu = -this->max_vel_limit;
+                    this->planner_acc_pu = CtlScalar(0.0);
+                }
+                ctrl_gt delta_angle = (this->planner_vel_pu * this->scale_v_to_rev);
+                this->planner_angle += delta_angle;
+                while (this->planner_angle >= CtlScalar(1.0))
+                {
+                    this->planner_angle -= CtlScalar(1.0);
+                    this->planner_revs++;
+                }
+                while (this->planner_angle < CtlScalar(0.0))
+                {
+                    this->planner_angle += CtlScalar(1.0);
+                    this->planner_revs--;
+                }
+            }
+            else if (cur_slot == 2)
+            {
+                ctrl_gt following_error = ctl_calc_pos_err_4param(this->planner_revs,
+                    this->planner_angle,
+                    this->pos_if->revolutions,
+                    this->pos_if->position);
+                ctrl_gt abs_err = (following_error > CtlScalar(0.0)) ? following_error : -following_error;
+                if (abs_err > this->tracking_err_limit)
+                {
+                    this->divergence_cnt++;
+                    if (this->divergence_cnt >= this->divergence_limit)
+                    {
+                        this->flag_fault_divergence = 1;
+                        this->planner_vel_pu = CtlScalar(0.0);
+                        this->planner_acc_pu = CtlScalar(0.0);
+                    }
+                }
+                else
+                {
+                    if (this->divergence_cnt > 0)
+                        this->divergence_cnt--;
+                }
+            }
+        }
+
+        /**
+         * @brief Initialize the scurve planner.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const ctl_scurve_planner_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs_motion > CtlScalar(1.0e-12)) ? init->fs_motion : 1000.0f;
+            parameter_gt omega_base = (init->omega_base > CtlScalar(1.0e-12)) ? init->omega_base : 1.0f;
+            parameter_gt dt_phy = 1.0f / fs_safe;
+            this->dt = CtlScalar(dt_phy);
+            this->max_vel_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_vel_pu))));
+            this->max_accel_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_accel_pu))));
+            this->max_jerk_step = ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_jerk_pu * dt_phy))));
+            parameter_gt scale_v_to_rev_phy = (omega_base / CtlScalar(6.283185307179586476925286766559)) * dt_phy;
+            this->scale_v_to_rev = CtlScalar(scale_v_to_rev_phy);
+            parameter_gt k1 = (1.0f / (2.0f * init->max_accel_pu)) * scale_v_to_rev_phy;
+            parameter_gt k2 = (init->max_accel_pu / (2.0f * init->max_jerk_pu)) * scale_v_to_rev_phy;
+            parameter_gt k3 = 1.0f / (2.0f * init->max_jerk_pu);
+            this->coef_k1_vsq = CtlScalar(k1);
+            this->coef_k2_v = CtlScalar(k2);
+            this->coef_k3_flare = CtlScalar(k3);
+            this->arrival_tol_vel = ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_accel_pu * dt_phy * 1.5f))));
+            this->arrival_tol_revs =
+                ((ctrl_gt)(CtlScalar((parameter_gt)(init->max_vel_pu * scale_v_to_rev_phy * 2.0f))));
+            this->tracking_err_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->tracking_err_limit))));
+            this->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+            if (this->divergence_limit < 1)
+                this->divergence_limit = 1;
+            this->planner_revs = {};
+            this->planner_angle = CtlScalar(0.0);
+            this->planner_vel_pu = CtlScalar(0.0);
+            this->planner_acc_pu = CtlScalar(0.0);
+            this->target_revs = {};
+            this->target_angle = CtlScalar(0.0);
+            this->pos_if = NULL;
+            this->div_shared = NULL;
+            this->divergence_cnt = {};
+            this->flag_enable = {};
+            this->flag_fault_divergence = {};
+            this->flag_target_reached = 1;
+        }
+    };
 
     /**
      * @brief Safely calculates pure position difference (Target - Feedback).
@@ -183,212 +371,12 @@ template <typename CtlScalar = float> struct s_curve_traj
     {
         int32_t d_revs = t_revs - f_revs;
         if (d_revs > 100)
-            return ((ctrl_gt)((CtlScalar)(100.0f)));
+            return CtlScalar(100.0f);
         if (d_revs < -100)
-            return ((ctrl_gt)((CtlScalar)(-100.0f)));
-        return ((ctrl_gt)((CtlScalar)((CtlScalar)d_revs))) + (t_ang - f_ang);
+            return CtlScalar(-100.0f);
+        return ((ctrl_gt)(CtlScalar((CtlScalar)d_revs))) + (t_ang - f_ang);
     }
 
-    /**
-     * @brief Attaches feedback and shared divider to the planner.
-     * @param[in,out] planner Scurve planner instance.
-     * @param[in] pos_if Position feedback interface. Keep it valid while attached.
-     * @param[in] div_shared Divider interface for div shared.
-     */
-    static inline void ctl_attach_scurve_planner(ctl_scurve_planner_t* planner,
-        rotation_ift* pos_if,
-        ctl_divider_t* div_shared)
-    {
-        assert(pos_if != NULL);
-        assert(div_shared != NULL);
-        assert(div_shared->target >= 3);
-        planner->pos_if = pos_if;
-        planner->div_shared = div_shared;
-    }
-
-    /**
-     * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
-     * @param[in,out] planner Scurve planner instance.
-     */
-    static inline void ctl_sync_scurve_planner(ctl_scurve_planner_t* planner)
-    {
-        if (planner->pos_if)
-        {
-            planner->planner_revs = planner->pos_if->revolutions;
-            planner->planner_angle = planner->pos_if->position;
-            planner->target_revs = planner->planner_revs;
-            planner->target_angle = planner->planner_angle;
-        }
-        planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->divergence_cnt = 0;
-        planner->flag_fault_divergence = 0;
-        planner->flag_target_reached = 1;
-    }
-
-    /**
-     * @brief Sets a new absolute target position.
-     * @param[in,out] planner Scurve planner instance.
-     * @param[in] target_revs Whole turns of the position reference.
-     * @param[in] target_angle Fractional turn of the commanded mechanical position.
-     */
-    static inline void ctl_set_scurve_target(ctl_scurve_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
-    {
-        planner->target_revs = target_revs;
-        planner->target_angle = target_angle;
-        planner->flag_target_reached = 0;
-    }
-
-    /**
-     * @brief Executes Time-Division Multiplexed (TDM) S-Curve Trajectory Planning.
-     * @param[in,out] planner Scurve planner instance.
-     */
-    static inline void ctl_step_scurve_planner_tdm(ctl_scurve_planner_t* planner)
-    {
-        if (!planner->flag_enable || planner->flag_fault_divergence)
-            return;
-        uint32_t cur_slot = divider<CtlScalar>::ctl_divider_get_cnt(planner->div_shared);
-        if (cur_slot == 1)
-        {
-            ctrl_gt dist_to_go = ctl_calc_pos_err_4param(planner->target_revs,
-                planner->target_angle,
-                planner->planner_revs,
-                planner->planner_angle);
-            ctrl_gt abs_v = (planner->planner_vel_pu > ((ctrl_gt)((CtlScalar)(0.0)))) ? planner->planner_vel_pu
-                                                                                      : -planner->planner_vel_pu;
-            ctrl_gt abs_a = (planner->planner_acc_pu > ((ctrl_gt)((CtlScalar)(0.0)))) ? planner->planner_acc_pu
-                                                                                      : -planner->planner_acc_pu;
-            ctrl_gt abs_dist = (dist_to_go > ((ctrl_gt)((CtlScalar)(0.0)))) ? dist_to_go : -dist_to_go;
-            if (abs_dist <= planner->arrival_tol_revs && abs_v <= planner->arrival_tol_vel)
-            {
-                planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                planner->planner_revs = planner->target_revs;
-                planner->planner_angle = planner->target_angle;
-                planner->flag_target_reached = 1;
-                return;
-            }
-            ctrl_gt dir_judge = control_math<CtlScalar>::scalar_mul((dist_to_go), (planner->planner_vel_pu));
-            fast_gt moving_towards = (dir_judge >= ((ctrl_gt)((CtlScalar)(0.0)))) ? 1 : 0;
-            ctrl_gt direction = (dist_to_go > ((ctrl_gt)((CtlScalar)(0.0)))) ? ((ctrl_gt)((CtlScalar)(1.0)))
-                                                                             : (-((ctrl_gt)((CtlScalar)(1.0))));
-            ctrl_gt s_brake = control_math<CtlScalar>::scalar_mul((planner->coef_k1_vsq),
-                                  (control_math<CtlScalar>::scalar_mul((abs_v), (abs_v)))) +
-                              control_math<CtlScalar>::scalar_mul((planner->coef_k2_v), (abs_v));
-            ctrl_gt v_flare = control_math<CtlScalar>::scalar_mul((planner->coef_k3_flare),
-                (control_math<CtlScalar>::scalar_mul((abs_a), (abs_a))));
-            ctrl_gt target_acc = ((ctrl_gt)((CtlScalar)(0.0)));
-            if (moving_towards && (abs_dist <= s_brake))
-            {
-                if (abs_v <= v_flare)
-                {
-                    target_acc = ((ctrl_gt)((CtlScalar)(0.0)));
-                }
-                else
-                {
-                    target_acc = control_math<CtlScalar>::scalar_mul((-direction), (planner->max_accel_limit));
-                }
-            }
-            else
-            {
-                target_acc = control_math<CtlScalar>::scalar_mul((direction), (planner->max_accel_limit));
-            }
-            ctrl_gt delta_acc = target_acc - planner->planner_acc_pu;
-            delta_acc = control_math<CtlScalar>::saturation_static_inline((delta_acc),
-                (planner->max_jerk_step),
-                (-planner->max_jerk_step));
-            planner->planner_acc_pu += delta_acc;
-            planner->planner_vel_pu += control_math<CtlScalar>::scalar_mul((planner->planner_acc_pu), (planner->dt));
-            if (planner->planner_vel_pu > planner->max_vel_limit)
-            {
-                planner->planner_vel_pu = planner->max_vel_limit;
-                planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            }
-            else if (planner->planner_vel_pu < -planner->max_vel_limit)
-            {
-                planner->planner_vel_pu = -planner->max_vel_limit;
-                planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-            }
-            ctrl_gt delta_angle =
-                control_math<CtlScalar>::scalar_mul((planner->planner_vel_pu), (planner->scale_v_to_rev));
-            planner->planner_angle += delta_angle;
-            while (planner->planner_angle >= ((ctrl_gt)((CtlScalar)(1.0))))
-            {
-                planner->planner_angle -= ((ctrl_gt)((CtlScalar)(1.0)));
-                planner->planner_revs++;
-            }
-            while (planner->planner_angle < ((ctrl_gt)((CtlScalar)(0.0))))
-            {
-                planner->planner_angle += ((ctrl_gt)((CtlScalar)(1.0)));
-                planner->planner_revs--;
-            }
-        }
-        else if (cur_slot == 2)
-        {
-            ctrl_gt following_error = ctl_calc_pos_err_4param(planner->planner_revs,
-                planner->planner_angle,
-                planner->pos_if->revolutions,
-                planner->pos_if->position);
-            ctrl_gt abs_err = (following_error > ((ctrl_gt)((CtlScalar)(0.0)))) ? following_error : -following_error;
-            if (abs_err > planner->tracking_err_limit)
-            {
-                planner->divergence_cnt++;
-                if (planner->divergence_cnt >= planner->divergence_limit)
-                {
-                    planner->flag_fault_divergence = 1;
-                    planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                    planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                }
-            }
-            else
-            {
-                if (planner->divergence_cnt > 0)
-                    planner->divergence_cnt--;
-            }
-        }
-    }
-
-    /**
-     * @brief Initialize the scurve planner.
-     * @param[out] planner Scurve planner instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_scurve_planner(ctl_scurve_planner_t* planner, const ctl_scurve_planner_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs_motion > ((parameter_gt)(1.0e-12))) ? init->fs_motion : 1000.0f;
-        parameter_gt omega_base = (init->omega_base > ((parameter_gt)(1.0e-12))) ? init->omega_base : 1.0f;
-        parameter_gt dt_phy = 1.0f / fs_safe;
-        planner->dt = ((ctrl_gt)((CtlScalar)(dt_phy)));
-        planner->max_vel_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_vel_pu))));
-        planner->max_accel_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_accel_pu))));
-        planner->max_jerk_step = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_jerk_pu * dt_phy))));
-        parameter_gt scale_v_to_rev_phy = (omega_base / ((parameter_gt)(6.283185307179586476925286766559))) * dt_phy;
-        planner->scale_v_to_rev = ((ctrl_gt)((CtlScalar)(scale_v_to_rev_phy)));
-        parameter_gt k1 = (1.0f / (2.0f * init->max_accel_pu)) * scale_v_to_rev_phy;
-        parameter_gt k2 = (init->max_accel_pu / (2.0f * init->max_jerk_pu)) * scale_v_to_rev_phy;
-        parameter_gt k3 = 1.0f / (2.0f * init->max_jerk_pu);
-        planner->coef_k1_vsq = ((ctrl_gt)((CtlScalar)(k1)));
-        planner->coef_k2_v = ((ctrl_gt)((CtlScalar)(k2)));
-        planner->coef_k3_flare = ((ctrl_gt)((CtlScalar)(k3)));
-        planner->arrival_tol_vel = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_accel_pu * dt_phy * 1.5f))));
-        planner->arrival_tol_revs =
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->max_vel_pu * scale_v_to_rev_phy * 2.0f))));
-        planner->tracking_err_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->tracking_err_limit))));
-        planner->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
-        if (planner->divergence_limit < 1)
-            planner->divergence_limit = 1;
-        planner->planner_revs = 0;
-        planner->planner_angle = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->planner_acc_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->target_revs = 0;
-        planner->target_angle = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->pos_if = NULL;
-        planner->div_shared = NULL;
-        planner->divergence_cnt = 0;
-        planner->flag_enable = 0;
-        planner->flag_fault_divergence = 0;
-        planner->flag_target_reached = 1;
-    }
+    using state = ctl_scurve_planner_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,7 +2,7 @@
 /**
  * @file clllc.hpp
  * @brief Bidirectional CLLLC/DAB plant blueprint and four-leg modulator.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/dcdc/clllc.h.
+ * @details C++17 control API derived from ctl/component/digital_power/dcdc/clllc.h.
  */
 // Implementation: ctl/component/digital_power/dcdc/src/dcdc_clllc_hw.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/dcdc/dcdc_core.hpp>
 #include <cctl/ctl_component/interface/adv_pwm_channel.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Bidirectional CLLLC/DAB plant blueprint and four-leg modulator.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct clllc
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using adv_pwm_channel_t =
         typename adv_pwm_channel<CtlScalar>::adv_pwm_channel_t;           ///< Shared type from adv_pwm_channel.
@@ -36,7 +36,7 @@ template <typename CtlScalar = float> struct clllc
     /**
      * @brief Resonant tank data, conversion bases and control design limits.
      */
-    typedef struct _tag_ctl_clllc_hardware
+    struct ctl_clllc_hardware_t
     {
         /**
          * @brief Nominal control execution rate (Hz).
@@ -130,12 +130,12 @@ template <typename CtlScalar = float> struct clllc
          * @brief Lower signed modulation limit in p.u.
          */
         ctrl_gt modulation_min;
-    } ctl_clllc_hardware_t;
+    };
 
     /**
      * @brief CLLLC modulator data and operating state.
      */
-    typedef struct _tag_clllc_modulator
+    struct clllc_modulator_t
     {
         /**
          * @brief Primary A/B, then secondary A/B logical legs.
@@ -173,75 +173,70 @@ template <typename CtlScalar = float> struct clllc
          * @brief Maximum phase shift as a fraction of a cycle.
          */
         ctrl_gt max_phase_shift_pu;
-    } clllc_modulator_t;
 
-    /**
-     * @brief Initialize the CLLLC modulator.
-     * @param[out] mod CLLLC modulator instance.
-     * @param[in] timer_clock_hz Clock driving the PWM timer in Hz.
-     * @param[in] f_nominal_hz Nominal switching frequency in Hz.
-     * @param[in] f_min_hz Lower switching-frequency bound in Hz.
-     * @param[in] f_max_hz Upper switching-frequency bound in Hz.
-     * @param[in] deadband_s Dead time in seconds.
-     * @param[in] max_phase_shift_pu Maximum phase shift as a fraction of a cycle.
-     */
-    static inline void ctl_init_clllc_modulator(clllc_modulator_t* mod,
-        parameter_gt timer_clock_hz,
-        parameter_gt f_nominal_hz,
-        parameter_gt f_min_hz,
-        parameter_gt f_max_hz,
-        parameter_gt deadband_s,
-        ctrl_gt max_phase_shift_pu)
-    {
-        int i;
-        pwm_gt nominal_period = (pwm_gt)(timer_clock_hz / f_nominal_hz);
-        for (i = 0; i < 4; ++i)
-            adv_pwm_channel<CtlScalar>::ctl_init_adv_pwm_channel(&mod->leg[i], nominal_period);
-        mod->timer_clock_hz = timer_clock_hz;
-        mod->f_nominal_hz = f_nominal_hz;
-        mod->f_min_hz = f_min_hz;
-        mod->f_max_hz = f_max_hz;
-        mod->f_min_pu = ((ctrl_gt)((CtlScalar)(f_min_hz / f_nominal_hz)));
-        mod->f_max_pu = ((ctrl_gt)((CtlScalar)(f_max_hz / f_nominal_hz)));
-        mod->deadband_pu = ((ctrl_gt)((CtlScalar)(deadband_s * f_nominal_hz)));
-        mod->max_phase_shift_pu = max_phase_shift_pu;
-    }
+        /**
+         * @brief Initialize the CLLLC modulator.
+         * @param[in] timer_clock_hz_arg Clock driving the PWM timer in Hz.
+         * @param[in] f_nominal_hz_arg Nominal switching frequency in Hz.
+         * @param[in] f_min_hz_arg Lower switching-frequency bound in Hz.
+         * @param[in] f_max_hz_arg Upper switching-frequency bound in Hz.
+         * @param[in] deadband_s Dead time in seconds.
+         * @param[in] max_phase_shift_pu_arg Maximum phase shift as a fraction of a cycle.
+         */
+        void init(parameter_gt timer_clock_hz_arg,
+            parameter_gt f_nominal_hz_arg,
+            parameter_gt f_min_hz_arg,
+            parameter_gt f_max_hz_arg,
+            parameter_gt deadband_s,
+            ctrl_gt max_phase_shift_pu_arg)
+        {
+            int i;
+            pwm_gt nominal_period = (pwm_gt)(timer_clock_hz_arg / f_nominal_hz_arg);
+            for (i = 0; i < 4; ++i)
+                this->leg[i].init(nominal_period);
+            this->timer_clock_hz = timer_clock_hz_arg;
+            this->f_nominal_hz = f_nominal_hz_arg;
+            this->f_min_hz = f_min_hz_arg;
+            this->f_max_hz = f_max_hz_arg;
+            this->f_min_pu = CtlScalar(f_min_hz_arg / f_nominal_hz_arg);
+            this->f_max_pu = CtlScalar(f_max_hz_arg / f_nominal_hz_arg);
+            this->deadband_pu = CtlScalar(deadband_s * f_nominal_hz_arg);
+            this->max_phase_shift_pu = max_phase_shift_pu_arg;
+        }
 
-    /**
-     * @brief Convert a signed formal command into joint frequency/phase modulation.
-     * @details Command magnitude moves the switching frequency from fmax toward
-     * fmin, while command sign and magnitude set the secondary-bridge phase shift.
-     * Reversing the sign therefore reverses the requested power-flow direction
-     * without abandoning frequency control.  The physical sign is selected by the
-     * SDPE logical-leg ordering so a wiring change does not require an algorithm edit.
-     * @param[in,out] mod CLLLC modulator instance.
-     * @param[in] formal_cmd Signed modulation request in [-1, 1]. Sign selects secondary phase direction.
-     */
-    static inline void ctl_step_clllc_modulator(clllc_modulator_t* mod, ctrl_gt formal_cmd)
-    {
-        ctrl_gt mag = control_math<CtlScalar>::abs_static_inline(formal_cmd);
-        ctrl_gt period_pu;
-        ctrl_gt secondary_phase;
-        ctrl_gt f_cmd_pu;
-        adv_pwm_ift cmd;
-        mag = control_math<CtlScalar>::saturation_static_inline((mag),
-            (((ctrl_gt)((CtlScalar)(1.0)))),
-            (((ctrl_gt)((CtlScalar)(0.0)))));
-        f_cmd_pu = mod->f_max_pu - control_math<CtlScalar>::scalar_mul((mag), (mod->f_max_pu - mod->f_min_pu));
-        secondary_phase = control_math<CtlScalar>::scalar_mul((formal_cmd), (mod->max_phase_shift_pu));
-        period_pu = control_math<CtlScalar>::scalar_div((((ctrl_gt)((CtlScalar)(1.0)))), (f_cmd_pu));
-        cmd.period = period_pu;
-        cmd.duty = ((ctrl_gt)((CtlScalar)(0.5)));
-        cmd.deadband = control_math<CtlScalar>::scalar_div((mod->deadband_pu), (period_pu));
-        cmd.phase = ((ctrl_gt)((CtlScalar)(0.0)));
-        adv_pwm_channel<CtlScalar>::ctl_step_adv_pwm_channel(&mod->leg[0], &cmd);
-        cmd.phase = ((ctrl_gt)((CtlScalar)(0.5)));
-        adv_pwm_channel<CtlScalar>::ctl_step_adv_pwm_channel(&mod->leg[1], &cmd);
-        cmd.phase = secondary_phase;
-        adv_pwm_channel<CtlScalar>::ctl_step_adv_pwm_channel(&mod->leg[2], &cmd);
-        cmd.phase = secondary_phase + ((ctrl_gt)((CtlScalar)(0.5)));
-        adv_pwm_channel<CtlScalar>::ctl_step_adv_pwm_channel(&mod->leg[3], &cmd);
-    }
+        /**
+         * @brief Convert a signed formal command into joint frequency/phase modulation.
+         * @details Command magnitude moves the switching frequency from fmax toward
+         * fmin, while command sign and magnitude set the secondary-bridge phase shift.
+         * Reversing the sign therefore reverses the requested power-flow direction
+         * without abandoning frequency control.  The physical sign is selected by the
+         * SDPE logical-leg ordering so a wiring change does not require an algorithm edit.
+         * @param[in] formal_cmd Signed modulation request in [-1, 1]. Sign selects secondary phase direction.
+         */
+        void step(ctrl_gt formal_cmd)
+        {
+            ctrl_gt mag = control_math<CtlScalar>::abs_static_inline(formal_cmd);
+            ctrl_gt period_pu;
+            ctrl_gt secondary_phase;
+            ctrl_gt f_cmd_pu;
+            adv_pwm_ift cmd;
+            mag = control_math<CtlScalar>::saturation_static_inline((mag), (CtlScalar(1.0)), (CtlScalar(0.0)));
+            f_cmd_pu = this->f_max_pu - (mag * (this->f_max_pu - this->f_min_pu));
+            secondary_phase = (formal_cmd * this->max_phase_shift_pu);
+            period_pu = (CtlScalar((ctrl_gt)(CtlScalar(1.0))) / f_cmd_pu);
+            cmd.period = period_pu;
+            cmd.duty = CtlScalar(0.5);
+            cmd.deadband = (CtlScalar(this->deadband_pu) / period_pu);
+            cmd.phase = CtlScalar(0.0);
+            this->leg[0].step(&cmd);
+            cmd.phase = CtlScalar(0.5);
+            this->leg[1].step(&cmd);
+            cmd.phase = secondary_phase;
+            this->leg[2].step(&cmd);
+            cmd.phase = secondary_phase + CtlScalar(0.5);
+            this->leg[3].step(&cmd);
+        }
+    };
 
     /**
      * @brief Apply the design ceiling to the requested CLLLC loop crossover.
@@ -284,18 +279,19 @@ template <typename CtlScalar = float> struct clllc
         init_config->fc_i_load = init_config->fc_i_L;
         init_config->slope_v_pu_s = hw->slope_v_pu_s;
         init_config->slope_i_pu_s = hw->slope_i_pu_s;
-        init_config->i_kp =
-            ((parameter_gt)(6.283185307179586476925286766559)) * fc_i * lr_eq * (hw->i_base / hw->v_base);
+        init_config->i_kp = CtlScalar(6.283185307179586476925286766559) * fc_i * lr_eq * (hw->i_base / hw->v_base);
         init_config->i_ki = (hw->tank_esr_ohm + req_reflected) / lr_eq;
         init_config->i_kd = 0.0f;
         init_config->i_out_max = hw->modulation_max;
         init_config->i_out_min = hw->modulation_min;
         init_config->v_kp =
-            ((parameter_gt)(6.283185307179586476925286766559)) * fc_v * hw->c_out_f * (hw->v_base / hw->i_base);
+            CtlScalar(6.283185307179586476925286766559) * fc_v * hw->c_out_f * (hw->v_base / hw->i_base);
         init_config->v_ki = 1.0f / (hw->r_load_min_ohm * hw->c_out_f);
         init_config->v_kd = 0.0f;
         init_config->v_out_max = hw->i_limit_max;
         init_config->v_out_min = hw->i_limit_min;
     }
+
+    using state = clllc_modulator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,7 +2,7 @@
 /**
  * @file acim_fo.hpp
  * @brief Implements the TI ACIFE/ACISE-style flux and speed observer for induction motors.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/acim_fo.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/acim_fo.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_acim_fo.c
 #pragma once
@@ -14,6 +14,7 @@
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
 #include <cctl/ctl_component/motor_control/observer/ato_pll.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -21,12 +22,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the TI ACIFE/ACISE-style flux and speed observer for induction motors.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct acim_fo
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_ato_pll_t = typename ato_pll<CtlScalar>::ctl_ato_pll_t; ///< Shared type from ato_pll.
     using ctl_consultant_im_t =
@@ -47,7 +47,7 @@ template <typename CtlScalar = float> struct acim_fo
      * @brief Raw initialization structure for the IM Flux Observer.
      * @details Contains explicitly derived scale factors (`sf_`) mapping physical equations to PU.
      */
-    typedef struct _tag_im_fo_init_t
+    struct ctl_im_fo_init_t
     {
         /**
          * @brief Controller execution frequency (@f$ f_s @f$) in Hz.
@@ -125,12 +125,12 @@ template <typename CtlScalar = float> struct acim_fo
          * @brief Torque constant magnitude: @f$ \frac{L_m}{L_r} @f$
          */
         parameter_gt sf_torque_const;
-    } ctl_im_fo_init_t;
+    };
 
     /**
      * @brief Main state structure for the IM FO controller.
      */
-    typedef struct _tag_im_fo_t
+    struct ctl_im_fo_t
     {
         /**
          * @brief Synchronous rotor-flux position for Park/iPark; not rotor mechanical position.
@@ -272,379 +272,326 @@ template <typename CtlScalar = float> struct acim_fo
          * @brief Status flag: 1 if tracking is stable, 0 if observer has diverged.
          */
         fast_gt flag_observer_locked;
-    } ctl_im_fo_t;
 
-    /**
-     * @brief Safely clears all history states, integrators, and health flags.
-     * @details Does not alter the enable/disable state. Ensures a bumpless restart.
-     * @param[in,out] fo Pointer to the FO instance.
-     */
-    static inline void ctl_clear_im_fo(ctl_im_fo_t* fo)
-    {
-        fo->psi_rd_cm = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->psi_s_ref);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->psi_s_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->psi_r_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->phasor);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->cm_phasor);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->emf_prev);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_comp[0]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_comp[1]);
-        ato_pll<CtlScalar>::ctl_clear_ato_pll(&fo->ato_pll);
-        fo->diverge_cnt = 0;
-        fo->flag_observer_locked = 0;
-        fo->pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->rotor_pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->sync_spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->slip_speed_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->torque_est = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->psi_r_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->psi_r_cm_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Enables the IM FO execution.
-     * @param[in,out] fo IM fo instance.
-     */
-    static inline void ctl_enable_im_fo(ctl_im_fo_t* fo)
-    {
-        fo->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disables the IM FO execution.
-     * @param[in,out] fo IM fo instance.
-     */
-    static inline void ctl_disable_im_fo(ctl_im_fo_t* fo)
-    {
-        fo->flag_enable = 0;
-    }
-
-    /**
-     * @brief Enables current-model PI drift compensation after angle acquisition.
-     * @param[in,out] fo IM fo instance.
-     */
-    static inline void ctl_enable_im_fo_compensation(ctl_im_fo_t* fo)
-    {
-        fo->flag_enable_compensation = 1;
-    }
-
-    /**
-     * @brief Selects the pure voltage model for I/F startup acquisition.
-     * @details The current model is constructed in the estimated frame and must
-     * not be allowed to pull the voltage-model flux toward an unlocked PLL angle.
-     * @param[in,out] fo IM fo instance.
-     */
-    static inline void ctl_disable_im_fo_compensation(ctl_im_fo_t* fo)
-    {
-        fo->flag_enable_compensation = 0;
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_comp[0]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_comp[1]);
-    }
-
-    /**
-     * @brief Seeds the voltage-model integrator from the current-model stator flux.
-     * @details Call once when leaving the unobservable I/F region.  This removes
-     * the arbitrary pure-integrator initial condition without forcing the PLL
-     * candidate angle after acquisition has started.
-     * @param[in,out] fo IM fo instance.
-     */
-    static inline void ctl_seed_im_fo_voltage_model(ctl_im_fo_t* fo)
-    {
-        control_math<CtlScalar>::ctl_vector2_copy(&fo->psi_s_est, &fo->psi_s_ref);
-        control_math<CtlScalar>::ctl_vector2_clear(&fo->emf_prev);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_comp[0]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&fo->pi_comp[1]);
-    }
-
-    /**
-     * @brief Executes one high-frequency step using an explicit current-model field angle.
-     * @details Runs the Gopinath Composite Flux Estimator, computes the Slip frequency,
-     * and extracts mechanical speed via the PLL. During sensorless I/F acquisition,
-     * `field_angle_pu` must be the angle actually used by the current controller;
-     * the PLL candidate angle remains independent and can therefore be qualified.
-     * After handover, pass `fo->pos_out.elec_position`.
-     * @param[in,out] fo Pointer to the FO instance.
-     * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
-     * @param[in] v_beta Applied beta-axis stator voltage (PU).
-     * @param[in] i_alpha Measured alpha-axis stator current (PU).
-     * @param[in] i_beta Measured beta-axis stator current (PU).
-     * @param[in] field_angle_pu Current-model orientation in electrical turns
-     *                              (1 pu = 2*pi rad), normally the current-loop field angle.
-     */
-    static inline void ctl_step_im_fo_with_field_angle(ctl_im_fo_t* fo,
-        ctrl_gt v_alpha,
-        ctrl_gt v_beta,
-        ctrl_gt i_alpha,
-        ctrl_gt i_beta,
-        ctrl_gt field_angle_pu)
-    {
-        if (!fo->flag_enable)
-            return;
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(field_angle_pu, &fo->cm_phasor);
-        ctrl_gt sin_t = fo->cm_phasor.dat[control_math<CtlScalar>::phasor_sin];
-        ctrl_gt cos_t = fo->cm_phasor.dat[control_math<CtlScalar>::phasor_cos];
-        ctrl_gt i_sd = control_math<CtlScalar>::scalar_mul((i_alpha), (cos_t)) +
-                       control_math<CtlScalar>::scalar_mul((i_beta), (sin_t));
-        fo->psi_rd_cm = control_math<CtlScalar>::scalar_mul((fo->sf_cm_k1), (fo->psi_rd_cm)) +
-                        control_math<CtlScalar>::scalar_mul((fo->sf_cm_k2), (i_sd));
-        fo->psi_r_cm_mag = (fo->psi_rd_cm >= ((ctrl_gt)((CtlScalar)(0.0)))) ? fo->psi_rd_cm : -fo->psi_rd_cm;
-        ctrl_gt psi_r_alpha_cm = control_math<CtlScalar>::scalar_mul((fo->psi_rd_cm), (cos_t));
-        ctrl_gt psi_r_beta_cm = control_math<CtlScalar>::scalar_mul((fo->psi_rd_cm), (sin_t));
-        fo->psi_s_ref.dat[0] = control_math<CtlScalar>::scalar_mul((fo->sf_lm_over_lr), (psi_r_alpha_cm)) +
-                               control_math<CtlScalar>::scalar_mul((fo->sf_sigma_ls), (i_alpha));
-        fo->psi_s_ref.dat[1] = control_math<CtlScalar>::scalar_mul((fo->sf_lm_over_lr), (psi_r_beta_cm)) +
-                               control_math<CtlScalar>::scalar_mul((fo->sf_sigma_ls), (i_beta));
-        ctrl_gt err_psi_alpha = fo->psi_s_est.dat[0] - fo->psi_s_ref.dat[0];
-        ctrl_gt err_psi_beta = fo->psi_s_est.dat[1] - fo->psi_s_ref.dat[1];
-        ctrl_gt u_comp_alpha = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl_gt u_comp_beta = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (fo->flag_enable_compensation)
+        /**
+         * @brief Safely clears all history states, integrators, and health flags.
+         * @details Does not alter the enable/disable state. Ensures a bumpless restart.
+         */
+        void clear()
         {
-            u_comp_alpha = continuous_pid<CtlScalar>::ctl_step_pid_par(&fo->pi_comp[0], err_psi_alpha);
-            u_comp_beta = continuous_pid<CtlScalar>::ctl_step_pid_par(&fo->pi_comp[1], err_psi_beta);
+            this->psi_rd_cm = CtlScalar(0.0);
+            this->psi_s_ref = {};
+            this->psi_s_est = {};
+            this->psi_r_est = {};
+            this->phasor = {};
+            this->cm_phasor = {};
+            this->emf_prev = {};
+            this->pi_comp[0].clear();
+            this->pi_comp[1].clear();
+            this->ato_pll.clear();
+            this->diverge_cnt = {};
+            this->flag_observer_locked = {};
+            this->pos_out.elec_position = CtlScalar(0.0);
+            this->rotor_pos_out.elec_position = CtlScalar(0.0);
+            this->spd_out.speed = CtlScalar(0.0);
+            this->sync_spd_out.speed = CtlScalar(0.0);
+            this->slip_speed_pu = CtlScalar(0.0);
+            this->torque_est = CtlScalar(0.0);
+            this->psi_r_mag = CtlScalar(0.0);
+            this->psi_r_cm_mag = CtlScalar(0.0);
         }
-        ctrl_gt bemf_alpha = v_alpha - control_math<CtlScalar>::scalar_mul((fo->sf_rs), (i_alpha)) - u_comp_alpha;
-        ctrl_gt bemf_beta = v_beta - control_math<CtlScalar>::scalar_mul((fo->sf_rs), (i_beta)) - u_comp_beta;
-        fo->psi_s_est.dat[0] -= control_math<CtlScalar>::scalar_mul((fo->sf_vm_leak), (fo->psi_s_est.dat[0]));
-        fo->psi_s_est.dat[1] -= control_math<CtlScalar>::scalar_mul((fo->sf_vm_leak), (fo->psi_s_est.dat[1]));
-        fo->psi_s_est.dat[0] +=
-            ((CtlScalar)((CtlScalar)(control_math<CtlScalar>::scalar_mul((bemf_alpha + fo->emf_prev.dat[0]),
-                             (fo->sf_v_int))) /
-                         2.0));
-        fo->psi_s_est.dat[1] +=
-            ((CtlScalar)((CtlScalar)(control_math<CtlScalar>::scalar_mul((bemf_beta + fo->emf_prev.dat[1]),
-                             (fo->sf_v_int))) /
-                         2.0));
-        fo->emf_prev.dat[0] = bemf_alpha;
-        fo->emf_prev.dat[1] = bemf_beta;
-        ctrl_gt diff_alpha = fo->psi_s_est.dat[0] - control_math<CtlScalar>::scalar_mul((fo->sf_sigma_ls), (i_alpha));
-        ctrl_gt diff_beta = fo->psi_s_est.dat[1] - control_math<CtlScalar>::scalar_mul((fo->sf_sigma_ls), (i_beta));
-        fo->psi_r_est.dat[0] = control_math<CtlScalar>::scalar_mul((fo->sf_lr_over_lm), (diff_alpha));
-        fo->psi_r_est.dat[1] = control_math<CtlScalar>::scalar_mul((fo->sf_lr_over_lm), (diff_beta));
-        ctrl_gt psi_r_sq = control_math<CtlScalar>::scalar_mul((fo->psi_r_est.dat[0]), (fo->psi_r_est.dat[0])) +
-                           control_math<CtlScalar>::scalar_mul((fo->psi_r_est.dat[1]), (fo->psi_r_est.dat[1]));
-        fo->psi_r_mag = std::sqrt((psi_r_sq));
-        if ((fo->psi_r_mag < fo->flux_min_limit) || (fo->psi_r_mag > fo->flux_max_limit))
-        {
-            if (fo->diverge_cnt < fo->diverge_limit)
-                fo->diverge_cnt++;
-            if (fo->diverge_cnt >= fo->diverge_limit)
-                fo->flag_observer_locked = 0;
-        }
-        else
-        {
-            if (fo->diverge_cnt > 0)
-                fo->diverge_cnt--;
-            if (fo->diverge_cnt == 0)
-                fo->flag_observer_locked = 1;
-        }
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(fo->ato_pll.elec_angle_pu, &fo->phasor);
-        sin_t = fo->phasor.dat[control_math<CtlScalar>::phasor_sin];
-        cos_t = fo->phasor.dat[control_math<CtlScalar>::phasor_cos];
-        ctrl_gt pll_err = -control_math<CtlScalar>::scalar_mul((fo->psi_r_est.dat[0]), (sin_t)) +
-                          control_math<CtlScalar>::scalar_mul((fo->psi_r_est.dat[1]), (cos_t));
-        if (fo->psi_r_mag > fo->flux_min_limit)
-        {
-            pll_err = control_math<CtlScalar>::scalar_div((pll_err), (fo->psi_r_mag));
-        }
-        else
-        {
-            pll_err = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        ato_pll<CtlScalar>::ctl_step_ato_pll(&fo->ato_pll,
-            control_math<CtlScalar>::scalar_mul((pll_err),
-                (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373))))));
-        ctrl_gt cross_flux_i = control_math<CtlScalar>::scalar_mul((fo->psi_r_est.dat[0]), (i_beta)) -
-                               control_math<CtlScalar>::scalar_mul((fo->psi_r_est.dat[1]), (i_alpha));
-        ctrl_gt w_slip_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl_gt i_sq_flux = ((ctrl_gt)((CtlScalar)(0.0)));
-        if ((fo->psi_r_mag > fo->flux_min_limit) && (fo->psi_r_cm_mag > fo->flux_min_limit))
-        {
-            i_sq_flux = control_math<CtlScalar>::scalar_div((cross_flux_i), (fo->psi_r_mag));
-            w_slip_pu = control_math<CtlScalar>::scalar_mul((fo->sf_slip_const),
-                (control_math<CtlScalar>::scalar_div((i_sq_flux), (fo->psi_r_cm_mag))));
-        }
-        ctrl_gt w_mech_pu = fo->ato_pll.elec_speed_pu - w_slip_pu;
-        fo->slip_speed_pu = w_slip_pu;
-        fo->torque_est = control_math<CtlScalar>::scalar_mul((fo->sf_torque_const),
-            (control_math<CtlScalar>::scalar_mul((fo->psi_r_cm_mag), (i_sq_flux))));
-        fo->pos_out.elec_position = fo->ato_pll.elec_angle_pu;
-        fo->sync_spd_out.speed = fo->ato_pll.elec_speed_pu;
-        fo->spd_out.speed = w_mech_pu;
-        fo->rotor_pos_out.elec_position =
-            ((CtlScalar)(((CtlScalar)(fo->rotor_pos_out.elec_position +
-                                      control_math<CtlScalar>::scalar_mul((w_mech_pu), (fo->sf_mech_w_to_angle)))) -
-                         ((int32_t)(fo->rotor_pos_out.elec_position +
-                                    control_math<CtlScalar>::scalar_mul((w_mech_pu), (fo->sf_mech_w_to_angle))))));
-    }
 
-    /**
-     * @brief Compatibility wrapper using the observer's own field angle.
-     * @details Suitable after sensorless handover and for callers that do not use
-     * a separate I/F acquisition frame.
-     * @param[in,out] fo IM fo instance.
-     * @param[in] v_alpha Stationary alpha-axis voltage in p.u.
-     * @param[in] v_beta Stationary beta-axis voltage in p.u.
-     * @param[in] i_alpha Stationary alpha-axis current in p.u.
-     * @param[in] i_beta Stationary beta-axis current in p.u.
-     */
-    static inline void ctl_step_im_fo(ctl_im_fo_t* fo, ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_alpha, ctrl_gt i_beta)
-    {
-        ctl_step_im_fo_with_field_angle(fo, v_alpha, v_beta, i_alpha, i_beta, fo->pos_out.elec_position);
-    }
-
-    /**
-     * @brief Core initialization function using the explicit scale factors.
-     * @param[out] fo Pointer to the FO instance to be initialized.
-     * @param[in] init Pointer to the raw initialization structure.
-     */
-    static inline void ctl_init_im_fo(ctl_im_fo_t* fo, const ctl_im_fo_init_t* init)
-    {
-        fo->sf_cm_k1 = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_cm_k1))));
-        fo->sf_cm_k2 = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_cm_k2))));
-        fo->sf_rs = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_rs))));
-        fo->sf_lm_over_lr = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_lm_over_lr))));
-        fo->sf_sigma_ls = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_sigma_ls))));
-        fo->sf_lr_over_lm = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_lr_over_lm))));
-        fo->sf_v_int = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_v_int))));
-        fo->sf_vm_leak = ((ctrl_gt)((CtlScalar)(0.0)));
-        fo->sf_slip_const = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_slip_const))));
-        fo->sf_torque_const = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_torque_const))));
-        fo->sf_mech_w_to_angle = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_mech_w_to_angle))));
-        parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
-        parameter_gt u_limit = (init->u_comp_limit_pu > 1e-4f) ? init->u_comp_limit_pu : 0.5f;
-        continuous_pid<CtlScalar>::ctl_init_pid(&fo->pi_comp[0],
-            init->kp_comp_pu,
-            init->ki_comp_pu,
-            ((parameter_gt)(0.0)),
-            fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&fo->pi_comp[0],
-            ((ctrl_gt)((CtlScalar)(u_limit))),
-            ((ctrl_gt)((CtlScalar)(-u_limit))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&fo->pi_comp[0],
-            ((ctrl_gt)((CtlScalar)(u_limit))),
-            ((ctrl_gt)((CtlScalar)(-u_limit))));
-        continuous_pid<CtlScalar>::ctl_init_pid(&fo->pi_comp[1],
-            init->kp_comp_pu,
-            init->ki_comp_pu,
-            ((parameter_gt)(0.0)),
-            fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&fo->pi_comp[1],
-            ((ctrl_gt)((CtlScalar)(u_limit))),
-            ((ctrl_gt)((CtlScalar)(-u_limit))));
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&fo->pi_comp[1],
-            ((ctrl_gt)((CtlScalar)(u_limit))),
-            ((ctrl_gt)((CtlScalar)(-u_limit))));
-        ato_pll<CtlScalar>::ctl_init_ato_pll(&fo->ato_pll,
-            init->ato_bw_hz,
-            1.0f,
-            init->omega_base,
-            fs_safe,
-            2.0f,
-            -2.0f);
-        fo->flux_min_limit = ((ctrl_gt)((CtlScalar)((init->flux_min_pu > 1e-6f) ? init->flux_min_pu : 0.001f)));
-        fo->flux_max_limit =
-            ((ctrl_gt)((CtlScalar)((init->flux_max_pu > init->flux_min_pu) ? init->flux_max_pu : 1.5f)));
-        fo->diverge_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
-        if (fo->diverge_limit < 1)
-            fo->diverge_limit = 1;
-        fo->flag_enable_compensation = 1;
-        ctl_clear_im_fo(fo);
-        ctl_disable_im_fo(fo);
-    }
-
-    /**
-     * @brief Advanced initialization function utilizing the IM Consultant models.
-     * @details Automatically calculates all scale factors and tunes the Gopinath
-     * crossover PI compensator based on the target observer bandwidth.
-     * @param[out] fo Pointer to the FO instance.
-     * @param[in] motor Pointer to the IM physical model consultant.
-     * @param[in] pu Pointer to the Per-Unit base model consultant.
-     * @param[in] fs Controller execution frequency (Hz).
-     * @param[in] comp_bw_hz Crossover frequency between Current/Voltage models (Hz).
-     * @param[in] ato_bw_hz Target tracking bandwidth for the ATO/PLL (Hz).
-     * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
-     */
-    static inline void ctl_init_im_fo_consultant(ctl_im_fo_t* fo,
-        const ctl_consultant_im_t* motor,
-        const ctl_consultant_pu_im_t* pu,
-        parameter_gt fs,
-        parameter_gt comp_bw_hz,
-        parameter_gt ato_bw_hz,
-        parameter_gt fault_time_ms)
-    {
-        ctl_im_fo_init_t bare_init;
-        parameter_gt Ts = 1.0f / fs;
-        bare_init.fs = fs;
-        bare_init.ato_bw_hz = ato_bw_hz;
-        bare_init.fault_time_ms = fault_time_ms;
-        bare_init.omega_base = pu->W_base;
-        bare_init.sf_mech_w_to_angle =
-            pu->W_base * Ts / (((parameter_gt)(6.283185307179586476925286766559)) * (parameter_gt)motor->pole_pairs);
-        bare_init.sf_rs = motor->Rs / pu->Z_s_base;
-        bare_init.sf_lm_over_lr = motor->Lm / motor->Lr;
-        bare_init.sf_lr_over_lm = motor->Lr / motor->Lm;
-        bare_init.sf_sigma_ls = motor->sigma_Ls / pu->L_s_base;
-        parameter_gt tau_r = motor->tau_r;
-        bare_init.sf_cm_k1 = tau_r / (tau_r + Ts);
-        parameter_gt lm_pu = motor->Lm / pu->L_s_base;
-        bare_init.sf_cm_k2 = (lm_pu * Ts) / (tau_r + Ts);
-        bare_init.sf_v_int = pu->W_base * Ts;
-        bare_init.sf_slip_const = lm_pu / (tau_r * pu->W_base);
-        bare_init.sf_torque_const = motor->Lm / motor->Lr;
-        parameter_gt w_comp = ((parameter_gt)(6.283185307179586476925286766559)) * comp_bw_hz;
-        bare_init.kp_comp_pu = 2.0f * w_comp / pu->W_base;
-        bare_init.ki_comp_pu = w_comp * w_comp / pu->W_base;
-        bare_init.u_comp_limit_pu = 0.5f;
-        bare_init.flux_min_pu = (lm_pu * 0.02f > 1e-4f) ? lm_pu * 0.02f : 1e-4f;
-        bare_init.flux_max_pu = 1.5f;
-        ctl_init_im_fo(fo, &bare_init);
-    }
-
-    /**
-     * @brief Retunes the composite current/voltage-model correction bandwidth.
-     * @details Preserves the PI integrator states for bumpless gain scheduling.
-     * Use a higher bandwidth while a known I/F frame initializes the observer and
-     * a much lower bandwidth after handover so the voltage model owns direction.
-     * @param[in,out] fo IM fo instance.
-     * @param[in] comp_bw_hz Compensation bandwidth in Hz.
-     * @param[in] omega_base Base angular frequency in rad/s.
-     * @param[in] fs Control update rate in Hz.
-     */
-    static inline void ctl_set_im_fo_compensation_bw(ctl_im_fo_t* fo,
-        parameter_gt comp_bw_hz,
-        parameter_gt omega_base,
-        parameter_gt fs)
-    {
-        parameter_gt w_base = (omega_base > 1e-6f) ? omega_base : 1.0f;
-        parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
-        parameter_gt w_comp = ((parameter_gt)(6.283185307179586476925286766559)) * comp_bw_hz;
-        parameter_gt kp = 2.0f * w_comp / w_base;
-        parameter_gt ki_per_sample = (w_comp * w_comp / w_base) / fs_safe;
-        int axis;
-        for (axis = 0; axis < 2; ++axis)
+        /**
+         * @brief Enables the IM FO execution.
+         */
+        void enable()
         {
-            fo->pi_comp[axis].kp = ((ctrl_gt)((CtlScalar)(kp)));
-            fo->pi_comp[axis].ki = ((ctrl_gt)((CtlScalar)(ki_per_sample)));
-            fo->pi_comp[axis].kd = ((ctrl_gt)((CtlScalar)(0.0)));
+            this->flag_enable = 1;
         }
-    }
 
-    /**
-     * @brief Sets the voltage-model leaky-integrator cutoff; zero restores pure integration.
-     * @param[in,out] fo IM fo instance.
-     * @param[in] cutoff_hz Cutoff frequency in Hz.
-     * @param[in] fs Control update rate in Hz.
-     */
-    static inline void ctl_set_im_fo_voltage_model_leak(ctl_im_fo_t* fo, parameter_gt cutoff_hz, parameter_gt fs)
-    {
-        parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
-        parameter_gt cutoff = (cutoff_hz > 0.0f) ? cutoff_hz : 0.0f;
-        fo->sf_vm_leak = ((ctrl_gt)((
-            CtlScalar)(1.0f - ((parameter_gt)std::exp((CtlScalar)(-((parameter_gt)(6.283185307179586476925286766559)) *
-                                                                  cutoff / fs_safe))))));
-    }
+        /**
+         * @brief Disables the IM FO execution.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Enables current-model PI drift compensation after angle acquisition.
+         */
+        void enable_compensation()
+        {
+            this->flag_enable_compensation = 1;
+        }
+
+        /**
+         * @brief Selects the pure voltage model for I/F startup acquisition.
+         * @details The current model is constructed in the estimated frame and must
+         * not be allowed to pull the voltage-model flux toward an unlocked PLL angle.
+         */
+        void disable_compensation()
+        {
+            this->flag_enable_compensation = {};
+            this->pi_comp[0].clear();
+            this->pi_comp[1].clear();
+        }
+
+        /**
+         * @brief Seeds the voltage-model integrator from the current-model stator flux.
+         * @details Call once when leaving the unobservable I/F region.  This removes
+         * the arbitrary pure-integrator initial condition without forcing the PLL
+         * candidate angle after acquisition has started.
+         */
+        void seed_voltage_model()
+        {
+            this->psi_s_est = this->psi_s_ref;
+            this->emf_prev = {};
+            this->pi_comp[0].clear();
+            this->pi_comp[1].clear();
+        }
+
+        /**
+         * @brief Executes one high-frequency step using an explicit current-model field angle.
+         * @details Runs the Gopinath Composite Flux Estimator, computes the Slip frequency,
+         * and extracts mechanical speed via the PLL. During sensorless I/F acquisition,
+         * `field_angle_pu` must be the angle actually used by the current controller;
+         * the PLL candidate angle remains independent and can therefore be qualified.
+         * After handover, pass `fo->pos_out.elec_position`.
+         * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
+         * @param[in] v_beta Applied beta-axis stator voltage (PU).
+         * @param[in] i_alpha Measured alpha-axis stator current (PU).
+         * @param[in] i_beta Measured beta-axis stator current (PU).
+         * @param[in] field_angle_pu Current-model orientation in electrical turns
+         *                              (1 pu = 2*pi rad), normally the current-loop field angle.
+         */
+        void step_with_field_angle(ctrl_gt v_alpha,
+            ctrl_gt v_beta,
+            ctrl_gt i_alpha,
+            ctrl_gt i_beta,
+            ctrl_gt field_angle_pu)
+        {
+            if (!this->flag_enable)
+                return;
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(field_angle_pu, &this->cm_phasor);
+            ctrl_gt sin_t = this->cm_phasor.dat[control_math<CtlScalar>::phasor_sin];
+            ctrl_gt cos_t = this->cm_phasor.dat[control_math<CtlScalar>::phasor_cos];
+            ctrl_gt i_sd = (i_alpha * cos_t) + (i_beta * sin_t);
+            this->psi_rd_cm = (this->sf_cm_k1 * this->psi_rd_cm) + (this->sf_cm_k2 * i_sd);
+            this->psi_r_cm_mag = (this->psi_rd_cm >= CtlScalar(0.0)) ? this->psi_rd_cm : -this->psi_rd_cm;
+            ctrl_gt psi_r_alpha_cm = (this->psi_rd_cm * cos_t);
+            ctrl_gt psi_r_beta_cm = (this->psi_rd_cm * sin_t);
+            this->psi_s_ref.dat[0] = (this->sf_lm_over_lr * psi_r_alpha_cm) + (this->sf_sigma_ls * i_alpha);
+            this->psi_s_ref.dat[1] = (this->sf_lm_over_lr * psi_r_beta_cm) + (this->sf_sigma_ls * i_beta);
+            ctrl_gt err_psi_alpha = this->psi_s_est.dat[0] - this->psi_s_ref.dat[0];
+            ctrl_gt err_psi_beta = this->psi_s_est.dat[1] - this->psi_s_ref.dat[1];
+            ctrl_gt u_comp_alpha = CtlScalar(0.0);
+            ctrl_gt u_comp_beta = CtlScalar(0.0);
+            if (this->flag_enable_compensation)
+            {
+                u_comp_alpha = this->pi_comp[0].step_par(err_psi_alpha);
+                u_comp_beta = this->pi_comp[1].step_par(err_psi_beta);
+            }
+            ctrl_gt bemf_alpha = v_alpha - (this->sf_rs * i_alpha) - u_comp_alpha;
+            ctrl_gt bemf_beta = v_beta - (this->sf_rs * i_beta) - u_comp_beta;
+            this->psi_s_est.dat[0] -= (this->sf_vm_leak * this->psi_s_est.dat[0]);
+            this->psi_s_est.dat[1] -= (this->sf_vm_leak * this->psi_s_est.dat[1]);
+            this->psi_s_est.dat[0] +=
+                CtlScalar(CtlScalar(((bemf_alpha + this->emf_prev.dat[0]) * this->sf_v_int)) / 2.0);
+            this->psi_s_est.dat[1] +=
+                CtlScalar(CtlScalar(((bemf_beta + this->emf_prev.dat[1]) * this->sf_v_int)) / 2.0);
+            this->emf_prev.dat[0] = bemf_alpha;
+            this->emf_prev.dat[1] = bemf_beta;
+            ctrl_gt diff_alpha = this->psi_s_est.dat[0] - (this->sf_sigma_ls * i_alpha);
+            ctrl_gt diff_beta = this->psi_s_est.dat[1] - (this->sf_sigma_ls * i_beta);
+            this->psi_r_est.dat[0] = (this->sf_lr_over_lm * diff_alpha);
+            this->psi_r_est.dat[1] = (this->sf_lr_over_lm * diff_beta);
+            ctrl_gt psi_r_sq =
+                (this->psi_r_est.dat[0] * this->psi_r_est.dat[0]) + (this->psi_r_est.dat[1] * this->psi_r_est.dat[1]);
+            this->psi_r_mag = std::sqrt((psi_r_sq));
+            if ((this->psi_r_mag < this->flux_min_limit) || (this->psi_r_mag > this->flux_max_limit))
+            {
+                if (this->diverge_cnt < this->diverge_limit)
+                    this->diverge_cnt++;
+                if (this->diverge_cnt >= this->diverge_limit)
+                    this->flag_observer_locked = {};
+            }
+            else
+            {
+                if (this->diverge_cnt > 0)
+                    this->diverge_cnt--;
+                if (this->diverge_cnt == 0)
+                    this->flag_observer_locked = 1;
+            }
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->ato_pll.elec_angle_pu, &this->phasor);
+            sin_t = this->phasor.dat[control_math<CtlScalar>::phasor_sin];
+            cos_t = this->phasor.dat[control_math<CtlScalar>::phasor_cos];
+            ctrl_gt pll_err = -(this->psi_r_est.dat[0] * sin_t) + (this->psi_r_est.dat[1] * cos_t);
+            if (this->psi_r_mag > this->flux_min_limit)
+            {
+                pll_err = (CtlScalar(pll_err) / this->psi_r_mag);
+            }
+            else
+            {
+                pll_err = CtlScalar(0.0);
+            }
+            this->ato_pll.step((pll_err * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373))));
+            ctrl_gt cross_flux_i = (this->psi_r_est.dat[0] * i_beta) - (this->psi_r_est.dat[1] * i_alpha);
+            ctrl_gt w_slip_pu = CtlScalar(0.0);
+            ctrl_gt i_sq_flux = CtlScalar(0.0);
+            if ((this->psi_r_mag > this->flux_min_limit) && (this->psi_r_cm_mag > this->flux_min_limit))
+            {
+                i_sq_flux = (CtlScalar(cross_flux_i) / this->psi_r_mag);
+                w_slip_pu = (this->sf_slip_const * (CtlScalar(i_sq_flux) / this->psi_r_cm_mag));
+            }
+            ctrl_gt w_mech_pu = this->ato_pll.elec_speed_pu - w_slip_pu;
+            this->slip_speed_pu = w_slip_pu;
+            this->torque_est = (this->sf_torque_const * (this->psi_r_cm_mag * i_sq_flux));
+            this->pos_out.elec_position = this->ato_pll.elec_angle_pu;
+            this->sync_spd_out.speed = this->ato_pll.elec_speed_pu;
+            this->spd_out.speed = w_mech_pu;
+            this->rotor_pos_out.elec_position =
+                CtlScalar(CtlScalar(this->rotor_pos_out.elec_position + (w_mech_pu * this->sf_mech_w_to_angle)) -
+                          ((int32_t)(this->rotor_pos_out.elec_position + (w_mech_pu * this->sf_mech_w_to_angle))));
+        }
+
+        /**
+         * @brief Compatibility wrapper using the observer's own field angle.
+         * @details Suitable after sensorless handover and for callers that do not use
+         * a separate I/F acquisition frame.
+         * @param[in] v_alpha Stationary alpha-axis voltage in p.u.
+         * @param[in] v_beta Stationary beta-axis voltage in p.u.
+         * @param[in] i_alpha Stationary alpha-axis current in p.u.
+         * @param[in] i_beta Stationary beta-axis current in p.u.
+         */
+        void step(ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_alpha, ctrl_gt i_beta)
+        {
+            this->step_with_field_angle(v_alpha, v_beta, i_alpha, i_beta, this->pos_out.elec_position);
+        }
+
+        /**
+         * @brief Core initialization function using the explicit scale factors.
+         * @param[in] init Pointer to the raw initialization structure.
+         */
+        void init(const ctl_im_fo_init_t* init)
+        {
+            this->sf_cm_k1 = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_cm_k1))));
+            this->sf_cm_k2 = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_cm_k2))));
+            this->sf_rs = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_rs))));
+            this->sf_lm_over_lr = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_lm_over_lr))));
+            this->sf_sigma_ls = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_sigma_ls))));
+            this->sf_lr_over_lm = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_lr_over_lm))));
+            this->sf_v_int = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_v_int))));
+            this->sf_vm_leak = CtlScalar(0.0);
+            this->sf_slip_const = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_slip_const))));
+            this->sf_torque_const = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_torque_const))));
+            this->sf_mech_w_to_angle = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_mech_w_to_angle))));
+            parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+            parameter_gt u_limit = (init->u_comp_limit_pu > 1e-4f) ? init->u_comp_limit_pu : 0.5f;
+            this->pi_comp[0].init(init->kp_comp_pu, init->ki_comp_pu, (parameter_gt)(0.0), fs_safe);
+            this->pi_comp[0].set_limit((ctrl_gt)(CtlScalar(u_limit)), (ctrl_gt)(CtlScalar(-u_limit)));
+            this->pi_comp[0].set_int_limit((ctrl_gt)(CtlScalar(u_limit)), (ctrl_gt)(CtlScalar(-u_limit)));
+            this->pi_comp[1].init(init->kp_comp_pu, init->ki_comp_pu, (parameter_gt)(0.0), fs_safe);
+            this->pi_comp[1].set_limit((ctrl_gt)(CtlScalar(u_limit)), (ctrl_gt)(CtlScalar(-u_limit)));
+            this->pi_comp[1].set_int_limit((ctrl_gt)(CtlScalar(u_limit)), (ctrl_gt)(CtlScalar(-u_limit)));
+            this->ato_pll.init(init->ato_bw_hz, 1.0f, init->omega_base, fs_safe, 2.0f, -2.0f);
+            this->flux_min_limit = ((ctrl_gt)(CtlScalar((init->flux_min_pu > 1e-6f) ? init->flux_min_pu : 0.001f)));
+            this->flux_max_limit =
+                ((ctrl_gt)(CtlScalar((init->flux_max_pu > init->flux_min_pu) ? init->flux_max_pu : 1.5f)));
+            this->diverge_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+            if (this->diverge_limit < 1)
+                this->diverge_limit = 1;
+            this->flag_enable_compensation = 1;
+            this->clear();
+            this->disable();
+        }
+
+        /**
+         * @brief Advanced initialization function utilizing the IM Consultant models.
+         * @details Automatically calculates all scale factors and tunes the Gopinath
+         * crossover PI compensator based on the target observer bandwidth.
+         * @param[in] motor Pointer to the IM physical model consultant.
+         * @param[in] pu Pointer to the Per-Unit base model consultant.
+         * @param[in] fs Controller execution frequency (Hz).
+         * @param[in] comp_bw_hz Crossover frequency between Current/Voltage models (Hz).
+         * @param[in] ato_bw_hz Target tracking bandwidth for the ATO/PLL (Hz).
+         * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
+         */
+        void init_consultant(const ctl_consultant_im_t* motor,
+            const ctl_consultant_pu_im_t* pu,
+            parameter_gt fs,
+            parameter_gt comp_bw_hz,
+            parameter_gt ato_bw_hz,
+            parameter_gt fault_time_ms)
+        {
+            ctl_im_fo_init_t bare_init;
+            parameter_gt Ts = 1.0f / fs;
+            bare_init.fs = fs;
+            bare_init.ato_bw_hz = ato_bw_hz;
+            bare_init.fault_time_ms = fault_time_ms;
+            bare_init.omega_base = pu->W_base;
+            bare_init.sf_mech_w_to_angle =
+                pu->W_base * Ts / (CtlScalar(6.283185307179586476925286766559) * CtlScalar(motor->pole_pairs));
+            bare_init.sf_rs = motor->Rs / pu->Z_s_base;
+            bare_init.sf_lm_over_lr = motor->Lm / motor->Lr;
+            bare_init.sf_lr_over_lm = motor->Lr / motor->Lm;
+            bare_init.sf_sigma_ls = motor->sigma_Ls / pu->L_s_base;
+            parameter_gt tau_r = motor->tau_r;
+            bare_init.sf_cm_k1 = tau_r / (tau_r + Ts);
+            parameter_gt lm_pu = motor->Lm / pu->L_s_base;
+            bare_init.sf_cm_k2 = (lm_pu * Ts) / (tau_r + Ts);
+            bare_init.sf_v_int = pu->W_base * Ts;
+            bare_init.sf_slip_const = lm_pu / (tau_r * pu->W_base);
+            bare_init.sf_torque_const = motor->Lm / motor->Lr;
+            parameter_gt w_comp = CtlScalar(6.283185307179586476925286766559) * comp_bw_hz;
+            bare_init.kp_comp_pu = 2.0f * w_comp / pu->W_base;
+            bare_init.ki_comp_pu = w_comp * w_comp / pu->W_base;
+            bare_init.u_comp_limit_pu = 0.5f;
+            bare_init.flux_min_pu = (lm_pu * 0.02f > 1e-4f) ? lm_pu * 0.02f : 1e-4f;
+            bare_init.flux_max_pu = 1.5f;
+            this->init(&bare_init);
+        }
+
+        /**
+         * @brief Retunes the composite current/voltage-model correction bandwidth.
+         * @details Preserves the PI integrator states for bumpless gain scheduling.
+         * Use a higher bandwidth while a known I/F frame initializes the observer and
+         * a much lower bandwidth after handover so the voltage model owns direction.
+         * @param[in] comp_bw_hz Compensation bandwidth in Hz.
+         * @param[in] omega_base Base angular frequency in rad/s.
+         * @param[in] fs Control update rate in Hz.
+         */
+        void set_compensation_bw(parameter_gt comp_bw_hz, parameter_gt omega_base, parameter_gt fs)
+        {
+            parameter_gt w_base = (omega_base > 1e-6f) ? omega_base : 1.0f;
+            parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+            parameter_gt w_comp = CtlScalar(6.283185307179586476925286766559) * comp_bw_hz;
+            parameter_gt kp = 2.0f * w_comp / w_base;
+            parameter_gt ki_per_sample = (w_comp * w_comp / w_base) / fs_safe;
+            int axis;
+            for (axis = 0; axis < 2; ++axis)
+            {
+                this->pi_comp[axis].kp = CtlScalar(kp);
+                this->pi_comp[axis].ki = CtlScalar(ki_per_sample);
+                this->pi_comp[axis].kd = CtlScalar(0.0);
+            }
+        }
+
+        /**
+         * @brief Sets the voltage-model leaky-integrator cutoff; zero restores pure integration.
+         * @param[in] cutoff_hz Cutoff frequency in Hz.
+         * @param[in] fs Control update rate in Hz.
+         */
+        void set_voltage_model_leak(parameter_gt cutoff_hz, parameter_gt fs)
+        {
+            parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+            parameter_gt cutoff = (cutoff_hz > 0.0f) ? cutoff_hz : 0.0f;
+            this->sf_vm_leak =
+                ((ctrl_gt)(CtlScalar(1.0f - CtlScalar(std::exp(CtlScalar(
+                                                -CtlScalar(6.283185307179586476925286766559) * cutoff / fs_safe))))));
+        }
+    };
+
+    using state = ctl_im_fo_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

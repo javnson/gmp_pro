@@ -2,13 +2,14 @@
 /**
  * @file dac_channel.hpp
  * @brief Provides a module for processing and scaling a single DAC channel.
- * @details C++17 floating-point control API derived from ctl/component/interface/dac_channel.h.
+ * @details C++17 control API derived from ctl/component/interface/dac_channel.h.
  */
 // Implementation: ctl/component/interface/src/ctl_component_interface.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a module for processing and scaling a single DAC channel.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dac_channel
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
     using dac_gt = typename control_math<CtlScalar>::dac_gt;   ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct dac_channel
     /**
      * @brief Data structure for a single DAC channel.
      */
-    typedef struct _tag_dac_channel_t
+    struct dac_channel_t
     {
         /**
          * @brief INPUT: The target value to be output by the DAC, in control format (p.u. or IQ).
@@ -56,105 +56,92 @@ template <typename CtlScalar = float> struct dac_channel
          * @brief OUTPUT: The final calculated raw integer value to be sent to the DAC hardware.
          */
         dac_gt value;
-    } dac_channel_t;
 
-    /**
-     * @brief Sets the input value for the DAC channel.
-     * @param[in,out] dac Pointer to the DAC channel object.
-     * @param[in] raw_input The new raw input value in control format.
-     */
-    static inline void ctl_set_dac_channel_input(dac_channel_t* dac, ctrl_gt raw_input)
-    {
-        dac->raw = raw_input;
-    }
+        /**
+         * @brief Sets the input value for the DAC channel.
+         * @param[in] raw_input The new raw input value in control format.
+         */
+        void set_input(ctrl_gt raw_input)
+        {
+            this->raw = raw_input;
+        }
 
-    /**
-     * @brief Executes one step of the DAC conversion.
-     * @details This function takes the raw input, applies gain and bias, and calculates
-     * the final integer value for the DAC peripheral.
-     * @param[in,out] dac Pointer to the DAC channel object.
-     * @return The final calculated raw integer value for the DAC.
-     */
-    static inline dac_gt ctl_step_dac_channel(dac_channel_t* dac)
-    {
-        ctrl_gt temp_val =
-            control_math<CtlScalar>::scalar_add((control_math<CtlScalar>::scalar_mul((dac->raw), (dac->gain))),
-                (dac->bias));
-        dac->value = (dac_gt)(temp_val * (CtlScalar)((1 << dac->resolution) - 1));
-        return dac->value;
-    }
+        /**
+         * @brief Executes one step of the DAC conversion.
+         * @details This function takes the raw input, applies gain and bias, and calculates
+         * the final integer value for the DAC peripheral.
+         * @return The final calculated raw integer value for the DAC.
+         */
+        dac_gt step()
+        {
+            ctrl_gt temp_val = ((this->raw * this->gain) + this->bias);
+            this->value = (dac_gt)(temp_val * (CtlScalar)((1 << this->resolution) - 1));
+            return this->value;
+        }
 
-    /**
-     * @brief Gets the last calculated raw output value for the DAC.
-     * @param[in] dac Pointer to the DAC channel object.
-     * @return The raw integer value ready for the DAC hardware.
-     */
-    static inline dac_gt ctl_get_dac_channel_value(dac_channel_t* dac)
-    {
-        return dac->value;
-    }
+        /**
+         * @brief Gets the last calculated raw output value for the DAC.
+         * @return The raw integer value ready for the DAC hardware.
+         */
+        dac_gt get_value()
+        {
+            return this->value;
+        }
 
-    /**
-     * @brief Sets the gain for the DAC channel.
-     * @param[in,out] dac Pointer to the DAC channel object.
-     * @param[in] gain The new gain value.
-     */
-    static inline void ctl_set_dac_channel_gain(dac_channel_t* dac, ctrl_gt gain)
-    {
-        dac->gain = gain;
-    }
+        /**
+         * @brief Sets the gain for the DAC channel.
+         * @param[in] gain_arg The new gain value.
+         */
+        void set_gain(ctrl_gt gain_arg)
+        {
+            this->gain = gain_arg;
+        }
 
-    /**
-     * @brief Gets the current gain of the DAC channel.
-     * @param[in] dac Pointer to the DAC channel object.
-     * @return The current gain value.
-     */
-    static inline ctrl_gt ctl_get_dac_channel_gain(dac_channel_t* dac)
-    {
-        return dac->gain;
-    }
+        /**
+         * @brief Gets the current gain of the DAC channel.
+         * @return The current gain value.
+         */
+        ctrl_gt get_gain()
+        {
+            return this->gain;
+        }
 
-    /**
-     * @brief Sets the bias for the DAC channel.
-     * @param[in,out] dac Pointer to the DAC channel object.
-     * @param[in] bias The new bias value.
-     */
-    static inline void ctl_set_dac_channel_bias(dac_channel_t* dac, ctrl_gt bias)
-    {
-        dac->bias = bias;
-    }
+        /**
+         * @brief Sets the bias for the DAC channel.
+         * @param[in] bias_arg The new bias value.
+         */
+        void set_bias(ctrl_gt bias_arg)
+        {
+            this->bias = bias_arg;
+        }
 
-    /**
-     * @brief Gets the current bias of the DAC channel.
-     * @param[in] dac Pointer to the DAC channel object.
-     * @return The current bias value.
-     */
-    static inline ctrl_gt ctl_get_dac_channel_bias(dac_channel_t* dac)
-    {
-        return dac->bias;
-    }
+        /**
+         * @brief Gets the current bias of the DAC channel.
+         * @return The current bias value.
+         */
+        ctrl_gt get_bias()
+        {
+            return this->bias;
+        }
 
-    /**
-     * @brief Initialize the DAC channel.
-     * @param[out] dac DAC channel instance.
-     * @param[in] gain Gain applied to the control input before adding the DAC bias.
-     * @param[in] bias Offset added after gain scaling in DAC full-scale p.u.
-     * @param[in] resolution Converter resolution in bits.
-     * @param[in] iqn Number of fractional bits for a fixed-point target.
-     */
-    static inline void ctl_init_dac_channel(dac_channel_t* dac,
-        ctrl_gt gain,
-        ctrl_gt bias,
-        fast_gt resolution,
-        fast_gt iqn)
-    {
-        assert(dac != NULL);
-        dac->raw = ((ctrl_gt)((CtlScalar)(0.0)));
-        dac->resolution = resolution;
-        dac->iqn = iqn;
-        dac->gain = gain;
-        dac->bias = bias;
-        dac->value = 0;
-    }
+        /**
+         * @brief Initialize the DAC channel.
+         * @param[in] gain_arg Gain applied to the control input before adding the DAC bias.
+         * @param[in] bias_arg Offset added after gain scaling in DAC full-scale p.u.
+         * @param[in] resolution_arg Converter resolution in bits.
+         * @param[in] iqn_arg Number of fractional bits for a fixed-point target.
+         */
+        void init(ctrl_gt gain_arg, ctrl_gt bias_arg, fast_gt resolution_arg, fast_gt iqn_arg)
+        {
+            this->raw = CtlScalar(0.0);
+            this->resolution = resolution_arg;
+            this->iqn = iqn_arg;
+            this->gain = gain_arg;
+            this->bias = bias_arg;
+            this->value = {};
+        }
+    };
+
+    using state = dac_channel_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

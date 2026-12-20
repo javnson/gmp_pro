@@ -2,13 +2,14 @@
 /**
  * @file biquad_filter.hpp
  * @brief Provides a library of common discrete filters, focusing on Biquad implementations.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/discrete/biquad_filter.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/discrete/biquad_filter.h.
  */
 // Implementation: ctl/component/intrinsic/discrete/src/ctl_discrete_biquad_filter.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a library of common discrete filters, focusing on Biquad implementations.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct biquad_filter
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -43,7 +43,7 @@ template <typename CtlScalar = float> struct biquad_filter
      * y(n) = b_0x(n) + b_1x(n-1) + b_2x(n-2) - a_1y(n-1) - a_2y(n-2)
      * @f]
      */
-    typedef struct _tag_biquad_filter_t
+    struct ctl_biquad_filter_t
     {
         /**
          * @brief X.
@@ -65,373 +65,344 @@ template <typename CtlScalar = float> struct biquad_filter
          * @brief Output.
          */
         ctrl_gt out;
-    } ctl_biquad_filter_t;
+
+        /**
+         * @brief Executes one step of the 2nd-order IIR filter.
+         * @param[in] input The current input sample, x[n].
+         * @return ctrl_gt The calculated output sample, y[n].
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            this->out = (this->b[0] * input) + (this->b[1] * this->x[0]) + (this->b[2] * this->x[1]) -
+                        (this->a[0] * this->y[0]) - (this->a[1] * this->y[1]);
+            this->x[1] = this->x[0];
+            this->x[0] = input;
+            this->y[1] = this->y[0];
+            this->y[0] = this->out;
+            return this->out;
+        }
+
+        /**
+         * @brief Clears all internal states of the 2nd-order IIR filter.
+         */
+        void clear()
+        {
+            this->out = {};
+            this->x[0] = {};
+            this->x[1] = {};
+            this->y[0] = {};
+            this->y[1] = {};
+        }
+
+        /**
+         * @brief Gets the last calculated output from the IIR filter.
+         * @return ctrl_gt The last output value.
+         */
+        ctrl_gt get_output()
+        {
+            return this->out;
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a Low-Pass Filter (LPF).
+         * @details
+         * Characteristics: Passes frequencies below the cutoff frequency `fc` and attenuates
+         * frequencies above it.
+         * S-Domain Transfer Function:
+         * @f[ H(s) = \frac{\omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
+         * Implementation Steps:
+         * 1. Calculate the normalized angular frequency `omega`.
+         * 2. Calculate intermediate variables `alpha` and `cos_w0`.
+         * 3. Calculate the denominator coefficient `a0_inv` for normalization.
+         * 4. Calculate the final `a` and `b` coefficients for the difference equation.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Cutoff frequency (Hz).
+         * @param[in] Q Quality factor. Controls the resonance peak at the cutoff frequency. A value of 0.707 gives a Butterworth response.
+         */
+        void init_lpf(parameter_gt fs, parameter_gt fc, parameter_gt Q)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt a0_inv = 1.0f / (1.0f + alpha);
+            this->b[0] = ((ctrl_gt)(CtlScalar((1.0f - cos_w0) / 2.0f * a0_inv)));
+            this->b[1] = ((ctrl_gt)(CtlScalar((1.0f - cos_w0) * a0_inv)));
+            this->b[2] = this->b[0];
+            this->a[0] = CtlScalar(-2.0f * cos_w0 * a0_inv);
+            this->a[1] = ((ctrl_gt)(CtlScalar((1.0f - alpha) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a High-Pass Filter (HPF).
+         * @details
+         * S-Domain Transfer Function:
+         * @f[ H(s) = \frac{s^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Cutoff frequency (Hz).
+         * @param[in] Q Quality factor.
+         */
+        void init_hpf(parameter_gt fs, parameter_gt fc, parameter_gt Q)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt a0_inv = 1.0f / (1.0f + alpha);
+            this->b[0] = ((ctrl_gt)(CtlScalar((1.0f + cos_w0) / 2.0f * a0_inv)));
+            this->b[1] = ((ctrl_gt)(CtlScalar(-(1.0f + cos_w0) * a0_inv)));
+            this->b[2] = this->b[0];
+            this->a[0] = CtlScalar(-2.0f * cos_w0 * a0_inv);
+            this->a[1] = ((ctrl_gt)(CtlScalar((1.0f - alpha) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a Band-Pass Filter (BPF).
+         * @details
+         * S-Domain Transfer Function:
+         * @f[ H(s) = \frac{\frac{\omega_0}{Q} s}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Center frequency (Hz).
+         * @param[in] Q Quality factor. Higher Q means a narrower bandwidth.
+         */
+        void init_bpf(parameter_gt fs, parameter_gt fc, parameter_gt Q)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt a0_inv = 1.0f / (1.0f + alpha);
+            this->b[0] = CtlScalar(alpha * a0_inv);
+            this->b[1] = CtlScalar(0.0);
+            this->b[2] = CtlScalar(-alpha * a0_inv);
+            this->a[0] = CtlScalar(-2.0f * cos_w0 * a0_inv);
+            this->a[1] = ((ctrl_gt)(CtlScalar((1.0f - alpha) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a Notch Filter.
+         * @details
+         * S-Domain Transfer Function:
+         * @f[ H(s) = \frac{s^2 + omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Center frequency to notch out (Hz).
+         * @param[in] Q Quality factor. Higher Q means a narrower notch.
+         */
+        void init_notch(parameter_gt fs, parameter_gt fc, parameter_gt Q)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt a0_inv = 1.0f / (1.0f + alpha);
+            this->b[0] = CtlScalar(1.0f * a0_inv);
+            this->b[1] = CtlScalar(-2.0f * cos_w0 * a0_inv);
+            this->b[2] = CtlScalar(1.0f * a0_inv);
+            this->a[0] = this->b[1];
+            this->a[1] = ((ctrl_gt)(CtlScalar((1.0f - alpha) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a Peaking EQ Filter.
+         * @details
+         * Peaking EQ is the most common type of equalization (EQ) used to enhance or attenuate
+         * a frequency band centered around a certain central frequency, with a frequency response curve
+         * that is bell shaped or peak shaped.
+         * S-Domain Transfer Function:
+         * @f[ H(s) = \frac{s^2 + \frac{A}{Q}s + \omega_0^2}{s^2 + \frac{1}{AQ}s + \omega_0^2} @f]
+         * where @f[ A = 10^{gain_db} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Center frequency (Hz).
+         * @param[in] Q Quality factor.
+         * @param[in] gain_db The desired gain or cut in decibels (dB). Positive for boost, negative for cut.
+         */
+        void init_peaking_eq(parameter_gt fs, parameter_gt fc, parameter_gt Q, parameter_gt gain_db)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt V0 = CtlScalar(std::pow(CtlScalar(10.0f), CtlScalar(gain_db / 40.0f)));
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt a0_inv = 1.0f / (1.0f + alpha / V0);
+            this->b[0] = ((ctrl_gt)(CtlScalar((1.0f + alpha * V0) * a0_inv)));
+            this->b[1] = CtlScalar(-2.0f * cos_w0 * a0_inv);
+            this->b[2] = ((ctrl_gt)(CtlScalar((1.0f - alpha * V0) * a0_inv)));
+            this->a[0] = CtlScalar(-2.0f * cos_w0 * a0_inv);
+            this->a[1] = ((ctrl_gt)(CtlScalar((1.0f - alpha / V0) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a Low-Shelf Filter.
+         * @details
+         * The Low Self filter is used to enhance or attenuate all frequencies below the specified
+         * "inflection point frequency", and its frequency response curve is like a shelf.
+         * S-Domain Transfer Function:
+         * @f[ H(s) = A \cdot \frac{s^2 + \frac{\omega_0}{\sqrt{A}}s + \omega_0^2}{s^2 + \sqrt{A}\omega_0 s + \omega_0^2} @f]
+         * where @f[ A = 10^{gain_db} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Corner frequency (Hz).
+         * @param[in] Q Quality factor (shelf slope).
+         * @param[in] gain_db The desired gain or cut for the low frequencies in dB.
+         */
+        void init_lowshelf(parameter_gt fs, parameter_gt fc, parameter_gt Q, parameter_gt gain_db)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt V0 = CtlScalar(std::pow(CtlScalar(10.0f), CtlScalar(gain_db / 40.0f)));
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt beta = 2.0f * CtlScalar(std::sqrt(CtlScalar(V0))) * alpha;
+            parameter_gt a0_inv = 1.0f / ((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 + beta);
+            this->b[0] = ((ctrl_gt)(CtlScalar(V0 * ((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 + beta) * a0_inv)));
+            this->b[1] = ((ctrl_gt)(CtlScalar(2.0f * V0 * ((V0 - 1.0f) - (V0 + 1.0f) * cos_w0) * a0_inv)));
+            this->b[2] = ((ctrl_gt)(CtlScalar(V0 * ((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
+            this->a[0] = ((ctrl_gt)(CtlScalar(-2.0f * ((V0 - 1.0f) + (V0 + 1.0f) * cos_w0) * a0_inv)));
+            this->a[1] = ((ctrl_gt)(CtlScalar(((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Initializes the biquad filter as a High-Shelf Filter.
+         * @details
+         * The High Self filter is the opposite of the Low Self filter, as it is used to enhance or attenuate
+         * all frequencies above a specified "inflection point frequency".
+         * S-Domain Transfer Function:
+         * @f[ H(s) = A \cdot \frac{s^2 + \frac{\sqrt{A}}{Q}\omega_0 s + \omega_0^2}{s^2 + \frac{1}{\sqrt{A}Q}\omega_0 s + \omega_0^2} @f]
+         * where @f[ A = 10^{gain_db} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Corner frequency (Hz).
+         * @param[in] Q Quality factor (shelf slope).
+         * @param[in] gain_db The desired gain or cut for the high frequencies in dB.
+         */
+        void init_highshelf(parameter_gt fs, parameter_gt fc, parameter_gt Q, parameter_gt gain_db)
+        {
+            assert(fs > 0.0f);
+            assert(Q > 0.0f);
+            parameter_gt V0 = CtlScalar(std::pow(CtlScalar(10.0f), CtlScalar(gain_db / 40.0f)));
+            parameter_gt omega = CtlScalar(6.283185307179586476925286766559) * fc / fs;
+            parameter_gt cos_w0 = CtlScalar(std::cos(CtlScalar(omega)));
+            parameter_gt alpha = CtlScalar(std::sin(CtlScalar(omega))) / (2.0f * Q);
+            parameter_gt beta = 2.0f * CtlScalar(std::sqrt(CtlScalar(V0))) * alpha;
+            parameter_gt a0_inv = 1.0f / ((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 + beta);
+            this->b[0] = ((ctrl_gt)(CtlScalar(V0 * ((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 + beta) * a0_inv)));
+            this->b[1] = ((ctrl_gt)(CtlScalar(-2.0f * V0 * ((V0 - 1.0f) + (V0 + 1.0f) * cos_w0) * a0_inv)));
+            this->b[2] = ((ctrl_gt)(CtlScalar(V0 * ((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
+            this->a[0] = ((ctrl_gt)(CtlScalar(2.0f * ((V0 - 1.0f) - (V0 + 1.0f) * cos_w0) * a0_inv)));
+            this->a[1] = ((ctrl_gt)(CtlScalar(((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
+            this->clear();
+        }
+
+        /**
+         * @brief Calculates the phase lag of the biquad filter at a specific frequency.
+         * @details
+         *
+         * This function evaluates the filter's complex frequency response H(e^(jwT)) at
+         * the given frequency `f`.
+         * Key Steps:
+         * 1. Calculate the normalized angular frequency: wT = 2*pi*f / fs.
+         * 2. Evaluate the complex numerator N(w) = b0 + b1*e^(-jwT) + b2*e^(-j2wT).
+         * 3. Evaluate the complex denominator D(w) = 1 + a1*e^(-jwT) + a2*e^(-j2wT).
+         * 4. Calculate the phase of the numerator and denominator using atan2.
+         * 5. The total phase is phase(N) - phase(D).
+         * 6. The phase lag is the negative of the total phase.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the phase lag (Hz).
+         * @return parameter_gt The phase lag in radians. A positive value indicates lag.
+         */
+        parameter_gt get_phase_lag(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w)));
+            parameter_gt sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2.0f * w)));
+            parameter_gt sin_2w = CtlScalar(std::sin(CtlScalar(2.0f * w)));
+            parameter_gt num_real = this->b[0] + this->b[1] * cos_w + this->b[2] * cos_2w;
+            parameter_gt num_imag = -this->b[1] * sin_w - this->b[2] * sin_2w;
+            parameter_gt den_real = 1.0f + this->a[0] * cos_w + this->a[1] * cos_2w;
+            parameter_gt den_imag = -this->a[0] * sin_w - this->a[1] * sin_2w;
+            parameter_gt phase_num = CtlScalar(std::atan2(CtlScalar(num_imag), CtlScalar(num_real)));
+            parameter_gt phase_den = CtlScalar(std::atan2(CtlScalar(den_imag), CtlScalar(den_real)));
+            parameter_gt total_phase = phase_num - phase_den;
+            return -total_phase;
+        }
+
+        /**
+         * @brief Calculates the linear gain (magnitude) of the biquad filter at a specific frequency.
+         * @details
+         * This function evaluates the filter's magnitude response |H(e^(jwT))| at the
+         * given frequency `f`. To convert the result to decibels (dB), use the formula:
+         * Gain_dB = 20 * log10(linear_gain).
+         * Key Steps:
+         * 1. Calculate the normalized angular frequency: wT = 2*pi*f / fs.
+         * 2. Evaluate the complex numerator N(w) and denominator D(w).
+         * 3. Calculate the magnitude of the numerator: |N(w)| = sqrt(real(N)^2 + imag(N)^2).
+         * 4. Calculate the magnitude of the denominator: |D(w)| = sqrt(real(D)^2 + imag(D)^2).
+         * 5. The total gain is |N(w)| / |D(w)|.
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] f The frequency at which to calculate the gain (Hz).
+         * @return parameter_gt The linear gain (magnitude).
+         */
+        parameter_gt get_gain(parameter_gt fs, parameter_gt f)
+        {
+            parameter_gt w = 2.0f * CtlScalar(3.141592653589793238462643383279) * f / fs;
+            parameter_gt cos_w = CtlScalar(std::cos(CtlScalar(w)));
+            parameter_gt sin_w = CtlScalar(std::sin(CtlScalar(w)));
+            parameter_gt cos_2w = CtlScalar(std::cos(CtlScalar(2.0f * w)));
+            parameter_gt sin_2w = CtlScalar(std::sin(CtlScalar(2.0f * w)));
+            parameter_gt num_real = this->b[0] + this->b[1] * cos_w + this->b[2] * cos_2w;
+            parameter_gt num_imag = -this->b[1] * sin_w - this->b[2] * sin_2w;
+            parameter_gt den_real = 1.0f + this->a[0] * cos_w + this->a[1] * cos_2w;
+            parameter_gt den_imag = -this->a[0] * sin_w - this->a[1] * sin_2w;
+            parameter_gt mag_num = CtlScalar(std::sqrt(CtlScalar(num_real * num_real + num_imag * num_imag)));
+            parameter_gt mag_den = CtlScalar(std::sqrt(CtlScalar(den_real * den_real + den_imag * den_imag)));
+            if (mag_den < 1e-9f)
+            {
+                return 0.0f;
+            }
+            return mag_num / mag_den;
+        }
+
+        /**
+         * @brief Initializes the biquad filter as an All-Pass Filter.
+         * @details
+         * S-Domain Transfer Function:
+         * @f[ H(s) = \frac{s^2 - \frac{\omega_0}{Q}s + \omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] fc Center frequency where phase shift is -180 degrees (Hz).
+         * @param[in] Q Quality factor. Controls how quickly the phase changes around fc.
+         */
+        void init_allpass(parameter_gt fs, parameter_gt fc, parameter_gt Q)
+        {
+            this->init_notch(fs, fc, Q);
+            this->b[0] = this->a[1];
+            this->b[1] = this->a[0];
+            this->b[2] = CtlScalar(1.0);
+        }
+    };
 
     /**
      * @brief Alias for ctl_biquad_filter_t for backward compatibility.
      */
     typedef ctl_biquad_filter_t ctl_filter_IIR2_t;
 
-    /**
-     * @brief Executes one step of the 2nd-order IIR filter.
-     * @param[in,out] obj Pointer to the biquad filter instance.
-     * @param[in] input The current input sample, x[n].
-     * @return ctrl_gt The calculated output sample, y[n].
-     */
-    static inline ctrl_gt ctl_step_biquad_filter(ctl_biquad_filter_t* obj, ctrl_gt input)
-    {
-        obj->out = control_math<CtlScalar>::scalar_mul((obj->b[0]), (input)) +
-                   control_math<CtlScalar>::scalar_mul((obj->b[1]), (obj->x[0])) +
-                   control_math<CtlScalar>::scalar_mul((obj->b[2]), (obj->x[1])) -
-                   control_math<CtlScalar>::scalar_mul((obj->a[0]), (obj->y[0])) -
-                   control_math<CtlScalar>::scalar_mul((obj->a[1]), (obj->y[1]));
-        obj->x[1] = obj->x[0];
-        obj->x[0] = input;
-        obj->y[1] = obj->y[0];
-        obj->y[0] = obj->out;
-        return obj->out;
-    }
-
-    /**
-     * @brief Clears all internal states of the 2nd-order IIR filter.
-     * @param[out] obj Pointer to the biquad filter instance.
-     */
-    static inline void ctl_clear_biquad_filter(ctl_biquad_filter_t* obj)
-    {
-        obj->out = 0;
-        obj->x[0] = 0;
-        obj->x[1] = 0;
-        obj->y[0] = 0;
-        obj->y[1] = 0;
-    }
-
-    /**
-     * @brief Gets the last calculated output from the IIR filter.
-     * @param[in] obj Pointer to the biquad filter instance.
-     * @return ctrl_gt The last output value.
-     */
-    static inline ctrl_gt ctl_get_biquad_filter_output(ctl_biquad_filter_t* obj)
-    {
-        return obj->out;
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a Low-Pass Filter (LPF).
-     * @details
-     * Characteristics: Passes frequencies below the cutoff frequency `fc` and attenuates
-     * frequencies above it.
-     * S-Domain Transfer Function:
-     * @f[ H(s) = \frac{\omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
-     * Implementation Steps:
-     * 1. Calculate the normalized angular frequency `omega`.
-     * 2. Calculate intermediate variables `alpha` and `cos_w0`.
-     * 3. Calculate the denominator coefficient `a0_inv` for normalization.
-     * 4. Calculate the final `a` and `b` coefficients for the difference equation.
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Cutoff frequency (Hz).
-     * @param[in] Q Quality factor. Controls the resonance peak at the cutoff frequency. A value of 0.707 gives a Butterworth response.
-     */
-    static inline void ctl_init_biquad_lpf(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt fc, parameter_gt Q)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt a0_inv = 1.0f / (1.0f + alpha);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)((1.0f - cos_w0) / 2.0f * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)((1.0f - cos_w0) * a0_inv)));
-        obj->b[2] = obj->b[0];
-        obj->a[0] = ((ctrl_gt)((CtlScalar)(-2.0f * cos_w0 * a0_inv)));
-        obj->a[1] = ((ctrl_gt)((CtlScalar)((1.0f - alpha) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a High-Pass Filter (HPF).
-     * @details
-     * S-Domain Transfer Function:
-     * @f[ H(s) = \frac{s^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Cutoff frequency (Hz).
-     * @param[in] Q Quality factor.
-     */
-    static inline void ctl_init_biquad_hpf(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt fc, parameter_gt Q)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt a0_inv = 1.0f / (1.0f + alpha);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)((1.0f + cos_w0) / 2.0f * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)(-(1.0f + cos_w0) * a0_inv)));
-        obj->b[2] = obj->b[0];
-        obj->a[0] = ((ctrl_gt)((CtlScalar)(-2.0f * cos_w0 * a0_inv)));
-        obj->a[1] = ((ctrl_gt)((CtlScalar)((1.0f - alpha) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a Band-Pass Filter (BPF).
-     * @details
-     * S-Domain Transfer Function:
-     * @f[ H(s) = \frac{\frac{\omega_0}{Q} s}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Center frequency (Hz).
-     * @param[in] Q Quality factor. Higher Q means a narrower bandwidth.
-     */
-    static inline void ctl_init_biquad_bpf(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt fc, parameter_gt Q)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt a0_inv = 1.0f / (1.0f + alpha);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)(alpha * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)(0.0)));
-        obj->b[2] = ((ctrl_gt)((CtlScalar)(-alpha * a0_inv)));
-        obj->a[0] = ((ctrl_gt)((CtlScalar)(-2.0f * cos_w0 * a0_inv)));
-        obj->a[1] = ((ctrl_gt)((CtlScalar)((1.0f - alpha) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a Notch Filter.
-     * @details
-     * S-Domain Transfer Function:
-     * @f[ H(s) = \frac{s^2 + omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Center frequency to notch out (Hz).
-     * @param[in] Q Quality factor. Higher Q means a narrower notch.
-     */
-    static inline void ctl_init_biquad_notch(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt fc, parameter_gt Q)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt a0_inv = 1.0f / (1.0f + alpha);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)(1.0f * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)(-2.0f * cos_w0 * a0_inv)));
-        obj->b[2] = ((ctrl_gt)((CtlScalar)(1.0f * a0_inv)));
-        obj->a[0] = obj->b[1];
-        obj->a[1] = ((ctrl_gt)((CtlScalar)((1.0f - alpha) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a Peaking EQ Filter.
-     * @details
-     * Peaking EQ is the most common type of equalization (EQ) used to enhance or attenuate
-     * a frequency band centered around a certain central frequency, with a frequency response curve
-     * that is bell shaped or peak shaped.
-     * S-Domain Transfer Function:
-     * @f[ H(s) = \frac{s^2 + \frac{A}{Q}s + \omega_0^2}{s^2 + \frac{1}{AQ}s + \omega_0^2} @f]
-     * where @f[ A = 10^{gain_db} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Center frequency (Hz).
-     * @param[in] Q Quality factor.
-     * @param[in] gain_db The desired gain or cut in decibels (dB). Positive for boost, negative for cut.
-     */
-    static inline void ctl_init_biquad_peaking_eq(ctl_biquad_filter_t* obj,
-        parameter_gt fs,
-        parameter_gt fc,
-        parameter_gt Q,
-        parameter_gt gain_db)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt V0 = ((parameter_gt)std::pow((CtlScalar)(10.0f), (CtlScalar)(gain_db / 40.0f)));
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt a0_inv = 1.0f / (1.0f + alpha / V0);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)((1.0f + alpha * V0) * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)(-2.0f * cos_w0 * a0_inv)));
-        obj->b[2] = ((ctrl_gt)((CtlScalar)((1.0f - alpha * V0) * a0_inv)));
-        obj->a[0] = ((ctrl_gt)((CtlScalar)(-2.0f * cos_w0 * a0_inv)));
-        obj->a[1] = ((ctrl_gt)((CtlScalar)((1.0f - alpha / V0) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a Low-Shelf Filter.
-     * @details
-     * The Low Self filter is used to enhance or attenuate all frequencies below the specified
-     * "inflection point frequency", and its frequency response curve is like a shelf.
-     * S-Domain Transfer Function:
-     * @f[ H(s) = A \cdot \frac{s^2 + \frac{\omega_0}{\sqrt{A}}s + \omega_0^2}{s^2 + \sqrt{A}\omega_0 s + \omega_0^2} @f]
-     * where @f[ A = 10^{gain_db} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Corner frequency (Hz).
-     * @param[in] Q Quality factor (shelf slope).
-     * @param[in] gain_db The desired gain or cut for the low frequencies in dB.
-     */
-    static inline void ctl_init_biquad_lowshelf(ctl_biquad_filter_t* obj,
-        parameter_gt fs,
-        parameter_gt fc,
-        parameter_gt Q,
-        parameter_gt gain_db)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt V0 = ((parameter_gt)std::pow((CtlScalar)(10.0f), (CtlScalar)(gain_db / 40.0f)));
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt beta = 2.0f * ((parameter_gt)std::sqrt((CtlScalar)(V0))) * alpha;
-        parameter_gt a0_inv = 1.0f / ((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 + beta);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)(V0 * ((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 + beta) * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)(2.0f * V0 * ((V0 - 1.0f) - (V0 + 1.0f) * cos_w0) * a0_inv)));
-        obj->b[2] = ((ctrl_gt)((CtlScalar)(V0 * ((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
-        obj->a[0] = ((ctrl_gt)((CtlScalar)(-2.0f * ((V0 - 1.0f) + (V0 + 1.0f) * cos_w0) * a0_inv)));
-        obj->a[1] = ((ctrl_gt)((CtlScalar)(((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Initializes the biquad filter as a High-Shelf Filter.
-     * @details
-     * The High Self filter is the opposite of the Low Self filter, as it is used to enhance or attenuate
-     * all frequencies above a specified "inflection point frequency".
-     * S-Domain Transfer Function:
-     * @f[ H(s) = A \cdot \frac{s^2 + \frac{\sqrt{A}}{Q}\omega_0 s + \omega_0^2}{s^2 + \frac{1}{\sqrt{A}Q}\omega_0 s + \omega_0^2} @f]
-     * where @f[ A = 10^{gain_db} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Corner frequency (Hz).
-     * @param[in] Q Quality factor (shelf slope).
-     * @param[in] gain_db The desired gain or cut for the high frequencies in dB.
-     */
-    static inline void ctl_init_biquad_highshelf(ctl_biquad_filter_t* obj,
-        parameter_gt fs,
-        parameter_gt fc,
-        parameter_gt Q,
-        parameter_gt gain_db)
-    {
-        assert(fs > 0.0f);
-        assert(Q > 0.0f);
-        parameter_gt V0 = ((parameter_gt)std::pow((CtlScalar)(10.0f), (CtlScalar)(gain_db / 40.0f)));
-        parameter_gt omega = ((parameter_gt)(6.283185307179586476925286766559)) * fc / fs;
-        parameter_gt cos_w0 = ((parameter_gt)std::cos((CtlScalar)(omega)));
-        parameter_gt alpha = ((parameter_gt)std::sin((CtlScalar)(omega))) / (2.0f * Q);
-        parameter_gt beta = 2.0f * ((parameter_gt)std::sqrt((CtlScalar)(V0))) * alpha;
-        parameter_gt a0_inv = 1.0f / ((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 + beta);
-        obj->b[0] = ((ctrl_gt)((CtlScalar)(V0 * ((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 + beta) * a0_inv)));
-        obj->b[1] = ((ctrl_gt)((CtlScalar)(-2.0f * V0 * ((V0 - 1.0f) + (V0 + 1.0f) * cos_w0) * a0_inv)));
-        obj->b[2] = ((ctrl_gt)((CtlScalar)(V0 * ((V0 + 1.0f) + (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
-        obj->a[0] = ((ctrl_gt)((CtlScalar)(2.0f * ((V0 - 1.0f) - (V0 + 1.0f) * cos_w0) * a0_inv)));
-        obj->a[1] = ((ctrl_gt)((CtlScalar)(((V0 + 1.0f) - (V0 - 1.0f) * cos_w0 - beta) * a0_inv)));
-        ctl_clear_biquad_filter(obj);
-    }
-
-    /**
-     * @brief Calculates the phase lag of the biquad filter at a specific frequency.
-     * @details
-     *
-     * This function evaluates the filter's complex frequency response H(e^(jwT)) at
-     * the given frequency `f`.
-     * Key Steps:
-     * 1. Calculate the normalized angular frequency: wT = 2*pi*f / fs.
-     * 2. Evaluate the complex numerator N(w) = b0 + b1*e^(-jwT) + b2*e^(-j2wT).
-     * 3. Evaluate the complex denominator D(w) = 1 + a1*e^(-jwT) + a2*e^(-j2wT).
-     * 4. Calculate the phase of the numerator and denominator using atan2.
-     * 5. The total phase is phase(N) - phase(D).
-     * 6. The phase lag is the negative of the total phase.
-     * @param[in] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the phase lag (Hz).
-     * @return parameter_gt The phase lag in radians. A positive value indicates lag.
-     */
-    static inline parameter_gt ctl_get_biquad_phase_lag(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w)));
-        parameter_gt sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2.0f * w)));
-        parameter_gt sin_2w = ((parameter_gt)std::sin((CtlScalar)(2.0f * w)));
-        parameter_gt num_real = obj->b[0] + obj->b[1] * cos_w + obj->b[2] * cos_2w;
-        parameter_gt num_imag = -obj->b[1] * sin_w - obj->b[2] * sin_2w;
-        parameter_gt den_real = 1.0f + obj->a[0] * cos_w + obj->a[1] * cos_2w;
-        parameter_gt den_imag = -obj->a[0] * sin_w - obj->a[1] * sin_2w;
-        parameter_gt phase_num = ((parameter_gt)std::atan2((CtlScalar)(num_imag), (CtlScalar)(num_real)));
-        parameter_gt phase_den = ((parameter_gt)std::atan2((CtlScalar)(den_imag), (CtlScalar)(den_real)));
-        parameter_gt total_phase = phase_num - phase_den;
-        return -total_phase;
-    }
-
-    /**
-     * @brief Calculates the linear gain (magnitude) of the biquad filter at a specific frequency.
-     * @details
-     * This function evaluates the filter's magnitude response |H(e^(jwT))| at the
-     * given frequency `f`. To convert the result to decibels (dB), use the formula:
-     * Gain_dB = 20 * log10(linear_gain).
-     * Key Steps:
-     * 1. Calculate the normalized angular frequency: wT = 2*pi*f / fs.
-     * 2. Evaluate the complex numerator N(w) and denominator D(w).
-     * 3. Calculate the magnitude of the numerator: |N(w)| = sqrt(real(N)^2 + imag(N)^2).
-     * 4. Calculate the magnitude of the denominator: |D(w)| = sqrt(real(D)^2 + imag(D)^2).
-     * 5. The total gain is |N(w)| / |D(w)|.
-     * @param[in] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] f The frequency at which to calculate the gain (Hz).
-     * @return parameter_gt The linear gain (magnitude).
-     */
-    static inline parameter_gt ctl_get_biquad_gain(ctl_biquad_filter_t* obj, parameter_gt fs, parameter_gt f)
-    {
-        parameter_gt w = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * f / fs;
-        parameter_gt cos_w = ((parameter_gt)std::cos((CtlScalar)(w)));
-        parameter_gt sin_w = ((parameter_gt)std::sin((CtlScalar)(w)));
-        parameter_gt cos_2w = ((parameter_gt)std::cos((CtlScalar)(2.0f * w)));
-        parameter_gt sin_2w = ((parameter_gt)std::sin((CtlScalar)(2.0f * w)));
-        parameter_gt num_real = obj->b[0] + obj->b[1] * cos_w + obj->b[2] * cos_2w;
-        parameter_gt num_imag = -obj->b[1] * sin_w - obj->b[2] * sin_2w;
-        parameter_gt den_real = 1.0f + obj->a[0] * cos_w + obj->a[1] * cos_2w;
-        parameter_gt den_imag = -obj->a[0] * sin_w - obj->a[1] * sin_2w;
-        parameter_gt mag_num = ((parameter_gt)std::sqrt((CtlScalar)(num_real * num_real + num_imag * num_imag)));
-        parameter_gt mag_den = ((parameter_gt)std::sqrt((CtlScalar)(den_real * den_real + den_imag * den_imag)));
-        if (mag_den < 1e-9f)
-        {
-            return 0.0f;
-        }
-        return mag_num / mag_den;
-    }
-
-    /**
-     * @brief Initializes the biquad filter as an All-Pass Filter.
-     * @details
-     * S-Domain Transfer Function:
-     * @f[ H(s) = \frac{s^2 - \frac{\omega_0}{Q}s + \omega_0^2}{s^2 + \frac{\omega_0}{Q}s + \omega_0^2} @f]
-     *
-     * @param[out] obj Pointer to the biquad filter instance.
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] fc Center frequency where phase shift is -180 degrees (Hz).
-     * @param[in] Q Quality factor. Controls how quickly the phase changes around fc.
-     */
-    static inline void ctl_init_biquad_allpass(ctl_biquad_filter_t* obj,
-        parameter_gt fs,
-        parameter_gt fc,
-        parameter_gt Q)
-    {
-        ctl_init_biquad_notch(obj, fs, fc, Q);
-        obj->b[0] = obj->a[1];
-        obj->b[1] = obj->a[0];
-        obj->b[2] = ((ctrl_gt)((CtlScalar)(1.0)));
-    }
+    using state = ctl_biquad_filter_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

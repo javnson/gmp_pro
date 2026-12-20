@@ -2,7 +2,7 @@
 /**
  * @file adc_channel.hpp
  * @brief Convert ADC counts on one, two or three channels and estimate input bias.
- * @details C++17 floating-point control API derived from ctl/component/interface/adc_channel.h.
+ * @details C++17 control API derived from ctl/component/interface/adc_channel.h.
  */
 // Implementation: ctl/component/interface/src/ctl_component_interface.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/interface/interface_base.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/biquad_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Convert ADC counts on one, two or three channels and estimate input bias.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct adc_channel
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                               ///< Selected control and coefficient type.
     using adc_gt = typename control_math<CtlScalar>::adc_gt;     ///< Shared type from control_math.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift; ///< Shared type from interface_base.
@@ -39,7 +39,7 @@ template <typename CtlScalar = float> struct adc_channel
     /**
      * @brief Data structure for a single ADC channel.
      */
-    typedef struct _tag_adc_channel_t
+    struct adc_channel_t
     {
         /**
          * @brief OUTPUT: The ADC data output interface.
@@ -65,62 +65,74 @@ template <typename CtlScalar = float> struct adc_channel
          * @brief The gain of the ADC data. Negative gain is permitted.
          */
         ctrl_gt gain;
-    } adc_channel_t;
 
-    /**
-     * @brief Processes the raw ADC input and computes the final scaled value.
-     * @param[in,out] adc Pointer to the ADC channel object.
-     * @param[in] raw Unsigned converter code in ADC counts.
-     * @return Gain times the difference between the normalized code and input bias.
-     */
-    static inline ctrl_gt ctl_step_adc_channel(adc_channel_t* adc, adc_gt raw)
-    {
-        adc->raw = raw;
-        ctrl_gt raw_data = (ctrl_gt)adc->raw / (1 << adc->resolution);
-        ctrl_gt raw_without_bias = raw_data - adc->bias;
-        adc->control_port.value = control_math<CtlScalar>::scalar_mul((raw_without_bias), (adc->gain));
-        return adc->control_port.value;
-    }
+        /**
+         * @brief Processes the raw ADC input and computes the final scaled value.
+         * @param[in] raw_arg Unsigned converter code in ADC counts.
+         * @return Gain times the difference between the normalized code and input bias.
+         */
+        ctrl_gt step(adc_gt raw_arg)
+        {
+            this->raw = raw_arg;
+            ctrl_gt raw_data = CtlScalar(this->raw) / (1 << this->resolution);
+            ctrl_gt raw_without_bias = raw_data - this->bias;
+            this->control_port.value = (raw_without_bias * this->gain);
+            return this->control_port.value;
+        }
 
-    /**
-     * @brief Gets the most recently calculated ADC value.
-     * @param[in] adc Pointer to the ADC channel object.
-     * @return Most recent calibrated sample retained by the control port.
-     */
-    static inline ctrl_gt ctl_get_adc_data(adc_channel_t* adc)
-    {
-        return adc->control_port.value;
-    }
+        /**
+         * @brief Gets the most recently calculated ADC value.
+         * @return Most recent calibrated sample retained by the control port.
+         */
+        ctrl_gt get_adc_data()
+        {
+            return this->control_port.value;
+        }
 
-    /**
-     * @brief Sets the bias for the ADC channel.
-     * @param[in,out] adc Pointer to the ADC channel object.
-     * @param[in] bias Zero-input ADC offset as a fraction of full scale.
-     */
-    static inline void ctl_set_adc_channel_bias(adc_channel_t* adc, ctrl_gt bias)
-    {
-        adc->bias = bias;
-    }
+        /**
+         * @brief Sets the bias for the ADC channel.
+         * @param[in] bias_arg Zero-input ADC offset as a fraction of full scale.
+         */
+        void set_bias(ctrl_gt bias_arg)
+        {
+            this->bias = bias_arg;
+        }
 
-    /**
-     * @brief Gets the current bias of the ADC channel.
-     * @param[in] adc Pointer to the ADC channel object.
-     * @return The current bias value.
-     */
-    static inline ctrl_gt ctl_get_adc_channel_bias(adc_channel_t* adc)
-    {
-        return adc->bias;
-    }
+        /**
+         * @brief Gets the current bias of the ADC channel.
+         * @return The current bias value.
+         */
+        ctrl_gt get_bias()
+        {
+            return this->bias;
+        }
 
-    /**
-     * @brief Gets a pointer to the control port interface of the ADC channel.
-     * @param[in] adc Pointer to the ADC channel object.
-     * @return Pointer to the `adc_ift` control port.
-     */
-    static inline adc_ift* ctl_get_adc_channel_ctrl_port(adc_channel_t* adc)
-    {
-        return &adc->control_port;
-    }
+        /**
+         * @brief Gets a pointer to the control port interface of the ADC channel.
+         * @return Pointer to the `adc_ift` control port.
+         */
+        adc_ift* get_ctrl_port()
+        {
+            return &this->control_port;
+        }
+
+        /**
+         * @brief Initialize the ADC channel.
+         * @param[in] gain_arg Gain applied after removing the normalized input bias.
+         * @param[in] bias_arg Zero-input ADC code divided by 2 raised to the converter resolution.
+         * @param[in] resolution_arg Converter resolution in bits.
+         * @param[in] iqn_arg Number of fractional bits for a fixed-point target.
+         */
+        void init(ctrl_gt gain_arg, ctrl_gt bias_arg, fast_gt resolution_arg, fast_gt iqn_arg)
+        {
+            this->raw = {};
+            this->bias = bias_arg;
+            this->gain = gain_arg;
+            this->iqn = iqn_arg;
+            this->resolution = resolution_arg;
+            this->control_port.value = {};
+        }
+    };
 
     /**
      * @brief Data structure for a dual ADC channel peripheral interface.
@@ -130,7 +142,7 @@ template <typename CtlScalar = float> struct adc_channel
      * \text{value}[i] = \text{gain}[i] \cdot (\text{raw}_{\text{scaled}}[i] - \text{bias}[i])
      * @f$
      */
-    typedef struct _tag_adc_dual_channel_t
+    struct adc_dual_channel_t
     {
         /**
          * @brief OUTPUT: The dual ADC data output interface.
@@ -156,7 +168,8 @@ template <typename CtlScalar = float> struct adc_channel
          * @brief The gain of the ADC data for each channel.
          */
         ctrl_gt gain[2];
-    } adc_dual_channel_t, dual_adc_channel_t;
+    };
+    using dual_adc_channel_t = adc_dual_channel_t; ///< Alternate name for the same state.
 
     /**
      * @brief Processes the raw inputs for both ADC channels.
@@ -173,10 +186,9 @@ template <typename CtlScalar = float> struct adc_channel
         adc_obj->raw[1] = raw2;
         for (i = 0; i < 2; ++i)
         {
-            raw_data = (ctrl_gt)adc_obj->raw[i] / (1 << adc_obj->resolution);
+            raw_data = CtlScalar(adc_obj->raw[i]) / (1 << adc_obj->resolution);
             raw_without_bias = raw_data - adc_obj->bias[i];
-            adc_obj->control_port.value.dat[i] =
-                control_math<CtlScalar>::scalar_mul((raw_without_bias), (adc_obj->gain[i]));
+            adc_obj->control_port.value.dat[i] = (raw_without_bias * adc_obj->gain[i]);
         }
     }
 
@@ -229,7 +241,7 @@ template <typename CtlScalar = float> struct adc_channel
      */
     static inline ctrl_gt ctl_get_dual_adc_channel_comm(dual_adc_channel_t* adc)
     {
-        return ((CtlScalar)((CtlScalar)(adc->control_port.value.dat[0] + adc->control_port.value.dat[1]) / 2.0));
+        return CtlScalar(CtlScalar(adc->control_port.value.dat[0] + adc->control_port.value.dat[1]) / 2.0);
     }
 
     /**
@@ -260,7 +272,7 @@ template <typename CtlScalar = float> struct adc_channel
      * \text{value}[i] = \text{gain}[i] \cdot (\text{raw}_{\text{scaled}}[i] - \text{bias}[i])
      * @f$
      */
-    typedef struct _tag_tri_adc_channel_t
+    struct tri_adc_channel_t
     {
         /**
          * @brief OUTPUT: The triple ADC data output interface.
@@ -286,80 +298,95 @@ template <typename CtlScalar = float> struct adc_channel
          * @brief The gain of the ADC data for each channel.
          */
         ctrl_gt gain[3];
-    } tri_adc_channel_t;
 
-    /**
-     * @brief Processes the raw inputs for all three ADC channels.
-     * @param[in,out] adc_obj Pointer to the triple ADC channel object.
-     * @param[in] raw1 The raw ADC value for channel 1.
-     * @param[in] raw2 The raw ADC value for channel 2.
-     * @param[in] raw3 The raw ADC value for channel 3.
-     */
-    static inline void ctl_step_adc_tri_channel(tri_adc_channel_t* adc_obj, adc_gt raw1, adc_gt raw2, adc_gt raw3)
-    {
-        ctrl_gt raw_data;
-        ctrl_gt raw_without_bias;
-        int i;
-        adc_obj->raw[0] = raw1;
-        adc_obj->raw[1] = raw2;
-        adc_obj->raw[2] = raw3;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Processes the raw inputs for all three ADC channels.
+         * @param[in] raw1 The raw ADC value for channel 1.
+         * @param[in] raw2 The raw ADC value for channel 2.
+         * @param[in] raw3 The raw ADC value for channel 3.
+         */
+        void step_adc_tri_channel(adc_gt raw1, adc_gt raw2, adc_gt raw3)
         {
-            raw_data = (ctrl_gt)adc_obj->raw[i] / (1 << adc_obj->resolution);
-            raw_without_bias = raw_data - adc_obj->bias[i];
-            adc_obj->control_port.value.dat[i] =
-                control_math<CtlScalar>::scalar_mul((raw_without_bias), (adc_obj->gain[i]));
+            ctrl_gt raw_data;
+            ctrl_gt raw_without_bias;
+            int i;
+            this->raw[0] = raw1;
+            this->raw[1] = raw2;
+            this->raw[2] = raw3;
+            for (i = 0; i < 3; ++i)
+            {
+                raw_data = CtlScalar(this->raw[i]) / (1 << this->resolution);
+                raw_without_bias = raw_data - this->bias[i];
+                this->control_port.value.dat[i] = (raw_without_bias * this->gain[i]);
+            }
         }
-    }
 
-    /**
-     * @brief Gets the processed data from all three channels as a 3D vector.
-     * @param[in] adc Pointer to the triple ADC channel object.
-     * @param[out] vec Pointer to a `ctl_vector3_t` to store the result.
-     */
-    static inline void ctl_get_tri_adc_channel_via_vector3(tri_adc_channel_t* adc, ctl_vector3_t* vec)
-    {
-        vec->dat[0] = adc->control_port.value.dat[0];
-        vec->dat[1] = adc->control_port.value.dat[1];
-        vec->dat[2] = adc->control_port.value.dat[2];
-    }
+        /**
+         * @brief Gets the processed data from all three channels as a 3D vector.
+         * @param[out] vec Pointer to a `ctl_vector3_t` to store the result.
+         */
+        void get_via_vector3(ctl_vector3_t* vec)
+        {
+            vec->dat[0] = this->control_port.value.dat[0];
+            vec->dat[1] = this->control_port.value.dat[1];
+            vec->dat[2] = this->control_port.value.dat[2];
+        }
 
-    /**
-     * @brief Sets the bias for a specific channel in the triple ADC object.
-     * @param[in,out] adc Pointer to the triple ADC channel object.
-     * @param[in] index The channel index (0, 1, or 2).
-     * @param[in] bias Zero-input ADC offset as a fraction of full scale.
-     */
-    static inline void ctl_set_tri_adc_channel_bias(tri_adc_channel_t* adc, fast_gt index, ctrl_gt bias)
-    {
-        adc->bias[index] = bias;
-    }
+        /**
+         * @brief Sets the bias for a specific channel in the triple ADC object.
+         * @param[in] index The channel index (0, 1, or 2).
+         * @param[in] bias_arg Zero-input ADC offset as a fraction of full scale.
+         */
+        void set_bias(fast_gt index, ctrl_gt bias_arg)
+        {
+            this->bias[index] = bias_arg;
+        }
 
-    /**
-     * @brief Gets the bias of a specific channel.
-     * @param[in] adc Pointer to the triple ADC channel object.
-     * @param[in] index The channel index (0, 1, or 2).
-     * @return Zero-input offset in full-scale p.u. for the selected channel.
-     */
-    static inline ctrl_gt ctl_get_tri_adc_bias(tri_adc_channel_t* adc, fast_gt index)
-    {
-        return adc->bias[index];
-    }
+        /**
+         * @brief Gets the bias of a specific channel.
+         * @param[in] index The channel index (0, 1, or 2).
+         * @return Zero-input offset in full-scale p.u. for the selected channel.
+         */
+        ctrl_gt get_tri_adc_bias(fast_gt index)
+        {
+            return this->bias[index];
+        }
 
-    /**
-     * @brief Gets a pointer to the control port interface of the triple ADC channel.
-     * @param[in] adc Pointer to the triple ADC channel object.
-     * @return Pointer to the `tri_adc_ift` control port.
-     */
-    static inline tri_adc_ift* ctl_get_tri_adc_channel_ctrl_port(tri_adc_channel_t* adc)
-    {
-        return &adc->control_port;
-    }
+        /**
+         * @brief Gets a pointer to the control port interface of the triple ADC channel.
+         * @return Pointer to the `tri_adc_ift` control port.
+         */
+        tri_adc_ift* get_ctrl_port()
+        {
+            return &this->control_port;
+        }
+
+        /**
+         * @brief Configure three ADC inputs with common gain, bias and resolution.
+         * @param[in] gain_arg Gain applied after removing the normalized input bias.
+         * @param[in] bias_arg Zero-input ADC code divided by 2 raised to the converter resolution.
+         * @param[in] resolution_arg Converter resolution in bits.
+         * @param[in] iqn_arg Number of fractional bits for a fixed-point target.
+         */
+        void init(ctrl_gt gain_arg, ctrl_gt bias_arg, fast_gt resolution_arg, fast_gt iqn_arg)
+        {
+            int i = 0;
+            for (i = 0; i < 3; ++i)
+            {
+                this->raw[i] = {};
+                this->bias[i] = bias_arg;
+                this->gain[i] = gain_arg;
+                this->control_port.value.dat[i] = {};
+            }
+            this->resolution = resolution_arg;
+            this->iqn = iqn_arg;
+        }
+    };
 
     /**
      * @brief Data structure for the ADC bias calibrator.
      */
-    typedef struct _tag_adc_bias_calibrator_t
+    struct adc_bias_calibrator_t
     {
         /**
          * @brief INPUT: Raw ADC data fed into the calibrator.
@@ -385,101 +412,104 @@ template <typename CtlScalar = float> struct adc_channel
          * @brief Flag indicating that the calibration result is valid.
          */
         fast_gt output_valid;
-    } adc_bias_calibrator_t;
 
-    /**
-     * @brief Checks if the ADC calibration period is complete.
-     * @param[in] obj Pointer to the ADC bias calibrator object.
-     * @return 1 if complete, 0 otherwise.
-     */
-    static inline fast_gt ctl_is_adc_calibrator_cmpt(adc_bias_calibrator_t* obj)
-    {
-        return (obj->filter_tick > obj->filter_period) ? 1 : 0;
-    }
-
-    /**
-     * @brief Checks if the ADC calibrator is currently enabled.
-     * @param[in] obj Pointer to the ADC bias calibrator object.
-     * @return 1 if enabled, 0 if disabled.
-     */
-    static inline fast_gt ctl_is_adc_calibrator_enabled(adc_bias_calibrator_t* obj)
-    {
-        return obj->enable_filter;
-    }
-
-    /**
-     * @brief Checks if the calibration result is valid.
-     * @param[in] obj Pointer to the ADC bias calibrator object.
-     * @return 1 if the result is valid, 0 otherwise.
-     */
-    static inline fast_gt ctl_is_adc_calibrator_result_valid(adc_bias_calibrator_t* obj)
-    {
-        return obj->output_valid;
-    }
-
-    /**
-     * @brief Resets the calibrator to prepare for a new calibration sequence.
-     * @param[in,out] obj Pointer to the ADC bias calibrator object.
-     */
-    static inline void ctl_clear_adc_calibrator(adc_bias_calibrator_t* obj)
-    {
-        obj->filter_tick = 0;
-        obj->raw = 0;
-        obj->output_valid = 0;
-        obj->enable_filter = 0;
-    }
-
-    /**
-     * @brief Executes one step of the calibration process. This should be called periodically (e.g., in an ISR).
-     * @param[in,out] obj Pointer to the ADC bias calibrator object.
-     * @param[in] adc_value Zero-signal sample in ADC full-scale p.u. supplied once per filter tick.
-     */
-    static inline void ctl_step_adc_calibrator(adc_bias_calibrator_t* obj, ctrl_gt adc_value)
-    {
-        obj->raw = adc_value;
-        if (obj->enable_filter)
+        /**
+         * @brief Checks if the ADC calibration period is complete.
+         * @return 1 if complete, 0 otherwise.
+         */
+        fast_gt is_adc_calibrator_cmpt()
         {
-            biquad_filter<CtlScalar>::ctl_step_biquad_filter(&obj->filter, adc_value);
-            obj->filter_tick += 1;
-            if (ctl_is_adc_calibrator_cmpt(obj))
+            return (this->filter_tick > this->filter_period) ? 1 : 0;
+        }
+
+        /**
+         * @brief Checks if the ADC calibrator is currently enabled.
+         * @return 1 if enabled, 0 if disabled.
+         */
+        fast_gt is_adc_calibrator_enabled()
+        {
+            return this->enable_filter;
+        }
+
+        /**
+         * @brief Checks if the calibration result is valid.
+         * @return 1 if the result is valid, 0 otherwise.
+         */
+        fast_gt is_adc_calibrator_result_valid()
+        {
+            return this->output_valid;
+        }
+
+        /**
+         * @brief Resets the calibrator to prepare for a new calibration sequence.
+         */
+        void clear_adc_calibrator()
+        {
+            this->filter_tick = {};
+            this->raw = {};
+            this->output_valid = {};
+            this->enable_filter = {};
+        }
+
+        /**
+         * @brief Executes one step of the calibration process. This should be called periodically (e.g., in an ISR).
+         * @param[in] adc_value Zero-signal sample in ADC full-scale p.u. supplied once per filter tick.
+         */
+        void step_adc_calibrator(ctrl_gt adc_value)
+        {
+            this->raw = adc_value;
+            if (this->enable_filter)
             {
-                obj->enable_filter = 0;
-                obj->output_valid = 1;
+                this->filter.step(adc_value);
+                this->filter_tick += 1;
+                if (this->is_adc_calibrator_cmpt())
+                {
+                    this->enable_filter = {};
+                    this->output_valid = 1;
+                }
             }
         }
-    }
 
-    /**
-     * @brief Gets the calculated ADC bias result from the filter.
-     * @param[in] obj Pointer to the ADC bias calibrator object.
-     * @return The calculated average bias value.
-     */
-    static inline ctrl_gt ctl_get_adc_calibrator_result(adc_bias_calibrator_t* obj)
-    {
-        return biquad_filter<CtlScalar>::ctl_get_biquad_filter_output(&obj->filter);
-    }
+        /**
+         * @brief Gets the calculated ADC bias result from the filter.
+         * @return The calculated average bias value.
+         */
+        ctrl_gt get_adc_calibrator_result()
+        {
+            return this->filter.get_output();
+        }
 
-    /**
-     * @brief Initialize the ADC channel.
-     * @param[out] adc_obj ADC channel instance.
-     * @param[in] gain Gain applied after removing the normalized input bias.
-     * @param[in] bias Zero-input ADC code divided by 2 raised to the converter resolution.
-     * @param[in] resolution Converter resolution in bits.
-     * @param[in] iqn Number of fractional bits for a fixed-point target.
-     */
-    static inline void ctl_init_adc_channel(adc_channel_t* adc_obj,
-        ctrl_gt gain,
-        ctrl_gt bias,
-        fast_gt resolution,
-        fast_gt iqn)
-    {
-        adc_obj->raw = 0;
-        adc_obj->bias = bias;
-        adc_obj->gain = gain;
-        adc_obj->iqn = iqn;
-        adc_obj->resolution = resolution;
-        adc_obj->control_port.value = 0;
-    }
+        /**
+         * @brief Prepare the low-pass bias estimator in the disabled state.
+         * @param[in] fc Cutoff in Hz. The settling counter uses max(1000, floor(10 * fc)) samples.
+         * @param[in] Q Dimensionless quality factor.
+         * @param[in] fs Positive calibration sampling frequency in Hz.
+         */
+        void init_adc_calibrator(parameter_gt fc, parameter_gt Q, parameter_gt fs)
+        {
+            uint32_t total_period = (uint32_t)(10 * fc);
+            this->filter.init_lpf(fs, fc, Q);
+            if (total_period > 1000)
+                this->filter_period = total_period;
+            else
+                this->filter_period = 1000;
+            this->filter_tick = {};
+            this->raw = {};
+            this->output_valid = {};
+            this->enable_filter = {};
+        }
+
+        /**
+         * @brief Enables the ADC bias calibration process.
+         */
+        void enable_adc_calibrator()
+        {
+            this->filter.clear();
+            this->filter_tick = {};
+            this->output_valid = {};
+            this->enable_filter = 1;
+        }
+    };
 
     /**
      * @brief Compatibility spelling for ctl_init_dual_adc_channel.
@@ -498,10 +528,10 @@ template <typename CtlScalar = float> struct adc_channel
         int i = 0;
         for (i = 0; i < 2; ++i)
         {
-            adc->raw[i] = 0;
+            adc->raw[i] = {};
             adc->bias[i] = bias;
             adc->gain[i] = gain;
-            adc->control_port.value.dat[i] = 0;
+            adc->control_port.value.dat[i] = {};
         }
         adc->resolution = resolution;
         adc->iqn = iqn;
@@ -524,66 +554,6 @@ template <typename CtlScalar = float> struct adc_channel
         ctl_init_adc_dual_channel(adc, gain, bias, resolution, iqn);
     }
 
-    /**
-     * @brief Configure three ADC inputs with common gain, bias and resolution.
-     * @param[out] adc Tri ADC channel instance.
-     * @param[in] gain Gain applied after removing the normalized input bias.
-     * @param[in] bias Zero-input ADC code divided by 2 raised to the converter resolution.
-     * @param[in] resolution Converter resolution in bits.
-     * @param[in] iqn Number of fractional bits for a fixed-point target.
-     */
-    static inline void ctl_init_tri_adc_channel(tri_adc_channel_t* adc,
-        ctrl_gt gain,
-        ctrl_gt bias,
-        fast_gt resolution,
-        fast_gt iqn)
-    {
-        int i = 0;
-        for (i = 0; i < 3; ++i)
-        {
-            adc->raw[i] = 0;
-            adc->bias[i] = bias;
-            adc->gain[i] = gain;
-            adc->control_port.value.dat[i] = 0;
-        }
-        adc->resolution = resolution;
-        adc->iqn = iqn;
-    }
-
-    /**
-     * @brief Prepare the low-pass bias estimator in the disabled state.
-     * @param[out] obj ADC bias calibrator instance.
-     * @param[in] fc Cutoff in Hz. The settling counter uses max(1000, floor(10 * fc)) samples.
-     * @param[in] Q Dimensionless quality factor.
-     * @param[in] fs Positive calibration sampling frequency in Hz.
-     */
-    static inline void ctl_init_adc_calibrator(adc_bias_calibrator_t* obj,
-        parameter_gt fc,
-        parameter_gt Q,
-        parameter_gt fs)
-    {
-        uint32_t total_period = (uint32_t)(10 * fc);
-        biquad_filter<CtlScalar>::ctl_init_biquad_lpf(&obj->filter, fs, fc, Q);
-        if (total_period > 1000)
-            obj->filter_period = total_period;
-        else
-            obj->filter_period = 1000;
-        obj->filter_tick = 0;
-        obj->raw = 0;
-        obj->output_valid = 0;
-        obj->enable_filter = 0;
-    }
-
-    /**
-     * @brief Enables the ADC bias calibration process.
-     * @param[in,out] obj Pointer to the ADC bias calibrator object.
-     */
-    static inline void ctl_enable_adc_calibrator(adc_bias_calibrator_t* obj)
-    {
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&obj->filter);
-        obj->filter_tick = 0;
-        obj->output_valid = 0;
-        obj->enable_filter = 1;
-    }
+    using state = adc_bias_calibrator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

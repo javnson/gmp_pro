@@ -2,7 +2,7 @@
 /**
  * @file sinv_ref_gen.hpp
  * @brief Single-Phase Inverter Current Reference Generator.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/sinv/sinv_ref_gen.h.
+ * @details C++17 control API derived from ctl/component/digital_power/sinv/sinv_ref_gen.h.
  */
 // Implementation: ctl/component/digital_power/sinv/src/ctl_sinv_ref_gen.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/slope_limiter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Single-Phase Inverter Current Reference Generator.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sinv_ref_gen
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_slope_limiter_t =
         typename slope_limiter<CtlScalar>::ctl_slope_limiter_t;            ///< Shared type from slope_limiter.
@@ -34,7 +34,7 @@ template <typename CtlScalar = float> struct sinv_ref_gen
     /**
      * @brief Data structure for the Single-Phase Reference Generator.
      */
-    typedef struct _tag_sinv_ref_gen_t
+    struct ctl_sinv_ref_gen_t
     {
         /**
          * @brief Instantaneous AC current reference i(t) to be fed to the QPR/Current loop.
@@ -72,140 +72,119 @@ template <typename CtlScalar = float> struct sinv_ref_gen
          * @brief Flag indicating the requested power exceeded hardware current limits.
          */
         fast_gt flag_over_current;
-    } ctl_sinv_ref_gen_t;
 
-    /**
-     * @brief Clears the internal states and resets slope limiters of the generator.
-     * @param[in,out] gen Pointer to the generator instance.
-     */
-    static inline void ctl_clear_sinv_ref_gen(ctl_sinv_ref_gen_t* gen)
-    {
-        gen->i_ref_inst = ((ctrl_gt)((CtlScalar)(0.0)));
-        gen->i_p_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        gen->i_q_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        gen->flag_over_current = 0;
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&gen->p_slope_lim);
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&gen->q_slope_lim);
-    }
-
-    /**
-     * @brief Base Step Function: Generates current ref based on Active (P) & Reactive (Q) Power.
-     *
-     * @param[in,out] gen Pointer to the generator instance.
-     * @param[in] _p_ref Target active power command (before slope limiting).
-     * @param[in] _q_ref Target reactive power command (before slope limiting).
-     * @param[in] v_mag Instantaneous grid voltage magnitude (from PLL).
-     * @param[in] phasor Pointer to the synchronized grid phasor [sin(theta), cos(theta)] (from PLL).
-     * @return Instantaneous AC current reference in p.u.
-     */
-    static inline ctrl_gt ctl_step_sinv_ref_gen_pq(ctl_sinv_ref_gen_t* gen,
-        ctrl_gt _p_ref,
-        ctrl_gt _q_ref,
-        ctrl_gt v_mag,
-        const ctl_vector2_t* phasor)
-    {
-        ctrl_gt v_safe = (v_mag > gen->v_mag_min) ? v_mag : gen->v_mag_min;
-        ctrl_gt p_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&gen->p_slope_lim, _p_ref);
-        ctrl_gt q_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&gen->q_slope_lim, _q_ref);
-        ctrl_gt two_over_v = control_math<CtlScalar>::scalar_div((((ctrl_gt)((CtlScalar)(2.0)))), (v_safe));
-        ctrl_gt ip = control_math<CtlScalar>::scalar_mul((p_ref), (two_over_v));
-        ctrl_gt iq = control_math<CtlScalar>::scalar_mul((q_ref), (two_over_v));
-        ctrl_gt i_sq =
-            control_math<CtlScalar>::scalar_mul((ip), (ip)) + control_math<CtlScalar>::scalar_mul((iq), (iq));
-        if (i_sq > gen->i_max_sq)
+        /**
+         * @brief Clears the internal states and resets slope limiters of the generator.
+         */
+        void clear()
         {
-            gen->flag_over_current = 1;
-            ctrl_gt scale = control_math<CtlScalar>::scalar_div((gen->i_max), (std::sqrt((i_sq))));
-            ip = control_math<CtlScalar>::scalar_mul((ip), (scale));
-            iq = control_math<CtlScalar>::scalar_mul((iq), (scale));
+            this->i_ref_inst = CtlScalar(0.0);
+            this->i_p_mag = CtlScalar(0.0);
+            this->i_q_mag = CtlScalar(0.0);
+            this->flag_over_current = {};
+            this->p_slope_lim.clear();
+            this->q_slope_lim.clear();
         }
-        else
+
+        /**
+         * @brief Base Step Function: Generates current ref based on Active (P) & Reactive (Q) Power.
+         *
+         * @param[in] _p_ref Target active power command (before slope limiting).
+         * @param[in] _q_ref Target reactive power command (before slope limiting).
+         * @param[in] v_mag Instantaneous grid voltage magnitude (from PLL).
+         * @param[in] phasor Pointer to the synchronized grid phasor [sin(theta), cos(theta)] (from PLL).
+         * @return Instantaneous AC current reference in p.u.
+         */
+        ctrl_gt step_pq(ctrl_gt _p_ref, ctrl_gt _q_ref, ctrl_gt v_mag, const ctl_vector2_t* phasor)
         {
-            gen->flag_over_current = 0;
+            ctrl_gt v_safe = (v_mag > this->v_mag_min) ? v_mag : this->v_mag_min;
+            ctrl_gt p_ref = this->p_slope_lim.step(_p_ref);
+            ctrl_gt q_ref = this->q_slope_lim.step(_q_ref);
+            ctrl_gt two_over_v = (CtlScalar((ctrl_gt)(CtlScalar(2.0))) / v_safe);
+            ctrl_gt ip = (p_ref * two_over_v);
+            ctrl_gt iq = (q_ref * two_over_v);
+            ctrl_gt i_sq = (ip * ip) + (iq * iq);
+            if (i_sq > this->i_max_sq)
+            {
+                this->flag_over_current = 1;
+                ctrl_gt scale = (CtlScalar(this->i_max) / std::sqrt((i_sq)));
+                ip = (ip * scale);
+                iq = (iq * scale);
+            }
+            else
+            {
+                this->flag_over_current = {};
+            }
+            this->i_p_mag = ip;
+            this->i_q_mag = iq;
+            this->i_ref_inst = (ip * phasor->dat[control_math<CtlScalar>::phasor_sin]) +
+                               (iq * phasor->dat[control_math<CtlScalar>::phasor_cos]);
+            return this->i_ref_inst;
         }
-        gen->i_p_mag = ip;
-        gen->i_q_mag = iq;
-        gen->i_ref_inst =
-            control_math<CtlScalar>::scalar_mul((ip), (phasor->dat[control_math<CtlScalar>::phasor_sin])) +
-            control_math<CtlScalar>::scalar_mul((iq), (phasor->dat[control_math<CtlScalar>::phasor_cos]));
-        return gen->i_ref_inst;
-    }
 
-    /**
-     * @brief Overload 1: Generates current ref based on Apparent Power (S) and Power Factor Angle (Phi).
-     *
-     * @param[in,out] gen Pointer to the generator instance.
-     * @param[in] s_ref Apparent power magnitude in p.u.
-     * @param[in] phi_pu Target power factor angle in per-unit (0 to 1.0 represents 0 to 2*pi).
-     * @param[in] v_mag Grid voltage peak in p.u.
-     * @param[in] phasor Grid sine and cosine indexed by phasor_sin and phasor_cos.
-     * @return Instantaneous AC current reference in p.u.
-     */
-    static inline ctrl_gt ctl_step_sinv_ref_gen_s_phi(ctl_sinv_ref_gen_t* gen,
-        ctrl_gt s_ref,
-        ctrl_gt phi_pu,
-        ctrl_gt v_mag,
-        const ctl_vector2_t* phasor)
-    {
-        ctrl_gt p_ref = control_math<CtlScalar>::scalar_mul((s_ref),
-            (std::cos(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (phi_pu))));
-        ctrl_gt q_ref = control_math<CtlScalar>::scalar_mul((s_ref),
-            (std::sin(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (phi_pu))));
-        return ctl_step_sinv_ref_gen_pq(gen, p_ref, q_ref, v_mag, phasor);
-    }
+        /**
+         * @brief Overload 1: Generates current ref based on Apparent Power (S) and Power Factor Angle (Phi).
+         *
+         * @param[in] s_ref Apparent power magnitude in p.u.
+         * @param[in] phi_pu Target power factor angle in per-unit (0 to 1.0 represents 0 to 2*pi).
+         * @param[in] v_mag Grid voltage peak in p.u.
+         * @param[in] phasor Grid sine and cosine indexed by phasor_sin and phasor_cos.
+         * @return Instantaneous AC current reference in p.u.
+         */
+        ctrl_gt step_s_phi(ctrl_gt s_ref, ctrl_gt phi_pu, ctrl_gt v_mag, const ctl_vector2_t* phasor)
+        {
+            ctrl_gt p_ref = (s_ref * std::cos(CtlScalar(6.283185307179586476925286766559) * (phi_pu)));
+            ctrl_gt q_ref = (s_ref * std::sin(CtlScalar(6.283185307179586476925286766559) * (phi_pu)));
+            return this->step_pq(p_ref, q_ref, v_mag, phasor);
+        }
 
-    /**
-     * @brief Overload 2: Generates current ref based on Active Power (P) and Power Factor Angle (Phi).
-     *
-     * @param[in,out] gen Pointer to the generator instance.
-     * @param[in] p_ref Signed active power request in p.u.
-     * @param[in] phi_pu Target power factor angle in per-unit (0 to 1.0 represents 0 to 2*pi).
-     * @param[in] v_mag Grid voltage peak in p.u.
-     * @param[in] phasor Grid sine and cosine indexed by phasor_sin and phasor_cos.
-     * @return Instantaneous AC current reference in p.u.
-     */
-    static inline ctrl_gt ctl_step_sinv_ref_gen_p_phi(ctl_sinv_ref_gen_t* gen,
-        ctrl_gt p_ref,
-        ctrl_gt phi_pu,
-        ctrl_gt v_mag,
-        const ctl_vector2_t* phasor)
-    {
-        ctrl_gt sin_phi = std::sin(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (phi_pu));
-        ctrl_gt cos_phi = std::cos(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (phi_pu));
-        ctrl_gt safe_cos = (control_math<CtlScalar>::abs_static_inline(cos_phi) > ((ctrl_gt)((CtlScalar)(0.001f))))
-                               ? cos_phi
-                               : ((ctrl_gt)((CtlScalar)(0.001f)));
-        ctrl_gt tan_phi = control_math<CtlScalar>::scalar_div((sin_phi), (safe_cos));
-        ctrl_gt q_ref = control_math<CtlScalar>::scalar_mul((p_ref), (tan_phi));
-        return ctl_step_sinv_ref_gen_pq(gen, p_ref, q_ref, v_mag, phasor);
-    }
+        /**
+         * @brief Overload 2: Generates current ref based on Active Power (P) and Power Factor Angle (Phi).
+         *
+         * @param[in] p_ref Signed active power request in p.u.
+         * @param[in] phi_pu Target power factor angle in per-unit (0 to 1.0 represents 0 to 2*pi).
+         * @param[in] v_mag Grid voltage peak in p.u.
+         * @param[in] phasor Grid sine and cosine indexed by phasor_sin and phasor_cos.
+         * @return Instantaneous AC current reference in p.u.
+         */
+        ctrl_gt step_p_phi(ctrl_gt p_ref, ctrl_gt phi_pu, ctrl_gt v_mag, const ctl_vector2_t* phasor)
+        {
+            ctrl_gt sin_phi = std::sin(CtlScalar(6.283185307179586476925286766559) * (phi_pu));
+            ctrl_gt cos_phi = std::cos(CtlScalar(6.283185307179586476925286766559) * (phi_pu));
+            ctrl_gt safe_cos =
+                (control_math<CtlScalar>::abs_static_inline(cos_phi) > CtlScalar(0.001f)) ? cos_phi : CtlScalar(0.001f);
+            ctrl_gt tan_phi = (CtlScalar(sin_phi) / safe_cos);
+            ctrl_gt q_ref = (p_ref * tan_phi);
+            return this->step_pq(p_ref, q_ref, v_mag, phasor);
+        }
 
-    /**
-     * @brief Initializes the Reference Generator with safety limits and slope restrictions.
-     *
-     * @param[out] gen Pointer to the generator instance.
-     * @param[in] i_max Maximum allowed peak current magnitude (e.g., 1.5 * rated peak).
-     * @param[in] v_mag_min Minimum voltage magnitude to allow power calculation (e.g., 0.1 pu).
-     * @param[in] p_slope Max rate of change for Active Power (Units/sec). Pass large value to disable.
-     * @param[in] q_slope Max rate of change for Reactive Power (Units/sec). Pass large value to disable.
-     * @param[in] fs System sampling frequency (Hz) to calculate per-step delta.
-     */
-    static inline void ctl_init_sinv_ref_gen(ctl_sinv_ref_gen_t* gen,
-        parameter_gt i_max,
-        parameter_gt v_mag_min,
-        parameter_gt p_slope,
-        parameter_gt q_slope,
-        parameter_gt fs)
-    {
-        gen->i_max = ((ctrl_gt)((CtlScalar)(i_max)));
-        gen->i_max_sq = ((ctrl_gt)((CtlScalar)(i_max * i_max)));
-        gen->v_mag_min = ((ctrl_gt)((CtlScalar)(v_mag_min)));
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&gen->p_slope_lim, p_slope, -p_slope, fs);
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&gen->q_slope_lim, q_slope, -q_slope, fs);
-        gen->i_ref_inst = ((ctrl_gt)((CtlScalar)(0.0)));
-        gen->i_p_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        gen->i_q_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        gen->flag_over_current = 0;
-    }
+        /**
+         * @brief Initializes the Reference Generator with safety limits and slope restrictions.
+         *
+         * @param[in] i_max_arg Maximum allowed peak current magnitude (e.g., 1.5 * rated peak).
+         * @param[in] v_mag_min_arg Minimum voltage magnitude to allow power calculation (e.g., 0.1 pu).
+         * @param[in] p_slope Max rate of change for Active Power (Units/sec). Pass large value to disable.
+         * @param[in] q_slope Max rate of change for Reactive Power (Units/sec). Pass large value to disable.
+         * @param[in] fs System sampling frequency (Hz) to calculate per-step delta.
+         */
+        void init(parameter_gt i_max_arg,
+            parameter_gt v_mag_min_arg,
+            parameter_gt p_slope,
+            parameter_gt q_slope,
+            parameter_gt fs)
+        {
+            this->i_max = CtlScalar(i_max_arg);
+            this->i_max_sq = CtlScalar(i_max_arg * i_max_arg);
+            this->v_mag_min = CtlScalar(v_mag_min_arg);
+            this->p_slope_lim.init(p_slope, -p_slope, fs);
+            this->q_slope_lim.init(q_slope, -q_slope, fs);
+            this->i_ref_inst = CtlScalar(0.0);
+            this->i_p_mag = CtlScalar(0.0);
+            this->i_q_mag = CtlScalar(0.0);
+            this->flag_over_current = {};
+        }
+    };
+
+    using state = ctl_sinv_ref_gen_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

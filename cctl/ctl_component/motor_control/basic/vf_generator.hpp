@@ -2,7 +2,7 @@
 /**
  * @file vf_generator.hpp
  * @brief Provides open-loop V/F (Voltage/Frequency) profile generators for motor control.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/basic/vf_generator.h.
+ * @details C++17 control API derived from ctl/component/motor_control/basic/vf_generator.h.
  */
 // Implementation: ctl/component/motor_control/basic/src/ctl_mc_mtr_vf_generator.c
 #pragma once
@@ -13,6 +13,7 @@
 #include <cctl/ctl_component/intrinsic/basic/slope_limiter.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/signal_generator.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -20,12 +21,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides open-loop V/F (Voltage/Frequency) profile generators for motor control.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct vf_generator
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_ramp_generator_t =
         typename signal_generator<CtlScalar>::ctl_ramp_generator_t;            ///< Shared type from signal_generator.
@@ -40,7 +40,7 @@ template <typename CtlScalar = float> struct vf_generator
     /**
      * @brief Data structure for the Constant Frequency Controller.
      */
-    typedef struct _tag_const_f
+    struct ctl_const_f_controller
     {
         /**
          * @brief Encoder output interface, provides position information.
@@ -50,24 +50,35 @@ template <typename CtlScalar = float> struct vf_generator
          * @brief Ramp generator to produce the angle signal.
          */
         ctl_ramp_generator_t rg;
-    } ctl_const_f_controller;
 
-    /**
-     * @brief Executes one step of the constant frequency controller.
-     * @details This function calculates the next electrical position based on the fixed
-     * frequency and should be called periodically within the control ISR.
-     * @param[in,out] ctrl Pointer to the ctl_const_f_controller object.
-     */
-    static inline void ctl_step_const_f_controller(ctl_const_f_controller* ctrl)
-    {
-        ctrl->enc.elec_position = signal_generator<CtlScalar>::ctl_step_ramp_generator(&ctrl->rg);
-        ctrl->enc.position = ctrl->enc.elec_position;
-    }
+        /**
+         * @brief Executes one step of the constant frequency controller.
+         * @details This function calculates the next electrical position based on the fixed
+         * frequency and should be called periodically within the control ISR.
+         */
+        void step()
+        {
+            this->enc.elec_position = this->rg.step();
+            this->enc.position = this->enc.elec_position;
+        }
+
+        /**
+         * @brief Initializes the Constant Frequency Controller.
+         * @param[in] frequency The desired constant frequency in Hz.
+         * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
+         */
+        void init(parameter_gt frequency, parameter_gt isr_freq)
+        {
+            this->enc.elec_position = {};
+            this->enc.position = {};
+            this->rg.init_via_freq(isr_freq, frequency, 1, 0);
+        }
+    };
 
     /**
      * @brief Data structure for the Slope Frequency Controller.
      */
-    typedef struct _tag_slope_f
+    struct ctl_slope_f_controller
     {
         /**
          * @brief Encoder output interface, provides position information.
@@ -89,38 +100,62 @@ template <typename CtlScalar = float> struct vf_generator
          * @brief Slope limiter to control the rate of frequency change, pu isr_freq/s.
          */
         ctl_slope_limiter_t freq_slope;
-    } ctl_slope_f_controller;
 
-    /**
-     * @brief Executes one step of the slope frequency controller.
-     * @details This function updates the current frequency based on the slope,
-     * and then generates the next electrical angle.
-     * @param[in,out] ctrl Pointer to the ctl_slope_f_controller object.
-     * @return ctrl_gt The new electrical position (angle).
-     */
-    static inline ctrl_gt ctl_step_slope_f(ctl_slope_f_controller* ctrl)
-    {
-        ctrl->current_freq =
-            slope_limiter<CtlScalar>::ctl_step_slope_limiter(&ctrl->freq_slope, ctrl->target_frequency);
-        signal_generator<CtlScalar>::ctl_set_ramp_generator_slope(&ctrl->rg, ctrl->current_freq);
-        ctrl->enc.elec_position = signal_generator<CtlScalar>::ctl_step_ramp_generator(&ctrl->rg);
-        ctrl->enc.position = ctrl->enc.elec_position;
-        return ctrl->enc.elec_position;
-    }
+        /**
+         * @brief Executes one step of the slope frequency controller.
+         * @details This function updates the current frequency based on the slope,
+         * and then generates the next electrical angle.
+         * @return ctrl_gt The new electrical position (angle).
+         */
+        ctrl_gt step_slope_f()
+        {
+            this->current_freq = this->freq_slope.step(this->target_frequency);
+            this->rg.set_slope(this->current_freq);
+            this->enc.elec_position = this->rg.step();
+            this->enc.position = this->enc.elec_position;
+            return this->enc.elec_position;
+        }
 
-    /**
-     * @brief Resets the internal state of the frequency slope limiter.
-     * @param[in,out] ctrl Pointer to the ctl_slope_f_controller object.
-     */
-    static inline void ctl_clear_slope_f(ctl_slope_f_controller* ctrl)
-    {
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&ctrl->freq_slope);
-    }
+        /**
+         * @brief Resets the internal state of the frequency slope limiter.
+         */
+        void clear_slope_f()
+        {
+            this->freq_slope.clear();
+        }
+
+        /**
+         * @brief Initializes the Constant Slope Frequency Controller.
+         * @param[in] frequency The initial target frequency in Hz.
+         * @param[in] freq_slope_arg The maximum rate of frequency change in Hz/s.
+         * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
+         */
+        void init_const(parameter_gt frequency, parameter_gt freq_slope_arg, parameter_gt isr_freq)
+        {
+            this->enc.elec_position = {};
+            this->enc.position = {};
+            this->rg.init_via_freq(isr_freq, 0, 1, 0);
+            this->target_frequency = frequency / isr_freq;
+            this->freq_slope.init((ctrl_gt)(CtlScalar(freq_slope_arg / isr_freq)),
+                -CtlScalar(freq_slope_arg / isr_freq),
+                isr_freq);
+        }
+
+        /**
+         * @brief Sets a new target frequency for the slope generator.
+         * @param[in] target_freq The new target frequency in Hz.
+         * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
+         */
+        void set_slope_f_freq(parameter_gt target_freq, parameter_gt isr_freq)
+        {
+            this->target_frequency = CtlScalar(target_freq / isr_freq);
+        }
+    };
 
     /**
      * @brief Data structure for the Slope Frequency Controller (Per-Unit Version).
      */
-    typedef struct _tag_slope_f_pu
+    struct ctl_slope_f_pu_controller
     {
         /**
          * @brief Encoder output interface, provides position information.
@@ -150,56 +185,77 @@ template <typename CtlScalar = float> struct vf_generator
          * The limits here are in (PU / ISR_Tick).
          */
         ctl_slope_limiter_t freq_slope;
-    } ctl_slope_f_pu_controller;
 
-    /**
-     * @brief Executes one step of the slope frequency controller (PU).
-     * @param[in,out] ctrl Pointer to the ctl_slope_f_pu_controller object.
-     * @return ctrl_gt The new electrical position (angle).
-     */
-    static inline ctrl_gt ctl_step_slope_f_pu(ctl_slope_f_pu_controller* ctrl)
-    {
-        ctrl->current_freq_pu =
-            slope_limiter<CtlScalar>::ctl_step_slope_limiter(&ctrl->freq_slope, ctrl->target_freq_pu);
-        ctrl_gt rg_slope = control_math<CtlScalar>::scalar_mul((ctrl->current_freq_pu), (ctrl->ratio_freq_pu_to_step));
-        signal_generator<CtlScalar>::ctl_set_ramp_generator_slope(&ctrl->rg, rg_slope);
-        ctrl->enc.elec_position = signal_generator<CtlScalar>::ctl_step_ramp_generator(&ctrl->rg);
-        ctrl->enc.position = ctrl->enc.elec_position;
-        return ctrl->enc.elec_position;
-    }
-
-    /**
-     * @brief Resets the internal state of the frequency slope limiter.
-     * @param[in,out] ctrl Pointer to the ctl_slope_f_controller object.
-     */
-    static inline void ctl_clear_slope_f_pu(ctl_slope_f_pu_controller* ctrl)
-    {
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&ctrl->freq_slope);
-    }
-
-    /**
-     * @brief Sets the target frequency (Converting Hz input to PU).
-     * @param[in,out] ctrl Controller instance.
-     * @param[in] target_freq_hz Target frequency in Hz.
-     * @param[in] rated_krpm Motor rated speed (Base).
-     * @param[in] pole_pairs Motor pole pairs (Base).
-     */
-    static inline void ctl_set_slope_f_pu_freq(ctl_slope_f_pu_controller* ctrl,
-        parameter_gt target_freq_hz,
-        parameter_gt rated_krpm,
-        parameter_gt pole_pairs)
-    {
-        parameter_gt base_freq_hz = (rated_krpm * 1000.0f * pole_pairs) / 60.0f;
-        if (base_freq_hz > 0.1f)
+        /**
+         * @brief Executes one step of the slope frequency controller (PU).
+         * @return ctrl_gt The new electrical position (angle).
+         */
+        ctrl_gt step_slope_f_pu()
         {
-            ctrl->target_freq_pu = ((ctrl_gt)((CtlScalar)(target_freq_hz / base_freq_hz)));
+            this->current_freq_pu = this->freq_slope.step(this->target_freq_pu);
+            ctrl_gt rg_slope = (this->current_freq_pu * this->ratio_freq_pu_to_step);
+            this->rg.set_slope(rg_slope);
+            this->enc.elec_position = this->rg.step();
+            this->enc.position = this->enc.elec_position;
+            return this->enc.elec_position;
         }
-    }
+
+        /**
+         * @brief Resets the internal state of the frequency slope limiter.
+         */
+        void clear_slope_f_pu()
+        {
+            this->freq_slope.clear();
+        }
+
+        /**
+         * @brief Sets the target frequency (Converting Hz input to PU).
+         * @param[in] target_freq_hz Target frequency in Hz.
+         * @param[in] rated_krpm Motor rated speed (Base).
+         * @param[in] pole_pairs Motor pole pairs (Base).
+         */
+        void set_slope_f_pu_freq(parameter_gt target_freq_hz, parameter_gt rated_krpm, parameter_gt pole_pairs)
+        {
+            parameter_gt base_freq_hz = (rated_krpm * 1000.0f * pole_pairs) / 60.0f;
+            if (base_freq_hz > 0.1f)
+            {
+                this->target_freq_pu = CtlScalar(target_freq_hz / base_freq_hz);
+            }
+        }
+
+        /**
+         * @brief Initializes the Constant Slope Frequency Controller (PU).
+         * @param[in] frequency The initial target frequency in Hz.
+         * @param[in] freq_slope_arg The maximum rate of frequency change in Hz/s.
+         * @param[in] rated_krpm The motor rated speed in krpm (Base value source).
+         * @param[in] pole_pairs The motor pole pairs (Base value source).
+         * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
+         */
+        void init_const(parameter_gt frequency,
+            parameter_gt freq_slope_arg,
+            parameter_gt rated_krpm,
+            parameter_gt pole_pairs,
+            parameter_gt isr_freq)
+        {
+            parameter_gt base_freq_hz = (rated_krpm * 1000.0f * pole_pairs) / 60.0f;
+            if (base_freq_hz < 0.1f)
+                base_freq_hz = 1.0f;
+            this->enc.elec_position = {};
+            this->enc.position = {};
+            this->rg.init_via_freq(isr_freq, 0, 1, 0);
+            this->ratio_freq_pu_to_step = CtlScalar(base_freq_hz / isr_freq);
+            this->target_freq_pu = CtlScalar(frequency / base_freq_hz);
+            ctrl_gt slope_limit_per_tick = CtlScalar(freq_slope_arg / base_freq_hz);
+            this->freq_slope.init(slope_limit_per_tick, -slope_limit_per_tick, isr_freq);
+            this->freq_slope.out = {};
+            this->current_freq_pu = {};
+        }
+    };
 
     /**
      * @brief Data structure for the Constant V/F Controller.
      */
-    typedef struct _tag_const_vf
+    struct ctl_const_vf_controller
     {
         /**
          * @brief Encoder output interface, provides position information.
@@ -246,177 +302,83 @@ template <typename CtlScalar = float> struct vf_generator
          * @brief Saturation block to limit the output voltage magnitude.
          */
         ctl_saturation_t volt_sat;
-    } ctl_const_vf_controller;
 
-    /**
-     * @brief Executes one step of the constant V/F controller.
-     * @details This function calculates the next frequency and the corresponding voltage
-     * magnitude based on the V/F profile. It then generates the next electrical angle.
-     * The voltage is zero inside the frequency deadband, including at standstill.
-     * @param[in,out] ctrl Pointer to the ctl_const_vf_controller object.
-     * @return ctrl_gt The calculated target voltage amplitude (p.u.).
-     */
-    static inline ctrl_gt ctl_step_const_vf(ctl_const_vf_controller* ctrl)
-    {
-        ctrl->current_freq =
-            slope_limiter<CtlScalar>::ctl_step_slope_limiter(&ctrl->freq_slope, ctrl->target_frequency);
-        ctrl_gt freq_abs = (ctrl->current_freq >= 0) ? ctrl->current_freq : -ctrl->current_freq;
-        if (freq_abs > ctrl->freq_deadband)
+        /**
+         * @brief Executes one step of the constant V/F controller.
+         * @details This function calculates the next frequency and the corresponding voltage
+         * magnitude based on the V/F profile. It then generates the next electrical angle.
+         * The voltage is zero inside the frequency deadband, including at standstill.
+         * @return ctrl_gt The calculated target voltage amplitude (p.u.).
+         */
+        ctrl_gt step_const_vf()
         {
-            ctrl->target_voltage = saturation<CtlScalar>::ctl_step_saturation(&ctrl->volt_sat,
-                ctrl->v_bias + control_math<CtlScalar>::scalar_mul((ctrl->v_over_f), (freq_abs)));
+            this->current_freq = this->freq_slope.step(this->target_frequency);
+            ctrl_gt freq_abs = (this->current_freq >= 0) ? this->current_freq : -this->current_freq;
+            if (freq_abs > this->freq_deadband)
+            {
+                this->target_voltage = this->volt_sat.step(this->v_bias + (this->v_over_f * freq_abs));
+            }
+            else
+            {
+                this->target_voltage = {};
+            }
+            this->rg.set_slope(this->current_freq);
+            this->enc.elec_position = this->rg.step();
+            this->enc.position = this->enc.elec_position;
+            return this->target_voltage;
         }
-        else
+
+        /**
+         * @brief Initializes the Constant V/F Controller.
+         * @details The ISR frequency is the second argument. The signed target in Hz is converted to turns
+         * per interrupt, and the voltage request is bias plus the gain times the absolute frequency in Hz.
+         * For fixed point, both the scaled gain (voltage_over_frequency times isr_freq) and the slope step
+         * (freq_slope divided by isr_freq squared) must be representable in ctrl_gt.
+         * @pre Positive ISR rate, frequency slew limit and voltage bound. Use a nonnegative ratio and bias.
+         * @post Starts at zero speed, zero angle and zero voltage with a zero deadband.
+         * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
+         * @param[in] frequency The initial target frequency in Hz.
+         * @param[in] freq_slope_arg The maximum rate of frequency change in Hz/s.
+         * @param[in] voltage_bound The maximum output voltage magnitude (p.u.).
+         * @param[in] voltage_over_frequency The V/F ratio constant (p.u./Hz).
+         * @param[in] voltage_bias The voltage boost at low frequencies (p.u.).
+         */
+        void init(parameter_gt isr_freq,
+            parameter_gt frequency,
+            parameter_gt freq_slope_arg,
+            ctrl_gt voltage_bound,
+            ctrl_gt voltage_over_frequency,
+            ctrl_gt voltage_bias)
         {
-            ctrl->target_voltage = 0;
+            assert(isr_freq > CtlScalar(0.0));
+            assert(freq_slope_arg > CtlScalar(0.0));
+            assert(voltage_bound > CtlScalar(0.0));
+            this->enc.elec_position = CtlScalar(0.0);
+            this->enc.position = CtlScalar(0.0);
+            this->enc.revolutions = {};
+            this->rg.init_via_freq(isr_freq, 0, 1, 0);
+            this->target_frequency = ((ctrl_gt)(CtlScalar((parameter_gt)(frequency / isr_freq))));
+            this->current_freq = CtlScalar(0.0);
+            this->freq_deadband = CtlScalar(0.0);
+            this->target_voltage = CtlScalar(0.0);
+            this->v_over_f = ((ctrl_gt)(CtlScalar((parameter_gt)(CtlScalar(voltage_over_frequency) * isr_freq))));
+            this->v_bias = voltage_bias;
+            this->freq_slope.init(freq_slope_arg / isr_freq, -freq_slope_arg / isr_freq, isr_freq);
+            this->volt_sat.init(-voltage_bound, voltage_bound);
+            this->volt_sat.out = CtlScalar(0.0);
         }
-        signal_generator<CtlScalar>::ctl_set_ramp_generator_slope(&ctrl->rg, ctrl->current_freq);
-        ctrl->enc.elec_position = signal_generator<CtlScalar>::ctl_step_ramp_generator(&ctrl->rg);
-        ctrl->enc.position = ctrl->enc.elec_position;
-        return ctrl->target_voltage;
-    }
 
-    /**
-     * @brief Initializes the Constant Frequency Controller.
-     * @param[out] ctrl Pointer to the ctl_const_f_controller object.
-     * @param[in] frequency The desired constant frequency in Hz.
-     * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
-     */
-    static inline void ctl_init_const_f_controller(ctl_const_f_controller* ctrl,
-        parameter_gt frequency,
-        parameter_gt isr_freq)
-    {
-        ctrl->enc.elec_position = 0;
-        ctrl->enc.position = 0;
-        signal_generator<CtlScalar>::ctl_init_ramp_generator_via_freq(&ctrl->rg, isr_freq, frequency, 1, 0);
-    }
+        /**
+         * @brief Sets a new target frequency for the V/F controller.
+         * @param[in] target_freq The new target frequency in Hz.
+         * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
+         */
+        void set_const_vf_target_freq(parameter_gt target_freq, parameter_gt isr_freq)
+        {
+            this->target_frequency = CtlScalar(target_freq / isr_freq);
+        }
+    };
 
-    /**
-     * @brief Initializes the Constant Slope Frequency Controller.
-     * @param[out] ctrl Pointer to the ctl_slope_f_controller object.
-     * @param[in] frequency The initial target frequency in Hz.
-     * @param[in] freq_slope The maximum rate of frequency change in Hz/s.
-     * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
-     */
-    static inline void ctl_init_const_slope_f_controller(ctl_slope_f_controller* ctrl,
-        parameter_gt frequency,
-        parameter_gt freq_slope,
-        parameter_gt isr_freq)
-    {
-        ctrl->enc.elec_position = 0;
-        ctrl->enc.position = 0;
-        signal_generator<CtlScalar>::ctl_init_ramp_generator_via_freq(&ctrl->rg, isr_freq, 0, 1, 0);
-        ctrl->target_frequency = frequency / isr_freq;
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&ctrl->freq_slope,
-            ((ctrl_gt)((CtlScalar)(freq_slope / isr_freq))),
-            -((ctrl_gt)((CtlScalar)(freq_slope / isr_freq))),
-            isr_freq);
-    }
-
-    /**
-     * @brief Sets a new target frequency for the slope generator.
-     * @param[in,out] ctrl Pointer to the ctl_slope_f_controller object.
-     * @param[in] target_freq The new target frequency in Hz.
-     * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
-     */
-    static inline void ctl_set_slope_f_freq(ctl_slope_f_controller* ctrl,
-        parameter_gt target_freq,
-        parameter_gt isr_freq)
-    {
-        ctrl->target_frequency = ((ctrl_gt)((CtlScalar)(target_freq / isr_freq)));
-    }
-
-    /**
-     * @brief Initializes the Constant Slope Frequency Controller (PU).
-     * @param[out] ctrl Pointer to the ctl_slope_f_pu_controller object.
-     * @param[in] frequency The initial target frequency in Hz.
-     * @param[in] freq_slope The maximum rate of frequency change in Hz/s.
-     * @param[in] rated_krpm The motor rated speed in krpm (Base value source).
-     * @param[in] pole_pairs The motor pole pairs (Base value source).
-     * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
-     */
-    static inline void ctl_init_const_slope_f_pu_controller(ctl_slope_f_pu_controller* ctrl,
-        parameter_gt frequency,
-        parameter_gt freq_slope,
-        parameter_gt rated_krpm,
-        parameter_gt pole_pairs,
-        parameter_gt isr_freq)
-    {
-        parameter_gt base_freq_hz = (rated_krpm * 1000.0f * pole_pairs) / 60.0f;
-        if (base_freq_hz < 0.1f)
-            base_freq_hz = 1.0f;
-        ctrl->enc.elec_position = 0;
-        ctrl->enc.position = 0;
-        signal_generator<CtlScalar>::ctl_init_ramp_generator_via_freq(&ctrl->rg, isr_freq, 0, 1, 0);
-        ctrl->ratio_freq_pu_to_step = ((ctrl_gt)((CtlScalar)(base_freq_hz / isr_freq)));
-        ctrl->target_freq_pu = ((ctrl_gt)((CtlScalar)(frequency / base_freq_hz)));
-        ctrl_gt slope_limit_per_tick = ((ctrl_gt)((CtlScalar)(freq_slope / base_freq_hz)));
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&ctrl->freq_slope,
-            slope_limit_per_tick,
-            -slope_limit_per_tick,
-            isr_freq);
-        ctrl->freq_slope.out = 0;
-        ctrl->current_freq_pu = 0;
-    }
-
-    /**
-     * @brief Initializes the Constant V/F Controller.
-     * @details The ISR frequency is the second argument. The signed target in Hz is converted to turns
-     * per interrupt, and the voltage request is bias plus the gain times the absolute frequency in Hz.
-     * For fixed point, both the scaled gain (voltage_over_frequency times isr_freq) and the slope step
-     * (freq_slope divided by isr_freq squared) must be representable in ctrl_gt.
-     * @pre Positive ISR rate, frequency slew limit and voltage bound. Use a nonnegative ratio and bias.
-     * @post Starts at zero speed, zero angle and zero voltage with a zero deadband.
-     * @param[out] ctrl Pointer to the ctl_const_vf_controller object.
-     * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
-     * @param[in] frequency The initial target frequency in Hz.
-     * @param[in] freq_slope The maximum rate of frequency change in Hz/s.
-     * @param[in] voltage_bound The maximum output voltage magnitude (p.u.).
-     * @param[in] voltage_over_frequency The V/F ratio constant (p.u./Hz).
-     * @param[in] voltage_bias The voltage boost at low frequencies (p.u.).
-     */
-    static inline void ctl_init_const_vf_controller(ctl_const_vf_controller* ctrl,
-        parameter_gt isr_freq,
-        parameter_gt frequency,
-        parameter_gt freq_slope,
-        ctrl_gt voltage_bound,
-        ctrl_gt voltage_over_frequency,
-        ctrl_gt voltage_bias)
-    {
-        assert(ctrl);
-        assert(isr_freq > ((parameter_gt)(0.0)));
-        assert(freq_slope > ((parameter_gt)(0.0)));
-        assert(voltage_bound > ((ctrl_gt)((CtlScalar)(0.0))));
-        ctrl->enc.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->enc.position = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->enc.revolutions = 0;
-        signal_generator<CtlScalar>::ctl_init_ramp_generator_via_freq(&ctrl->rg, isr_freq, 0, 1, 0);
-        ctrl->target_frequency = ((ctrl_gt)((CtlScalar)((parameter_gt)(frequency / isr_freq))));
-        ctrl->current_freq = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->freq_deadband = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->target_voltage = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->v_over_f =
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(((parameter_gt)((CtlScalar)(voltage_over_frequency))) * isr_freq))));
-        ctrl->v_bias = voltage_bias;
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&ctrl->freq_slope,
-            freq_slope / isr_freq,
-            -freq_slope / isr_freq,
-            isr_freq);
-        saturation<CtlScalar>::ctl_init_saturation(&ctrl->volt_sat, -voltage_bound, voltage_bound);
-        ctrl->volt_sat.out = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Sets a new target frequency for the V/F controller.
-     * @param[in,out] ctrl Pointer to the ctl_const_vf_controller object.
-     * @param[in] target_freq The new target frequency in Hz.
-     * @param[in] isr_freq The frequency of the interrupt service routine (ISR) in Hz.
-     */
-    static inline void ctl_set_const_vf_target_freq(ctl_const_vf_controller* ctrl,
-        parameter_gt target_freq,
-        parameter_gt isr_freq)
-    {
-        ctrl->target_frequency = ((ctrl_gt)((CtlScalar)(target_freq / isr_freq)));
-    }
+    using state = ctl_slope_f_controller; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

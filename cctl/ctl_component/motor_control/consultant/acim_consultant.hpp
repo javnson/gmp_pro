@@ -2,13 +2,14 @@
 /**
  * @file acim_consultant.hpp
  * @brief Implements the AC Induction Motor (IM) physical model.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/consultant/acim_consultant.h.
+ * @details C++17 control API derived from ctl/component/motor_control/consultant/acim_consultant.h.
  */
 // Implementation: ctl/component/motor_control/consultant/src/ctl_mc_acim_consultant.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,19 +17,18 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the AC Induction Motor (IM) physical model.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct acim_consultant
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
 
     /**
      * @brief Standardized structure for IM physical parameters.
      */
-    typedef struct _tag_consultant_im
+    struct ctl_consultant_im_t
     {
         /**
          * @brief Number of pole pairs (p).
@@ -74,55 +74,78 @@ template <typename CtlScalar = float> struct acim_consultant
          * @brief Lm^2 / Lr. Used frequently in torque and EMF equations.
          */
         parameter_gt Lm_sq_over_Lr;
-    } ctl_consultant_im_t;
 
-    /**
-     * @brief Calculates steady-state slip frequency based on current commands.
-     * @details omega_slip = (Rr / Lr) * (Iq / Id) = (1 / tau_r) * (Iq / Id)
-     * @param[in] motor Pointer to the IM consultant instance.
-     * @param[in] id D-axis magnetizing current (A).
-     * @param[in] iq Q-axis torque current (A).
-     * @return parameter_gt Slip frequency in mechanical rad/s (electrical rad/s / p).
-     */
-    static inline parameter_gt ctl_consultant_im_calc_slip_rads(const ctl_consultant_im_t* motor,
-        parameter_gt id,
-        parameter_gt iq)
-    {
-        parameter_gt id_safe = (id > 0.01f) ? id : 0.01f;
-        return (1.0f / motor->tau_r) * (iq / id_safe);
-    }
+        /**
+         * @brief Calculates steady-state slip frequency based on current commands.
+         * @details omega_slip = (Rr / Lr) * (Iq / Id) = (1 / tau_r) * (Iq / Id)
+         * @param[in] id D-axis magnetizing current (A).
+         * @param[in] iq Q-axis torque current (A).
+         * @return parameter_gt Slip frequency in mechanical rad/s (electrical rad/s / p).
+         */
+        parameter_gt calc_slip_rads(parameter_gt id, parameter_gt iq) const
+        {
+            parameter_gt id_safe = (id > 0.01f) ? id : 0.01f;
+            return (1.0f / this->tau_r) * (iq / id_safe);
+        }
 
-    /**
-     * @brief Calculates steady-state electromagnetic torque from currents.
-     * @details Assuming perfect rotor flux orientation (Psi_r = Lm * Id).
-     * Te = 1.5 * p * (Lm^2 / Lr) * Id * Iq
-     * @param[in] motor Pointer to the IM consultant instance.
-     * @param[in] id D-axis magnetizing current (A).
-     * @param[in] iq Q-axis torque current (A).
-     * @return parameter_gt Electromagnetic torque (Nm).
-     */
-    static inline parameter_gt ctl_consultant_im_calc_torque_steady(const ctl_consultant_im_t* motor,
-        parameter_gt id,
-        parameter_gt iq)
-    {
-        return 1.5f * (parameter_gt)motor->pole_pairs * motor->Lm_sq_over_Lr * id * iq;
-    }
+        /**
+         * @brief Calculates steady-state electromagnetic torque from currents.
+         * @details Assuming perfect rotor flux orientation (Psi_r = Lm * Id).
+         * Te = 1.5 * p * (Lm^2 / Lr) * Id * Iq
+         * @param[in] id D-axis magnetizing current (A).
+         * @param[in] iq Q-axis torque current (A).
+         * @return parameter_gt Electromagnetic torque (Nm).
+         */
+        parameter_gt calc_torque_steady(parameter_gt id, parameter_gt iq) const
+        {
+            return 1.5f * CtlScalar(this->pole_pairs) * this->Lm_sq_over_Lr * id * iq;
+        }
 
-    /**
-     * @brief Calculates dynamic electromagnetic torque using estimated rotor flux.
-     * @details More accurate during transients than the steady-state equation.
-     * Te = 1.5 * p * (Lm / Lr) * Psi_r * Iq
-     * @param[in] motor Pointer to the IM consultant instance.
-     * @param[in] psi_r Estimated rotor flux magnitude (Weber).
-     * @param[in] iq Q-axis torque current (A).
-     * @return parameter_gt Electromagnetic torque (Nm).
-     */
-    static inline parameter_gt ctl_consultant_im_calc_torque_dynamic(const ctl_consultant_im_t* motor,
-        parameter_gt psi_r,
-        parameter_gt iq)
-    {
-        return 1.5f * (parameter_gt)motor->pole_pairs * (motor->Lm / motor->Lr) * psi_r * iq;
-    }
+        /**
+         * @brief Calculates dynamic electromagnetic torque using estimated rotor flux.
+         * @details More accurate during transients than the steady-state equation.
+         * Te = 1.5 * p * (Lm / Lr) * Psi_r * Iq
+         * @param[in] psi_r Estimated rotor flux magnitude (Weber).
+         * @param[in] iq Q-axis torque current (A).
+         * @return parameter_gt Electromagnetic torque (Nm).
+         */
+        parameter_gt calc_torque_dynamic(parameter_gt psi_r, parameter_gt iq) const
+        {
+            return 1.5f * CtlScalar(this->pole_pairs) * (this->Lm / this->Lr) * psi_r * iq;
+        }
+
+        /**
+         * @brief Initializes the IM model and derives intrinsic physics parameters.
+         * @param[in] pp Pole pairs.
+         * @param[in] rs Stator resistance (Ohm).
+         * @param[in] rr Rotor resistance (Ohm).
+         * @param[in] ls Stator self-inductance (H).
+         * @param[in] lr Rotor self-inductance (H).
+         * @param[in] lm Mutual inductance (H).
+         */
+        void init(uint32_t pp, parameter_gt rs, parameter_gt rr, parameter_gt ls, parameter_gt lr, parameter_gt lm)
+        {
+            assert(pp > 0);
+            assert(rs > 0.0f);
+            assert(rr > 0.0f);
+            assert(ls > 0.0f);
+            assert(lr > 0.0f);
+            assert(lm > 0.0f);
+            assert(ls > lm);
+            assert(lr > lm);
+            this->pole_pairs = pp;
+            this->Rs = rs;
+            this->Rr = rr;
+            this->Ls = ls;
+            this->Lr = lr;
+            this->Lm = lm;
+            this->tau_r = lr / rr;
+            this->Lm_sq_over_Lr = (lm * lm) / lr;
+            this->sigma = 1.0f - (this->Lm_sq_over_Lr / ls);
+            this->sigma_Ls = this->sigma * ls;
+            this->R_eq = rs + rr * (lm * lm) / (lr * lr);
+        }
+    };
 
     /**
      * @brief Utility: Convert T-equivalent circuit inductances to Standard Ls, Lr, Lm.
@@ -144,43 +167,6 @@ template <typename CtlScalar = float> struct acim_consultant
         *lr_out = l_lr + lm;
     }
 
-    /**
-     * @brief Initializes the IM model and derives intrinsic physics parameters.
-     * @param[out] motor Pointer to the IM consultant instance.
-     * @param[in] pp Pole pairs.
-     * @param[in] rs Stator resistance (Ohm).
-     * @param[in] rr Rotor resistance (Ohm).
-     * @param[in] ls Stator self-inductance (H).
-     * @param[in] lr Rotor self-inductance (H).
-     * @param[in] lm Mutual inductance (H).
-     */
-    static inline void ctl_consultant_im_init(ctl_consultant_im_t* motor,
-        uint32_t pp,
-        parameter_gt rs,
-        parameter_gt rr,
-        parameter_gt ls,
-        parameter_gt lr,
-        parameter_gt lm)
-    {
-        assert(pp > 0);
-        assert(rs > 0.0f);
-        assert(rr > 0.0f);
-        assert(ls > 0.0f);
-        assert(lr > 0.0f);
-        assert(lm > 0.0f);
-        assert(ls > lm);
-        assert(lr > lm);
-        motor->pole_pairs = pp;
-        motor->Rs = rs;
-        motor->Rr = rr;
-        motor->Ls = ls;
-        motor->Lr = lr;
-        motor->Lm = lm;
-        motor->tau_r = lr / rr;
-        motor->Lm_sq_over_Lr = (lm * lm) / lr;
-        motor->sigma = 1.0f - (motor->Lm_sq_over_Lr / ls);
-        motor->sigma_Ls = motor->sigma * ls;
-        motor->R_eq = rs + rr * (lm * lm) / (lr * lr);
-    }
+    using state = ctl_consultant_im_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

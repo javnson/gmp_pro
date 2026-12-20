@@ -2,7 +2,7 @@
 /**
  * @file inv_gfm_droop_ctrl.hpp
  * @brief Grid-forming power-to-frequency and power-to-voltage droop.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/inv_gfm_droop_ctrl.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/inv_gfm_droop_ctrl.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_gfm_droop_ctrl.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Grid-forming power-to-frequency and power-to-voltage droop.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct inv_gfm_droop_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_filter_IIR1_t =
         typename discrete_filter<CtlScalar>::ctl_filter_IIR1_t;            ///< Shared type from discrete_filter.
@@ -31,6 +31,8 @@ template <typename CtlScalar = float> struct inv_gfm_droop_ctrl
     using fast_gt = typename control_math<CtlScalar>::fast_gt;             ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;   ///< Shared type from control_math.
 
+    struct inv_gfm_droop_init_t;
+
     /**
      * @brief Droop outer-loop state.
      * @details This module only converts measured power into frequency and voltage
@@ -38,7 +40,7 @@ template <typename CtlScalar = float> struct inv_gfm_droop_ctrl
      * so it can be replaced by VSM, virtual-oscillator, inertia-synchronization, or
      * other grid-forming algorithms without changing the inner loops.
      */
-    typedef struct _tag_inv_gfm_droop_ctrl
+    struct inv_gfm_droop_ctrl_t
     {
         /**
          * @brief Measured d-q terminal voltage in p.u.
@@ -104,12 +106,132 @@ template <typename CtlScalar = float> struct inv_gfm_droop_ctrl
          * @brief Nonzero enables the control action.
          */
         fast_gt flag_enable;
-    } inv_gfm_droop_ctrl_t;
+
+        /**
+         * @brief Clear the P/Q filters and restore nominal voltage and frequency.
+         */
+        void clear()
+        {
+            this->pq_inst = {};
+            this->pq_filt = {};
+            this->power_lpf[0].clear_filter_iir1();
+            this->power_lpf[1].clear_filter_iir1();
+            this->frequency_ref_hz = this->frequency_nominal_hz;
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = this->voltage_nominal;
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = {};
+        }
+
+        /**
+         * @brief Bind live voltage and output current in one rotating frame.
+         * @param[in] vdq_arg Live d-q voltage in p.u. in the selected electrical frame.
+         * @param[in] idq_arg Live d-q output current in p.u. in the selected electrical frame.
+         */
+        void attach(ctl_vector2_t* vdq_arg, ctl_vector2_t* idq_arg)
+        {
+            this->vdq = vdq_arg;
+            this->idq = idq_arg;
+        }
+
+        /**
+         * @brief Set active and reactive power dispatch before the next droop sample.
+         * @param[in] p Requested active power in p.u.
+         * @param[in] q Requested reactive power in p.u.
+         */
+        void set_power_reference(ctrl_gt p, ctrl_gt q)
+        {
+            this->pq_set.dat[0] = p;
+            this->pq_set.dat[1] = q;
+        }
+
+        /**
+         * @brief Enable frequency and voltage corrections on the next sample.
+         */
+        void enable()
+        {
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Return to nominal outputs on the next sample while continuing to filter P/Q.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Filter P/Q at fs and calculate bounded frequency and d-axis voltage references.
+         * @details Refresh voltage and current before each tick, including disabled ticks. P = Vd Id + Vq Iq and Q = Vq
+         * Id - Vd Iq. Positive excess P lowers frequency in Hz and positive excess Q lowers d-axis voltage in p.u.
+         */
+        void step()
+        {
+            ctrl_gt p_error;
+            ctrl_gt q_error;
+
+            assert(this->vdq);
+            assert(this->idq);
+            this->pq_inst.dat[0] =
+                (this->vdq->dat[control_math<CtlScalar>::phase_d] * this->idq->dat[control_math<CtlScalar>::phase_d]) +
+                (this->vdq->dat[control_math<CtlScalar>::phase_q] * this->idq->dat[control_math<CtlScalar>::phase_q]);
+            this->pq_inst.dat[1] =
+                (this->vdq->dat[control_math<CtlScalar>::phase_q] * this->idq->dat[control_math<CtlScalar>::phase_d]) -
+                (this->vdq->dat[control_math<CtlScalar>::phase_d] * this->idq->dat[control_math<CtlScalar>::phase_q]);
+            this->pq_filt.dat[0] = this->power_lpf[0].step_filter_iir1(this->pq_inst.dat[0]);
+            this->pq_filt.dat[1] = this->power_lpf[1].step_filter_iir1(this->pq_inst.dat[1]);
+            if (!this->flag_enable)
+            {
+                this->frequency_ref_hz = this->frequency_nominal_hz;
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = this->voltage_nominal;
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = {};
+                return;
+            }
+            p_error = this->pq_filt.dat[0] - this->pq_set.dat[0];
+            q_error = this->pq_filt.dat[1] - this->pq_set.dat[1];
+            this->frequency_ref_hz = control_math<CtlScalar>::saturation_static_inline(
+                (this->frequency_nominal_hz - (this->droop_p_hz_per_pu * p_error)),
+                (this->frequency_nominal_hz + this->frequency_delta_limit_hz),
+                (this->frequency_nominal_hz - this->frequency_delta_limit_hz));
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_d] = control_math<CtlScalar>::saturation_static_inline(
+                (this->voltage_nominal - (this->droop_q_v_per_pu * q_error)),
+                (this->voltage_max),
+                (this->voltage_min));
+            this->vdq_ref.dat[control_math<CtlScalar>::phase_q] = {};
+        }
+
+        /**
+         * @brief Initialize the droop reference generator with nominal outputs and power correction disabled.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init(const inv_gfm_droop_init_t* init)
+        {
+            assert(init);
+            assert(init->fs > 0.0f);
+            assert(init->frequency_nominal_hz > 0.0f);
+            assert(init->power_lpf_hz > 0.0f);
+            assert(init->frequency_delta_limit_hz >= 0.0f);
+            assert(init->voltage_max >= init->voltage_min);
+            this->vdq = NULL;
+            this->idq = NULL;
+            this->frequency_nominal_hz = ((ctrl_gt)(CtlScalar((parameter_gt)(init->frequency_nominal_hz))));
+            this->voltage_nominal = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_nominal))));
+            this->droop_p_hz_per_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(init->droop_p_hz_per_pu))));
+            this->droop_q_v_per_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(init->droop_q_v_per_pu))));
+            this->frequency_delta_limit_hz = ((ctrl_gt)(CtlScalar((parameter_gt)(init->frequency_delta_limit_hz))));
+            this->voltage_min = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_min))));
+            this->voltage_max = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_max))));
+            this->power_lpf[0].init_filter_iir1_lpf(init->fs, init->power_lpf_hz);
+            this->power_lpf[1].init_filter_iir1_lpf(init->fs, init->power_lpf_hz);
+            this->pq_set = {};
+            this->flag_enable = {};
+            this->clear();
+        }
+    };
 
     /**
      * @brief Design inputs for the grid-forming droop reference generator.
      */
-    typedef struct _tag_inv_gfm_droop_init
+    struct inv_gfm_droop_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -147,139 +269,8 @@ template <typename CtlScalar = float> struct inv_gfm_droop_ctrl
          * @brief Upper d-axis reference limit in p.u.
          */
         parameter_gt voltage_max;
-    } inv_gfm_droop_init_t;
+    };
 
-    /**
-     * @brief Clear the P/Q filters and restore nominal voltage and frequency.
-     * @param[in,out] droop Droop-loop state for one converter.
-     */
-    static inline void ctl_clear_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&droop->pq_inst);
-        control_math<CtlScalar>::ctl_vector2_clear(&droop->pq_filt);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&droop->power_lpf[0]);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&droop->power_lpf[1]);
-        droop->frequency_ref_hz = droop->frequency_nominal_hz;
-        droop->vdq_ref.dat[control_math<CtlScalar>::phase_d] = droop->voltage_nominal;
-        droop->vdq_ref.dat[control_math<CtlScalar>::phase_q] = 0;
-    }
-
-    /**
-     * @brief Bind live voltage and output current in one rotating frame.
-     * @param[in,out] droop Droop-loop state for one converter.
-     * @param[in] vdq Live d-q voltage in p.u. in the selected electrical frame.
-     * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
-     */
-    static inline void ctl_attach_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop, ctl_vector2_t* vdq, ctl_vector2_t* idq)
-    {
-        assert(droop);
-        droop->vdq = vdq;
-        droop->idq = idq;
-    }
-
-    /**
-     * @brief Set active and reactive power dispatch before the next droop sample.
-     * @param[in,out] droop Droop-loop state for one converter.
-     * @param[in] p Requested active power in p.u.
-     * @param[in] q Requested reactive power in p.u.
-     */
-    static inline void ctl_set_inv_gfm_droop_power_reference(inv_gfm_droop_ctrl_t* droop, ctrl_gt p, ctrl_gt q)
-    {
-        droop->pq_set.dat[0] = p;
-        droop->pq_set.dat[1] = q;
-    }
-
-    /**
-     * @brief Enable frequency and voltage corrections on the next sample.
-     * @param[in,out] droop Droop-loop state for one converter.
-     */
-    static inline void ctl_enable_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop)
-    {
-        droop->flag_enable = 1;
-    }
-
-    /**
-     * @brief Return to nominal outputs on the next sample while continuing to filter P/Q.
-     * @param[in,out] droop Droop-loop state for one converter.
-     */
-    static inline void ctl_disable_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop)
-    {
-        droop->flag_enable = 0;
-    }
-
-    /**
-     * @brief Filter P/Q at fs and calculate bounded frequency and d-axis voltage references.
-     * @details Refresh voltage and current before each tick, including disabled ticks. P = Vd Id + Vq Iq and Q = Vq
-     * Id - Vd Iq. Positive excess P lowers frequency in Hz and positive excess Q lowers d-axis voltage in p.u.
-     * @param[in,out] droop Droop-loop state for one converter.
-     */
-    static inline void ctl_step_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop)
-    {
-        ctrl_gt p_error;
-        ctrl_gt q_error;
-        assert(droop);
-        assert(droop->vdq);
-        assert(droop->idq);
-        droop->pq_inst.dat[0] = control_math<CtlScalar>::scalar_mul((droop->vdq->dat[control_math<CtlScalar>::phase_d]),
-                                    (droop->idq->dat[control_math<CtlScalar>::phase_d])) +
-                                control_math<CtlScalar>::scalar_mul((droop->vdq->dat[control_math<CtlScalar>::phase_q]),
-                                    (droop->idq->dat[control_math<CtlScalar>::phase_q]));
-        droop->pq_inst.dat[1] = control_math<CtlScalar>::scalar_mul((droop->vdq->dat[control_math<CtlScalar>::phase_q]),
-                                    (droop->idq->dat[control_math<CtlScalar>::phase_d])) -
-                                control_math<CtlScalar>::scalar_mul((droop->vdq->dat[control_math<CtlScalar>::phase_d]),
-                                    (droop->idq->dat[control_math<CtlScalar>::phase_q]));
-        droop->pq_filt.dat[0] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&droop->power_lpf[0], droop->pq_inst.dat[0]);
-        droop->pq_filt.dat[1] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&droop->power_lpf[1], droop->pq_inst.dat[1]);
-        if (!droop->flag_enable)
-        {
-            droop->frequency_ref_hz = droop->frequency_nominal_hz;
-            droop->vdq_ref.dat[control_math<CtlScalar>::phase_d] = droop->voltage_nominal;
-            droop->vdq_ref.dat[control_math<CtlScalar>::phase_q] = 0;
-            return;
-        }
-        p_error = droop->pq_filt.dat[0] - droop->pq_set.dat[0];
-        q_error = droop->pq_filt.dat[1] - droop->pq_set.dat[1];
-        droop->frequency_ref_hz = control_math<CtlScalar>::saturation_static_inline(
-            (droop->frequency_nominal_hz - control_math<CtlScalar>::scalar_mul((droop->droop_p_hz_per_pu), (p_error))),
-            (droop->frequency_nominal_hz + droop->frequency_delta_limit_hz),
-            (droop->frequency_nominal_hz - droop->frequency_delta_limit_hz));
-        droop->vdq_ref.dat[control_math<CtlScalar>::phase_d] = control_math<CtlScalar>::saturation_static_inline(
-            (droop->voltage_nominal - control_math<CtlScalar>::scalar_mul((droop->droop_q_v_per_pu), (q_error))),
-            (droop->voltage_max),
-            (droop->voltage_min));
-        droop->vdq_ref.dat[control_math<CtlScalar>::phase_q] = 0;
-    }
-
-    /**
-     * @brief Initialize the droop reference generator with nominal outputs and power correction disabled.
-     * @param[in,out] droop Droop-loop state for one converter.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_inv_gfm_droop(inv_gfm_droop_ctrl_t* droop, const inv_gfm_droop_init_t* init)
-    {
-        assert(droop);
-        assert(init);
-        assert(init->fs > 0.0f);
-        assert(init->frequency_nominal_hz > 0.0f);
-        assert(init->power_lpf_hz > 0.0f);
-        assert(init->frequency_delta_limit_hz >= 0.0f);
-        assert(init->voltage_max >= init->voltage_min);
-        droop->vdq = NULL;
-        droop->idq = NULL;
-        droop->frequency_nominal_hz = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->frequency_nominal_hz))));
-        droop->voltage_nominal = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_nominal))));
-        droop->droop_p_hz_per_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->droop_p_hz_per_pu))));
-        droop->droop_q_v_per_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->droop_q_v_per_pu))));
-        droop->frequency_delta_limit_hz = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->frequency_delta_limit_hz))));
-        droop->voltage_min = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_min))));
-        droop->voltage_max = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_max))));
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&droop->power_lpf[0], init->fs, init->power_lpf_hz);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&droop->power_lpf[1], init->fs, init->power_lpf_hz);
-        control_math<CtlScalar>::ctl_vector2_clear(&droop->pq_set);
-        droop->flag_enable = 0;
-        ctl_clear_inv_gfm_droop(droop);
-    }
+    using state = inv_gfm_droop_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

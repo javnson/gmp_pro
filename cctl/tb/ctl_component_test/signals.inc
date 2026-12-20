@@ -7,16 +7,16 @@ BENCH_CASE(dsa_trigger)
     BIND(dsa_trigger);
     DATA(ctl_dsa_trigger_t) trigger = EMPTY;
     trigger.flag_is_force_trigger = 1; // init must discard a request from the previous capture.
-    OP(ctl_init_dsa_trigger)(&trigger, OP(DSA_TRIGGER_OPTION_RISING_EDGE_AUTO), .25, 1. / 256., 1024.);
+    CALL(trigger, init, ctl_init_dsa_trigger, OP(DSA_TRIGGER_OPTION_RISING_EDGE_AUTO), .25, 1. / 256., 1024.);
     const Real x[] = {0., .125, .25, .375, .375, .375, .375, 0., .375};
     for (int k = 0; k < 9; ++k)
-        POINT("rising or timeout", OP(ctl_step_dsa_trigger)(&trigger, x[k]), k == 2 || k == 6 || k == 8);
+        POINT("rising or timeout", CALL(trigger, step, ctl_step_dsa_trigger, x[k]), k == 2 || k == 6 || k == 8);
     trigger.flag_is_force_trigger = 1;
-    OP(ctl_clear_dsa_trigger)(&trigger);
-    POINT("reset cancels request", OP(ctl_step_dsa_trigger)(&trigger, 0.), 0);
+    CALL0(trigger, clear, ctl_clear_dsa_trigger);
+    POINT("reset cancels request", CALL(trigger, step, ctl_step_dsa_trigger, 0.), 0);
     trigger.flag_is_force_trigger = 1;
-    POINT("forced", OP(ctl_step_dsa_trigger)(&trigger, 0.), 1);
-    POINT("one shot", OP(ctl_step_dsa_trigger)(&trigger, 0.), 0);
+    POINT("forced", CALL(trigger, step, ctl_step_dsa_trigger, 0.), 1);
+    POINT("one shot", CALL(trigger, step, ctl_step_dsa_trigger, 0.), 0);
 }
 
 BENCH_CASE(dsa_scope)
@@ -24,8 +24,8 @@ BENCH_CASE(dsa_scope)
     BIND(dsa_scope);
     DATA(ctl_dsa_scope_t) scope = EMPTY;
     Real storage[8] = EMPTY;
-    OP(ctl_init_dsa_scope)(&scope, storage, 8, 20000.);
-    OP(ctl_config_dsa_scope)(&scope, 2, 1);
+    CALL(scope, init, ctl_init_dsa_scope, storage, 8, 20000.);
+    CALL(scope, config, ctl_config_dsa_scope, 2, 1);
     for (int k = 0; k < 4; ++k)
     {
         const Real a = (Real)(k * .125 - .5);
@@ -36,7 +36,7 @@ BENCH_CASE(dsa_scope)
     }
     POINT("full", OP(ctl_step_dsa_scope_varargs)(&scope, 2U, (Real)2., (Real)3.), 0);
     POINT("depth", scope.current_idx, 4);
-    OP(ctl_reset_dsa_scope_tracker)(&scope);
+    CALL0(scope, reset_tracker, ctl_reset_dsa_scope_tracker);
     POINT("rewind", scope.current_idx, 0);
 }
 
@@ -52,16 +52,16 @@ BENCH_CASE(adc_channel)
 {
     BIND(adc_channel);
     DATA(adc_channel_t) adc = EMPTY;
-    OP(ctl_init_adc_channel)(&adc, 2., .5, 12, 24);
+    CALL(adc, init, ctl_init_adc_channel, 2., .5, 12, 24);
     const unsigned codes[] = {0, 1, 1024, 2048, 3072, 4095};
     for (int k = 0; k < 6; ++k)
     {
         const double converted = codes[k] / 2048. - 1.;
-        POINT("adc", OP(ctl_step_adc_channel)(&adc, codes[k]), converted);
-        POINT("port", OP(ctl_get_adc_channel_ctrl_port)(&adc)->value, converted);
+        POINT("adc", CALL(adc, step, ctl_step_adc_channel, codes[k]), converted);
+        POINT("port", CALL0(adc, get_ctrl_port, ctl_get_adc_channel_ctrl_port)->value, converted);
     }
-    OP(ctl_set_adc_channel_bias)(&adc, .25);
-    POINT("rebias", OP(ctl_step_adc_channel)(&adc, 1024), 0.);
+    CALL(adc, set_bias, ctl_set_adc_channel_bias, .25);
+    POINT("rebias", CALL(adc, step, ctl_step_adc_channel, 1024), 0.);
     DATA(dual_adc_channel_t) pair = EMPTY;
     OP(ctl_init_dual_adc_channel)(&pair, 2., .5, 12, 24);
     OP(ctl_step_dual_adc_channel)(&pair, 1024, 3584);
@@ -101,11 +101,11 @@ BENCH_CASE(pmsm_consultant)
 {
     BIND(pmsm_consultant);
     DATA(ctl_consultant_pmsm_t) machine = EMPTY;
-    OP(ctl_consultant_pmsm_init)(&machine, 4, .25, 1. / 1024., 1. / 512., .125);
-    POINT("torque", OP(ctl_consultant_pmsm_calc_torque)(&machine, -4., 8.), 6.1875);
-    POINT("tau d", OP(ctl_consultant_pmsm_tau_d)(&machine), 1. / 256.);
-    POINT("tau q", OP(ctl_consultant_pmsm_tau_q)(&machine), 1. / 128.);
-    POINT("Kt", OP(ctl_consultant_pmsm_calc_Kt_SI)(&machine), .75);
+    CALL(machine, init, ctl_consultant_pmsm_init, 4, .25, 1. / 1024., 1. / 512., .125);
+    POINT("torque", CALL(machine, calc_torque, ctl_consultant_pmsm_calc_torque, -4., 8.), 6.1875);
+    POINT("tau d", CALL0(machine, tau_d, ctl_consultant_pmsm_tau_d), 1. / 256.);
+    POINT("tau q", CALL0(machine, tau_q, ctl_consultant_pmsm_tau_q), 1. / 128.);
+    POINT("Kt", CALL0(machine, calc_Kt_SI, ctl_consultant_pmsm_calc_Kt_SI), .75);
 }
 
 BENCH_CASE(mit_mech_ctrl)
@@ -120,17 +120,17 @@ BENCH_CASE(mit_mech_ctrl)
     config.k_ff = .25;
     config.cur_limit = .75;
     config.mech_division = 2;
-    OP(ctl_init_mit_pos_ctrl)(&ctrl, &config);
-    OP(ctl_attach_mit_pos_ctrl)(&ctrl, &pos, &vel);
-    OP(ctl_enable_mit_pos_ctrl)(&ctrl);
+    CALL(ctrl, init, ctl_init_mit_pos_ctrl, &config);
+    CALL(ctrl, attach, ctl_attach_mit_pos_ctrl, &pos, &vel);
+    CALL0(ctrl, enable, ctl_enable_mit_pos_ctrl);
     const Real values[] = {0., .4375, .4375, .75};
     for (int k = 0; k < 4; ++k)
     {
-        OP(ctl_step_mit_pos_ctrl)(&ctrl, k < 2 ? 0 : 2, .125, .25, .25);
-        POINT("divided mechanical loop", OP(ctl_get_mit_pos_cmd)(&ctrl), values[k]);
+        CALL(ctrl, step, ctl_step_mit_pos_ctrl, k < 2 ? 0 : 2, .125, .25, .25);
+        POINT("divided mechanical loop", CALL0(ctrl, get_cmd, ctl_get_mit_pos_cmd), values[k]);
     }
-    OP(ctl_disable_mit_pos_ctrl)(&ctrl);
-    OP(ctl_step_mit_pos_ctrl)(&ctrl, 1, 0., 0., 0.);
+    CALL0(ctrl, disable, ctl_disable_mit_pos_ctrl);
+    CALL(ctrl, step, ctl_step_mit_pos_ctrl, 1, 0., 0., 0.);
     POINT("disable", ctrl.cur_output, 0.);
 }
 
@@ -144,15 +144,15 @@ BENCH_CASE(acim_pos_calc)
     config.sf_mech_to_elec = 2.;
     config.sf_w_to_angle = .125;
     config.i_md_min_limit_pu = .125;
-    OP(ctl_init_im_pos_calc)(&observer, &config);
-    POINT("disabled", OP(ctl_step_im_pos_calc)(&observer, 1., .5, .25), 0.);
-    OP(ctl_enable_im_pos_calc)(&observer);
-    POINT("zero flux", OP(ctl_step_im_pos_calc)(&observer, 0., .5, .25), .0625);
+    CALL(observer, init, ctl_init_im_pos_calc, &config);
+    POINT("disabled", CALL(observer, step, ctl_step_im_pos_calc, 1., .5, .25), 0.);
+    CALL0(observer, enable, ctl_enable_im_pos_calc);
+    POINT("zero flux", CALL(observer, step, ctl_step_im_pos_calc, 0., .5, .25), .0625);
     POINT("slip guard", observer.w_slip_pu, 0.);
-    POINT("integrate", OP(ctl_step_im_pos_calc)(&observer, 1., .5, .25), .140625);
+    POINT("integrate", CALL(observer, step, ctl_step_im_pos_calc, 1., .5, .25), .140625);
     POINT("slip", observer.w_slip_pu, .125);
     POINT("speed", observer.sync_spd_out.speed, .625);
-    OP(ctl_clear_im_pos_calc)(&observer);
+    CALL0(observer, clear, ctl_clear_im_pos_calc);
     POINT("clear", observer.enc_out.elec_position, 0.);
 }
 
@@ -160,12 +160,12 @@ BENCH_CASE(dac_channel)
 {
     BIND(dac_channel);
     DATA(dac_channel_t) dac = EMPTY;
-    OP(ctl_init_dac_channel)(&dac, .5, .5, 12, 24);
+    CALL(dac, init, ctl_init_dac_channel, .5, .5, 12, 24);
     for (int k = 0; k <= 8; ++k)
     {
-        OP(ctl_set_dac_channel_input)(&dac, (Real)(k / 4. - 1.));
-        POINT("12-bit output", OP(ctl_step_dac_channel)(&dac), 4095 * k / 8);
-        POINT("latched", OP(ctl_get_dac_channel_value)(&dac), 4095 * k / 8);
+        CALL(dac, set_input, ctl_set_dac_channel_input, (Real)(k / 4. - 1.));
+        POINT("12-bit output", CALL0(dac, step, ctl_step_dac_channel), 4095 * k / 8);
+        POINT("latched", CALL0(dac, get_value, ctl_get_dac_channel_value), 4095 * k / 8);
     }
 }
 
@@ -179,7 +179,7 @@ BENCH_CASE(dlog_4ch_f)
 #endif
     DATA(DLOG_4CH_F) log = EMPTY;
     Sample input[4] = EMPTY, samples[4][2] = EMPTY;
-    OP(DLOG_4CH_F_init)(&log);
+    CALL0(log, init, DLOG_4CH_F_init);
     log.input_ptr1 = input;
     log.input_ptr2 = input + 1;
     log.input_ptr3 = input + 2;
@@ -196,7 +196,7 @@ BENCH_CASE(dlog_4ch_f)
     {
         for (int channel = 0; channel < 4; ++channel)
             input[channel] = (Sample)(8 * channel + tick);
-        OP(DLOG_4CH_F_FUNC)(&log);
+        CALL0(log, FUNC, DLOG_4CH_F_FUNC);
         POINT("acquiring", log.status, tick > 0 && tick < 5 ? 2 : 1);
     }
     for (int channel = 0; channel < 4; ++channel)

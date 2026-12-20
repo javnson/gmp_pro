@@ -2,7 +2,7 @@
 /**
  * @file ladrc_pos_ctrl.hpp
  * @brief Implements a 2nd-Order LADRC-based Mechanical Position Controller (PU System).
- * @details C++17 floating-point control API derived from ctl/component/motor_control/mechanical_loop/ladrc_pos_ctrl.h.
+ * @details C++17 control API derived from ctl/component/motor_control/mechanical_loop/ladrc_pos_ctrl.h.
  */
 // Implementation: ctl/component/motor_control/mechanical_loop/src/ctl_mc_ladrc_pos_ctrl.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/ladrc2.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a 2nd-Order LADRC-based Mechanical Position Controller (PU System).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct ladrc_pos_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t;    ///< Shared type from divider.
     using ctl_ladrc2_t = typename ladrc2<CtlScalar>::ctl_ladrc2_t;       ///< Shared type from ladrc2.
@@ -34,10 +34,12 @@ template <typename CtlScalar = float> struct ladrc_pos_ctrl
     using rotation_ift =
         typename motor_universal_interface<CtlScalar>::rotation_ift; ///< Shared type from motor_universal_interface.
 
+    struct ctl_ladrc_pos_ctrl_t;
+
     /**
      * @brief Initialization parameters for the LADRC Position Controller.
      */
-    typedef struct _tag_ladrc_pos_init
+    struct ctl_ladrc_pos_init_t
     {
         /**
          * @brief Execution frequency of the inner current loop (Hz).
@@ -75,12 +77,34 @@ template <typename CtlScalar = float> struct ladrc_pos_ctrl
          * @brief Observer bandwidth (Hz) -> Rejects disturbance.
          */
         parameter_gt target_wo;
-    } ctl_ladrc_pos_init_t;
+
+        /**
+         * @brief Tune the LADRC position controller.
+         * @param[out] ctrl Destination for the initialized LADRC position controller.
+         */
+        void autotuning_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
+        {
+            parameter_gt kt = (this->torque_const > CtlScalar(1.0e-12)) ? this->torque_const : 1.0f;
+            parameter_gt i_base_local = (this->i_base > CtlScalar(1.0e-12)) ? this->i_base : 1.0f;
+            parameter_gt w_base = (this->omega_base > CtlScalar(1.0e-12)) ? this->omega_base : 1.0f;
+            parameter_gt fs_mech = this->fs / CtlScalar(this->mech_division);
+            parameter_gt b0_phy = kt / this->inertia;
+            parameter_gt b0_pu = b0_phy * i_base_local / CtlScalar(6.283185307179586476925286766559);
+            ctrl->ladrc_core.init(b0_pu, this->target_wc, this->target_wo, fs_mech);
+            ctrl->ladrc_core.set_limit((ctrl_gt)(CtlScalar((parameter_gt)(this->cur_limit))),
+                (ctrl_gt)(CtlScalar(-this->cur_limit)));
+            ctrl->scale_w_to_revs = ((ctrl_gt)(CtlScalar(w_base / CtlScalar(6.283185307179586476925286766559))));
+            ctrl->div_mech.init(this->mech_division);
+            ctrl->cur_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(this->cur_limit))));
+            ctrl->clear();
+            ctrl->flag_enable = {};
+        }
+    };
 
     /**
      * @brief Main structure for the LADRC Position Controller.
      */
-    typedef struct _tag_ladrc_pos_ctrl
+    struct ctl_ladrc_pos_ctrl_t
     {
         /**
          * @brief Position feedback interface.
@@ -122,157 +146,116 @@ template <typename CtlScalar = float> struct ladrc_pos_ctrl
          * @brief Nonzero enables the mechanical controller output.
          */
         fast_gt flag_enable;
-    } ctl_ladrc_pos_ctrl_t;
 
-    /**
-     * @brief Attaches position feedback interface.
-     * @param[in,out] ctrl LADRC position controller instance.
-     * @param[in] pos_if Position feedback interface. Keep it valid while attached.
-     */
-    static inline void ctl_attach_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, rotation_ift* pos_if)
-    {
-        ctrl->pos_if = pos_if;
-    }
-
-    /**
-     * @brief Clears the internal states of the controller.
-     * @param[in,out] ctrl LADRC position controller instance.
-     */
-    static inline void ctl_clear_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
-    {
-        ladrc2<CtlScalar>::ctl_clear_ladrc2(&ctrl->ladrc_core);
-        divider<CtlScalar>::ctl_clear_divider(&ctrl->div_mech);
-        ctrl->local_fbk_pos = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->local_ref_pos = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->prev_fbk_raw = (ctrl->pos_if != NULL) ? ctrl->pos_if->position : ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->torque_cmd = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Enables the controller with Bumpless Transfer.
-     * @param[in] current_iq_fbk Measured q-axis current in p.u. used to preload the observer.
-     * @param[in,out] ctrl LADRC position controller instance.
-     */
-    static inline void ctl_enable_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl, ctrl_gt current_iq_fbk)
-    {
-        if (ctrl->flag_enable)
-            return;
-        ctrl->local_fbk_pos = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl->local_ref_pos = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (ctrl->pos_if != NULL)
-            ctrl->prev_fbk_raw = ctrl->pos_if->position;
-        ladrc2<CtlScalar>::ctl_set_ladrc2_states(&ctrl->ladrc_core,
-            ((ctrl_gt)((CtlScalar)(0.0))),
-            ((ctrl_gt)((CtlScalar)(0.0))),
-            current_iq_fbk);
-        ctrl->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disables the controller.
-     * @param[in,out] ctrl LADRC position controller instance.
-     */
-    static inline void ctl_disable_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl)
-    {
-        ctrl->flag_enable = 0;
-        ctrl->torque_cmd = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Executes one step of the LADRC position control loop.
-     * @param[in,out] ctrl Pointer to the controller.
-     * @param[in] target_revs Signed whole mechanical revolutions of the absolute target.
-     * @param[in] target_angle_pu Fractional mechanical turn of the absolute target, in [0, 1).
-     * @param[in] ref_vel_pu Target feedforward velocity (PU, based on w_base).
-     * @param[in] ref_acc_pu Target feedforward acceleration (PU/s).
-     */
-    static inline void ctl_step_ladrc_pos_ctrl(ctl_ladrc_pos_ctrl_t* ctrl,
-        int32_t target_revs,
-        ctrl_gt target_angle_pu,
-        ctrl_gt ref_vel_pu,
-        ctrl_gt ref_acc_pu)
-    {
-        if (!ctrl->flag_enable)
+        /**
+         * @brief Attaches position feedback interface.
+         * @param[in] pos_if_arg Position feedback interface. Keep it valid while attached.
+         */
+        void attach(rotation_ift* pos_if_arg)
         {
-            ctrl->torque_cmd = ((ctrl_gt)((CtlScalar)(0.0)));
-            return;
+            this->pos_if = pos_if_arg;
         }
-        if (divider<CtlScalar>::ctl_step_divider(&ctrl->div_mech))
+
+        /**
+         * @brief Clears the internal states of the controller.
+         */
+        void clear()
         {
-            assert(ctrl->pos_if != NULL);
-            ctrl_gt current_raw = ctrl->pos_if->position;
-            ctrl_gt delta_fbk = current_raw - ctrl->prev_fbk_raw;
-            if (delta_fbk > ((ctrl_gt)((CtlScalar)(0.5))))
-                delta_fbk -= ((ctrl_gt)((CtlScalar)(1.0)));
-            else if (delta_fbk < (-((ctrl_gt)((CtlScalar)(0.5)))))
-                delta_fbk += ((ctrl_gt)((CtlScalar)(1.0)));
-            ctrl->local_fbk_pos += delta_fbk;
-            ctrl->prev_fbk_raw = current_raw;
-            ctrl_gt pos_err_pu = motor_universal_interface<CtlScalar>::ctl_calc_position_error(target_revs,
-                target_angle_pu,
-                ctrl->pos_if);
-            ctrl->local_ref_pos = ctrl->local_fbk_pos + pos_err_pu;
-            if (ctrl->local_fbk_pos > ((ctrl_gt)((CtlScalar)(10.0f))) ||
-                ctrl->local_fbk_pos < ((ctrl_gt)((CtlScalar)(-10.0f))))
+            this->ladrc_core.clear();
+            this->div_mech.clear();
+            this->local_fbk_pos = CtlScalar(0.0);
+            this->local_ref_pos = CtlScalar(0.0);
+            this->prev_fbk_raw = (this->pos_if != NULL) ? this->pos_if->position : CtlScalar(0.0);
+            this->torque_cmd = CtlScalar(0.0);
+        }
+
+        /**
+         * @brief Enables the controller with Bumpless Transfer.
+         * @param[in] current_iq_fbk Measured q-axis current in p.u. used to preload the observer.
+         */
+        void enable(ctrl_gt current_iq_fbk)
+        {
+            if (this->flag_enable)
+                return;
+            this->local_fbk_pos = CtlScalar(0.0);
+            this->local_ref_pos = CtlScalar(0.0);
+            if (this->pos_if != NULL)
+                this->prev_fbk_raw = this->pos_if->position;
+            this->ladrc_core.set_states((ctrl_gt)(CtlScalar(0.0)), (ctrl_gt)(CtlScalar(0.0)), current_iq_fbk);
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Disables the controller.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+            this->torque_cmd = CtlScalar(0.0);
+        }
+
+        /**
+         * @brief Executes one step of the LADRC position control loop.
+         * @param[in] target_revs Signed whole mechanical revolutions of the absolute target.
+         * @param[in] target_angle_pu Fractional mechanical turn of the absolute target, in [0, 1).
+         * @param[in] ref_vel_pu Target feedforward velocity (PU, based on w_base).
+         * @param[in] ref_acc_pu Target feedforward acceleration (PU/s).
+         */
+        void step(int32_t target_revs, ctrl_gt target_angle_pu, ctrl_gt ref_vel_pu, ctrl_gt ref_acc_pu)
+        {
+            if (!this->flag_enable)
             {
-                ctrl_gt shift = -ctrl->local_fbk_pos;
-                ctrl->local_fbk_pos += shift;
-                ctrl->local_ref_pos += shift;
-                ctrl->ladrc_core.z1 += shift;
+                this->torque_cmd = CtlScalar(0.0);
+                return;
             }
-            ctrl_gt ref_vel_revs = control_math<CtlScalar>::scalar_mul((ref_vel_pu), (ctrl->scale_w_to_revs));
-            ctrl_gt ref_acc_revs = control_math<CtlScalar>::scalar_mul((ref_acc_pu), (ctrl->scale_w_to_revs));
-            ctrl->torque_cmd = ladrc2<CtlScalar>::ctl_step_ladrc2(&ctrl->ladrc_core,
-                ctrl->local_ref_pos,
-                ref_vel_revs,
-                ref_acc_revs,
-                ctrl->local_fbk_pos);
+            if (this->div_mech.step())
+            {
+                assert(this->pos_if != NULL);
+                ctrl_gt current_raw = this->pos_if->position;
+                ctrl_gt delta_fbk = current_raw - this->prev_fbk_raw;
+                if (delta_fbk > CtlScalar(0.5))
+                    delta_fbk -= CtlScalar(1.0);
+                else if (delta_fbk < (-CtlScalar(0.5)))
+                    delta_fbk += CtlScalar(1.0);
+                this->local_fbk_pos += delta_fbk;
+                this->prev_fbk_raw = current_raw;
+                ctrl_gt pos_err_pu = motor_universal_interface<CtlScalar>::ctl_calc_position_error(target_revs,
+                    target_angle_pu,
+                    this->pos_if);
+                this->local_ref_pos = this->local_fbk_pos + pos_err_pu;
+                if (this->local_fbk_pos > CtlScalar(10.0f) || this->local_fbk_pos < CtlScalar(-10.0f))
+                {
+                    ctrl_gt shift = -this->local_fbk_pos;
+                    this->local_fbk_pos += shift;
+                    this->local_ref_pos += shift;
+                    this->ladrc_core.z1 += shift;
+                }
+                ctrl_gt ref_vel_revs = (ref_vel_pu * this->scale_w_to_revs);
+                ctrl_gt ref_acc_revs = (ref_acc_pu * this->scale_w_to_revs);
+                this->torque_cmd =
+                    this->ladrc_core.step(this->local_ref_pos, ref_vel_revs, ref_acc_revs, this->local_fbk_pos);
+            }
         }
-    }
 
-    /**
-     * @brief Gets the calculated current/torque command (PU).
-     * @param[in] ctrl LADRC position controller instance.
-     * @return Torque request in the controller output domain.
-     */
-    static inline ctrl_gt ctl_get_ladrc_pos_cmd(const ctl_ladrc_pos_ctrl_t* ctrl)
-    {
-        return ctrl->torque_cmd;
-    }
+        /**
+         * @brief Gets the calculated current/torque command (PU).
+         * @return Torque request in the controller output domain.
+         */
+        ctrl_gt get_cmd() const
+        {
+            return this->torque_cmd;
+        }
 
-    /**
-     * @brief Gets the estimated highly-filtered velocity from the LESO (in PU based on w_base).
-     * @param[in] ctrl LADRC position controller instance.
-     * @return Estimated velocity in p.u.
-     */
-    static inline ctrl_gt ctl_get_ladrc_pos_velocity_pu(const ctl_ladrc_pos_ctrl_t* ctrl)
-    {
-        return control_math<CtlScalar>::scalar_div((ladrc2<CtlScalar>::ctl_get_ladrc2_velocity(&ctrl->ladrc_core)),
-            (ctrl->scale_w_to_revs));
-    }
+        /**
+         * @brief Gets the estimated highly-filtered velocity from the LESO (in PU based on w_base).
+         * @return Estimated velocity in p.u.
+         */
+        ctrl_gt get_velocity_pu() const
+        {
+            return (CtlScalar(this->ladrc_core.get_velocity()) / this->scale_w_to_revs);
+        }
+    };
 
-    /**
-     * @brief Tune the LADRC position controller.
-     * @param[in] init Motor data, per-unit bases, loop rates and tuning targets.
-     * @param[out] ctrl Destination for the initialized LADRC position controller.
-     */
-    static inline void ctl_autotuning_ladrc_pos_ctrl(ctl_ladrc_pos_init_t* init, ctl_ladrc_pos_ctrl_t* ctrl)
-    {
-        parameter_gt kt = (init->torque_const > ((parameter_gt)(1.0e-12))) ? init->torque_const : 1.0f;
-        parameter_gt i_base = (init->i_base > ((parameter_gt)(1.0e-12))) ? init->i_base : 1.0f;
-        parameter_gt w_base = (init->omega_base > ((parameter_gt)(1.0e-12))) ? init->omega_base : 1.0f;
-        parameter_gt fs_mech = init->fs / (parameter_gt)init->mech_division;
-        parameter_gt b0_phy = kt / init->inertia;
-        parameter_gt b0_pu = b0_phy * i_base / ((parameter_gt)(6.283185307179586476925286766559));
-        ladrc2<CtlScalar>::ctl_init_ladrc2(&ctrl->ladrc_core, b0_pu, init->target_wc, init->target_wo, fs_mech);
-        ladrc2<CtlScalar>::ctl_set_ladrc2_limit(&ctrl->ladrc_core,
-            ((ctrl_gt)((CtlScalar)((parameter_gt)(init->cur_limit)))),
-            ((ctrl_gt)((CtlScalar)(-init->cur_limit))));
-        ctrl->scale_w_to_revs = ((ctrl_gt)((CtlScalar)(w_base / ((parameter_gt)(6.283185307179586476925286766559)))));
-        divider<CtlScalar>::ctl_init_divider(&ctrl->div_mech, init->mech_division);
-        ctrl->cur_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->cur_limit))));
-        ctl_clear_ladrc_pos_ctrl(ctrl);
-        ctrl->flag_enable = 0;
-    }
+    using state = ctl_ladrc_pos_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

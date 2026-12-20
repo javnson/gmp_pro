@@ -2,13 +2,14 @@
 /**
  * @file sogi.hpp
  * @brief Provides a continuous-form Second-Order Generalized Integrator (SOGI).
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/continuous/sogi.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/continuous/sogi.h.
  */
 // Implementation: ctl/component/intrinsic/continuous/src/ctl_sogi.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a continuous-form Second-Order Generalized Integrator (SOGI).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sogi
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -40,7 +40,7 @@ template <typename CtlScalar = float> struct sogi
      * Quadrature (Low-Pass) Output:
      * @f[ \frac{Y_q(s)}{U(s)} = \frac{k \omega_r^2}{s^2 + k \omega_r s + \omega_r^2} @f]
      */
-    typedef struct _tag_sogi_t
+    struct ctl_sogi_t
     {
         /**
          * @brief Damping factor (k).
@@ -66,76 +66,68 @@ template <typename CtlScalar = float> struct sogi
          * @brief Intermediate variable for calculation.
          */
         ctrl_gt integrate_reference;
-    } ctl_sogi_t;
 
-    /**
-     * @brief Clears the internal states of the SOGI controller.
-     * @param[out] sogi Pointer to the SOGI instance.
-     */
-    static inline void ctl_clear_sogi(ctl_sogi_t* sogi)
-    {
-        sogi->d_integrate = ((ctrl_gt)((CtlScalar)(0.0)));
-        sogi->q_integrate = ((ctrl_gt)((CtlScalar)(0.0)));
-        sogi->integrate_reference = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears the internal states of the SOGI controller.
+         */
+        void clear()
+        {
+            this->d_integrate = CtlScalar(0.0);
+            this->q_integrate = CtlScalar(0.0);
+            this->integrate_reference = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Executes one step of the SOGI controller.
-     * @param[in,out] sogi Pointer to the SOGI instance.
-     * @param[in] input The current input signal.
-     * @return ctrl_gt The gain-adjusted direct (in-phase) output.
-     */
-    static inline ctrl_gt ctl_step_sogi(ctl_sogi_t* sogi, ctrl_gt input)
-    {
-        ctrl_gt err = input - sogi->d_integrate;
-        sogi->integrate_reference = control_math<CtlScalar>::scalar_mul((sogi->k_damp), (err));
-        sogi->d_integrate +=
-            control_math<CtlScalar>::scalar_mul((sogi->k_r), (sogi->integrate_reference - sogi->q_integrate));
-        sogi->q_integrate += control_math<CtlScalar>::scalar_mul((sogi->k_r), (sogi->d_integrate));
-        return control_math<CtlScalar>::scalar_mul((sogi->d_integrate), (sogi->gain));
-    }
+        /**
+         * @brief Executes one step of the SOGI controller.
+         * @param[in] input The current input signal.
+         * @return ctrl_gt The gain-adjusted direct (in-phase) output.
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            ctrl_gt err = input - this->d_integrate;
+            this->integrate_reference = (this->k_damp * err);
+            this->d_integrate += (this->k_r * (this->integrate_reference - this->q_integrate));
+            this->q_integrate += (this->k_r * this->d_integrate);
+            return (this->d_integrate * this->gain);
+        }
 
-    /**
-     * @brief Gets the direct (in-phase) output before gain application.
-     * @param[in] sogi Pointer to the SOGI instance.
-     * @return ctrl_gt The direct signal component.
-     */
-    static inline ctrl_gt ctl_get_sogi_direct_out(ctl_sogi_t* sogi)
-    {
-        return sogi->d_integrate;
-    }
+        /**
+         * @brief Gets the direct (in-phase) output before gain application.
+         * @return ctrl_gt The direct signal component.
+         */
+        ctrl_gt get_direct_out()
+        {
+            return this->d_integrate;
+        }
 
-    /**
-     * @brief Gets the quadrature output.
-     * @param[in] sogi Pointer to the SOGI instance.
-     * @return ctrl_gt The quadrature signal component.
-     */
-    static inline ctrl_gt ctl_get_sogi_quadrature_out(ctl_sogi_t* sogi)
-    {
-        return sogi->q_integrate;
-    }
+        /**
+         * @brief Gets the quadrature output.
+         * @return ctrl_gt The quadrature signal component.
+         */
+        ctrl_gt get_quadrature_out()
+        {
+            return this->q_integrate;
+        }
 
-    /**
-     * @brief Initializes the continuous-form SOGI controller.
-     * @param[out] sogi Pointer to the SOGI instance.
-     * @param[in] gain Overall gain of the controller.
-     * @param[in] freq_r Resonant frequency in Hz.
-     * @param[in] damp Damping factor k (a value of sqrt(2) is common).
-     * @param[in] fs Sampling frequency in Hz.
-     */
-    static inline void ctl_init_sogi(ctl_sogi_t* sogi,
-        parameter_gt gain,
-        parameter_gt freq_r,
-        parameter_gt damp,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        parameter_gt Ts = 1.0f / fs;
-        parameter_gt omega_r = 2.0f * ((parameter_gt)(3.141592653589793238462643383279)) * freq_r;
-        sogi->gain = ((ctrl_gt)((CtlScalar)(gain)));
-        sogi->k_damp = ((ctrl_gt)((CtlScalar)(damp)));
-        sogi->k_r = ((ctrl_gt)((CtlScalar)(omega_r * Ts)));
-        ctl_clear_sogi(sogi);
-    }
+        /**
+         * @brief Initializes the continuous-form SOGI controller.
+         * @param[in] gain_arg Overall gain of the controller.
+         * @param[in] freq_r Resonant frequency in Hz.
+         * @param[in] damp Damping factor k (a value of sqrt(2) is common).
+         * @param[in] fs Sampling frequency in Hz.
+         */
+        void init(parameter_gt gain_arg, parameter_gt freq_r, parameter_gt damp, parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            parameter_gt Ts = 1.0f / fs;
+            parameter_gt omega_r = 2.0f * CtlScalar(3.141592653589793238462643383279) * freq_r;
+            this->gain = CtlScalar(gain_arg);
+            this->k_damp = CtlScalar(damp);
+            this->k_r = CtlScalar(omega_r * Ts);
+            this->clear();
+        }
+    };
+
+    using state = ctl_sogi_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

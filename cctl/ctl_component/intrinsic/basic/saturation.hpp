@@ -2,13 +2,14 @@
 /**
  * @file saturation.hpp
  * @brief Provides standard and bipolar saturation (limiter) blocks.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/basic/saturation.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/basic/saturation.h.
  */
 // Implementation: ctl/component/intrinsic/basic/src/ctl_saturation.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,19 +17,18 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides standard and bipolar saturation (limiter) blocks.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct saturation
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
 
     /**
      * @brief Data structure for a standard saturation block.
      */
-    typedef struct _tag_saturation_t
+    struct ctl_saturation_t
     {
         /**
          * @brief The last calculated output.
@@ -42,32 +42,42 @@ template <typename CtlScalar = float> struct saturation
          * @brief The upper limit of the output.
          */
         ctrl_gt out_max;
-    } ctl_saturation_t;
 
-    /**
-     * @brief Executes one step of the saturation block.
-     * @details Clamps the input value to be within [out_min, out_max].
-     * @param[in,out] obj Pointer to the saturation instance.
-     * @param[in] input The signal to be limited.
-     * @return ctrl_gt The saturated output value.
-     */
-    static inline ctrl_gt ctl_step_saturation(ctl_saturation_t* obj, ctrl_gt input)
-    {
-        obj->out = control_math<CtlScalar>::saturation_static_inline((input), (obj->out_max), (obj->out_min));
-        return obj->out;
-    }
+        /**
+         * @brief Executes one step of the saturation block.
+         * @details Clamps the input value to be within [out_min, out_max].
+         * @param[in] input The signal to be limited.
+         * @return ctrl_gt The saturated output value.
+         */
+        ctrl_gt step(ctrl_gt input)
+        {
+            this->out = control_math<CtlScalar>::saturation_static_inline((input), (this->out_max), (this->out_min));
+            return this->out;
+        }
 
-    /**
-     * @brief Sets new limits for the saturation block.
-     * @param[out] obj Pointer to the saturation instance.
-     * @param[in] out_min The new lower limit.
-     * @param[in] out_max The new upper limit.
-     */
-    static inline void ctl_set_saturation_limits(ctl_saturation_t* obj, ctrl_gt out_min, ctrl_gt out_max)
-    {
-        obj->out_min = out_min;
-        obj->out_max = out_max;
-    }
+        /**
+         * @brief Sets new limits for the saturation block.
+         * @param[in] out_min_arg The new lower limit.
+         * @param[in] out_max_arg The new upper limit.
+         */
+        void set_limits(ctrl_gt out_min_arg, ctrl_gt out_max_arg)
+        {
+            this->out_min = out_min_arg;
+            this->out_max = out_max_arg;
+        }
+
+        /**
+         * @brief Initializes the standard saturation block.
+         * @param[in] out_min_arg The lower saturation limit.
+         * @param[in] out_max_arg The upper saturation limit.
+         */
+        void init(ctrl_gt out_min_arg, ctrl_gt out_max_arg)
+        {
+            assert(out_min_arg < out_max_arg);
+            this->out_min = out_min_arg;
+            this->out_max = out_max_arg;
+        }
+    };
 
     /**
      * @brief Data structure for a bipolar saturation block.
@@ -76,7 +86,7 @@ template <typename CtlScalar = float> struct saturation
      * For negative inputs, the output is clamped to [-out_max, -out_min].
      * This is useful for creating a dead-zone around zero if out_min > 0.
      */
-    typedef struct _tag_bipolar_saturation_t
+    struct ctl_bipolar_saturation_t
     {
         /**
          * @brief The last calculated output.
@@ -90,30 +100,44 @@ template <typename CtlScalar = float> struct saturation
          * @brief The outer limit (magnitude). Should be positive.
          */
         ctrl_gt out_max;
-    } ctl_bipolar_saturation_t;
 
-    /**
-     * @brief Executes one step of the bipolar saturation block.
-     * @param[in,out] obj Pointer to the bipolar saturation instance.
-     * @param[in] input The signal to be limited.
-     * @return ctrl_gt The saturated output value.
-     */
-    static inline ctrl_gt ctl_step_bipolar_saturation(ctl_bipolar_saturation_t* obj, ctrl_gt input)
-    {
-        if (input > 0)
+        /**
+         * @brief Executes one step of the bipolar saturation block.
+         * @param[in] input The signal to be limited.
+         * @return ctrl_gt The saturated output value.
+         */
+        ctrl_gt step(ctrl_gt input)
         {
-            obj->out = control_math<CtlScalar>::saturation_static_inline((input), (obj->out_max), (obj->out_min));
+            if (input > 0)
+            {
+                this->out =
+                    control_math<CtlScalar>::saturation_static_inline((input), (this->out_max), (this->out_min));
+            }
+            else if (input < 0)
+            {
+                this->out =
+                    control_math<CtlScalar>::saturation_static_inline((input), (-this->out_min), (-this->out_max));
+            }
+            else
+            {
+                this->out = CtlScalar(0.0);
+            }
+            return this->out;
         }
-        else if (input < 0)
+
+        /**
+         * @brief Initializes the bipolar saturation block.
+         * @param[in] out_min_arg The inner limit (e.g., dead-zone edge). Must be >= 0.
+         * @param[in] out_max_arg The outer limit. Must be >= out_min.
+         */
+        void init(ctrl_gt out_min_arg, ctrl_gt out_max_arg)
         {
-            obj->out = control_math<CtlScalar>::saturation_static_inline((input), (-obj->out_min), (-obj->out_max));
+            assert(out_min_arg < out_max_arg);
+            this->out_min = out_min_arg;
+            this->out_max = out_max_arg;
+            this->out = {};
         }
-        else
-        {
-            obj->out = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        return obj->out;
-    }
+    };
 
     /**
      * @brief Data structure for a atan soft saturation block.
@@ -121,7 +145,7 @@ template <typename CtlScalar = float> struct saturation
      * @f[ out = gain\times tan^{-1} (sf \times x) @f]
      * output will clamp to [-gain, gain].
      */
-    typedef struct _tag_atan_saturation_t
+    struct ctl_atan_saturation_t
     {
         /**
          * @brief The last calculated output.
@@ -135,60 +159,31 @@ template <typename CtlScalar = float> struct saturation
          * @brief The input scale factor
          */
         ctrl_gt sf;
-    } ctl_atan_saturation_t;
 
-    /**
-     * @brief step the soft atan saturation module.
-     * @param[in] sat handle of saturation.
-     * @param[in] input input to saturation.
-     * @return Output after applying the configured nonlinear limit.
-     */
-    static inline ctrl_gt ctl_step_atanh_saturation(ctl_atan_saturation_t* sat, ctrl_gt input)
-    {
-        sat->out = control_math<CtlScalar>::scalar_mul((sat->gain),
-            (std::atan2((control_math<CtlScalar>::scalar_mul((input), (sat->sf))), (((ctrl_gt)((CtlScalar)(1.0)))))));
-        return sat->out;
-    }
+        /**
+         * @brief step the soft atan saturation module.
+         * @param[in] input input to saturation.
+         * @return Output after applying the configured nonlinear limit.
+         */
+        ctrl_gt step_atanh_saturation(ctrl_gt input)
+        {
+            this->out = (this->gain * std::atan2(((input * this->sf)), (CtlScalar(1.0))));
+            return this->out;
+        }
 
-    /**
-     * @brief Initializes the standard saturation block.
-     * @param[out] obj Pointer to the saturation instance.
-     * @param[in] out_min The lower saturation limit.
-     * @param[in] out_max The upper saturation limit.
-     */
-    static inline void ctl_init_saturation(ctl_saturation_t* obj, ctrl_gt out_min, ctrl_gt out_max)
-    {
-        assert(out_min < out_max);
-        obj->out_min = out_min;
-        obj->out_max = out_max;
-    }
+        /**
+         * @brief initialize a atan soft saturation module.
+         * @param[in] gain_arg gain of saturatioin output.
+         * @param[in] scale_factor scale factor of input
+         */
+        void init_atanh_saturation(ctrl_gt gain_arg, ctrl_gt scale_factor)
+        {
+            this->gain = (gain_arg * (ctrl_gt)(CtlScalar(0.636619772367581343075535053490)));
+            this->sf = scale_factor;
+            this->out = {};
+        }
+    };
 
-    /**
-     * @brief Initializes the bipolar saturation block.
-     * @param[out] obj Pointer to the bipolar saturation instance.
-     * @param[in] out_min The inner limit (e.g., dead-zone edge). Must be >= 0.
-     * @param[in] out_max The outer limit. Must be >= out_min.
-     */
-    static inline void ctl_init_bipolar_saturation(ctl_bipolar_saturation_t* obj, ctrl_gt out_min, ctrl_gt out_max)
-    {
-        assert(out_min < out_max);
-        obj->out_min = out_min;
-        obj->out_max = out_max;
-        obj->out = 0;
-    }
-
-    /**
-     * @brief initialize a atan soft saturation module.
-     * @param[out] sat handle of saturation
-     * @param[in] gain gain of saturatioin output.
-     * @param[in] scale_factor scale factor of input
-     */
-    static inline void ctl_init_atanh_saturation(ctl_atan_saturation_t* sat, ctrl_gt gain, ctrl_gt scale_factor)
-    {
-        sat->gain =
-            control_math<CtlScalar>::scalar_mul((gain), (((ctrl_gt)((CtlScalar)(0.636619772367581343075535053490)))));
-        sat->sf = scale_factor;
-        sat->out = 0;
-    }
+    using state = ctl_saturation_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

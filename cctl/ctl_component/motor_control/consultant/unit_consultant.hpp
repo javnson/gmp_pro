@@ -2,11 +2,12 @@
 /**
  * @file unit_consultant.hpp
  * @brief Convert motor nameplate speed constants to flux linkage.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/consultant/unit_consultant.h.
+ * @details C++17 control API derived from ctl/component/motor_control/consultant/unit_consultant.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -14,12 +15,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Convert motor nameplate speed constants to flux linkage.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct unit_consultant
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**

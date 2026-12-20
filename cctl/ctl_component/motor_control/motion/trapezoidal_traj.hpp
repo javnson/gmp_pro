@@ -2,7 +2,7 @@
 /**
  * @file trapezoidal_traj.hpp
  * @brief Implements an industrial-grade Trapezoidal Trajectory Planner (Speed PU Base).
- * @details C++17 floating-point control API derived from ctl/component/motor_control/motion/trapezoidal_traj.h.
+ * @details C++17 control API derived from ctl/component/motor_control/motion/trapezoidal_traj.h.
  */
 // Implementation: ctl/component/motor_control/motion/src/ctl_mc_trapezoudal_traj.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements an industrial-grade Trapezoidal Trajectory Planner (Speed PU Base).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct trapezoidal_traj
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t;    ///< Shared type from divider.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
@@ -35,7 +35,7 @@ template <typename CtlScalar = float> struct trapezoidal_traj
     /**
      * @brief Initialization parameters for the Trapezoidal Planner.
      */
-    typedef struct _tag_trap_planner_init
+    struct ctl_trap_planner_init_t
     {
         /**
          * @brief Execution frequency of the motion layer (Hz).
@@ -61,12 +61,12 @@ template <typename CtlScalar = float> struct trapezoidal_traj
          * @brief Time threshold to trigger divergence fault (ms).
          */
         parameter_gt fault_time_ms;
-    } ctl_trap_planner_init_t;
+    };
 
     /**
      * @brief Main structure for the trapezoidal trajectory planner.
      */
-    typedef struct _tag_trap_planner
+    struct ctl_trap_planner_t
     {
         /**
          * @brief Real position feedback (Used for divergence protection).
@@ -140,7 +140,166 @@ template <typename CtlScalar = float> struct trapezoidal_traj
          * @brief Status: Target has been reached exactly.
          */
         fast_gt flag_target_reached;
-    } ctl_trap_planner_t;
+
+        /**
+         * @brief Attaches feedback and shared divider to the planner.
+         * @param[in] pos_if_arg Position feedback interface. Keep it valid while attached.
+         * @param[in] div_shared_arg Divider interface for div shared.
+         */
+        void attach(rotation_ift* pos_if_arg, ctl_divider_t* div_shared_arg)
+        {
+            assert(pos_if_arg != NULL);
+            assert(div_shared_arg != NULL);
+            assert(div_shared_arg->target >= 3);
+            this->pos_if = pos_if_arg;
+            this->div_shared = div_shared_arg;
+        }
+
+        /**
+         * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
+         */
+        void sync()
+        {
+            if (this->pos_if)
+            {
+                this->planner_revs = this->pos_if->revolutions;
+                this->planner_angle = this->pos_if->position;
+                this->target_revs = this->planner_revs;
+                this->target_angle = this->planner_angle;
+            }
+            this->planner_vel_pu = CtlScalar(0.0);
+            this->divergence_cnt = {};
+            this->flag_fault_divergence = {};
+            this->flag_target_reached = 1;
+        }
+
+        /**
+         * @brief Sets a new absolute target position.
+         * @param[in] target_revs_arg Whole turns of the position reference.
+         * @param[in] target_angle_arg Fractional turn of the commanded mechanical position.
+         */
+        void set_trap_target(int32_t target_revs_arg, ctrl_gt target_angle_arg)
+        {
+            this->target_revs = target_revs_arg;
+            this->target_angle = target_angle_arg;
+            this->flag_target_reached = {};
+        }
+
+        /**
+         * @brief Executes Time-Division Multiplexed (TDM) Trajectory Planning & Protection.
+         */
+        void step_tdm()
+        {
+            if (!this->flag_enable || this->flag_fault_divergence)
+                return;
+            uint32_t cur_slot = this->div_shared->get_cnt();
+            if (cur_slot == 1)
+            {
+                ctrl_gt dist_to_go = ctl_calc_pure_pos_err(this->target_revs,
+                    this->target_angle,
+                    this->planner_revs,
+                    this->planner_angle);
+                ctrl_gt abs_dist = (dist_to_go > CtlScalar(0.0)) ? dist_to_go : -dist_to_go;
+                ctrl_gt abs_vel =
+                    (this->planner_vel_pu > CtlScalar(0.0)) ? this->planner_vel_pu : -this->planner_vel_pu;
+                if (abs_dist <= this->arrival_tol_revs && abs_vel <= this->max_accel_step)
+                {
+                    this->planner_vel_pu = CtlScalar(0.0);
+                    this->planner_revs = this->target_revs;
+                    this->planner_angle = this->target_angle;
+                    this->flag_target_reached = 1;
+                    return;
+                }
+                ctrl_gt direction = (dist_to_go > CtlScalar(0.0)) ? CtlScalar(1.0) : (-CtlScalar(1.0));
+                ctrl_gt v_sq = (this->planner_vel_pu * this->planner_vel_pu);
+                ctrl_gt braking_v_sq = (this->coef_brake_s_to_vsq * abs_dist);
+                ctrl_gt dir_judge = (dist_to_go * this->planner_vel_pu);
+                fast_gt moving_towards = (dir_judge >= CtlScalar(0.0)) ? 1 : 0;
+                ctrl_gt accel = CtlScalar(0.0);
+                if (moving_towards && (v_sq >= braking_v_sq))
+                {
+                    accel = (-direction * this->max_accel_step);
+                }
+                else
+                {
+                    accel = (direction * this->max_accel_step);
+                }
+                this->planner_vel_pu += accel;
+                this->planner_vel_pu = control_math<CtlScalar>::saturation_static_inline((this->planner_vel_pu),
+                    (this->max_vel_limit),
+                    (-this->max_vel_limit));
+                ctrl_gt delta_angle = (this->planner_vel_pu * this->scale_v_to_rev);
+                this->planner_angle += delta_angle;
+                while (this->planner_angle >= CtlScalar(1.0))
+                {
+                    this->planner_angle -= CtlScalar(1.0);
+                    this->planner_revs++;
+                }
+                while (this->planner_angle < CtlScalar(0.0))
+                {
+                    this->planner_angle += CtlScalar(1.0);
+                    this->planner_revs--;
+                }
+            }
+            else if (cur_slot == 2)
+            {
+                ctrl_gt following_error = ctl_calc_pure_pos_err(this->planner_revs,
+                    this->planner_angle,
+                    this->pos_if->revolutions,
+                    this->pos_if->position);
+                ctrl_gt abs_err = (following_error > CtlScalar(0.0)) ? following_error : -following_error;
+                if (abs_err > this->tracking_err_limit)
+                {
+                    this->divergence_cnt++;
+                    if (this->divergence_cnt >= this->divergence_limit)
+                    {
+                        this->flag_fault_divergence = 1;
+                        this->planner_vel_pu = CtlScalar(0.0);
+                    }
+                }
+                else
+                {
+                    if (this->divergence_cnt > 0)
+                        this->divergence_cnt--;
+                }
+            }
+        }
+
+        /**
+         * @brief Initialize the trap planner.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const ctl_trap_planner_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs_motion > CtlScalar(1.0e-12)) ? init->fs_motion : 1000.0f;
+            parameter_gt omega_base = (init->omega_base > CtlScalar(1.0e-12)) ? init->omega_base : 1.0f;
+            parameter_gt max_vel_limit_phy = init->max_vel_pu;
+            parameter_gt max_accel_step_phy = init->max_accel_pu / fs_safe;
+            parameter_gt scale_v_to_rev_phy = omega_base / (CtlScalar(6.283185307179586476925286766559) * fs_safe);
+            parameter_gt c_brake_phy = (2.0f * max_accel_step_phy) / scale_v_to_rev_phy;
+            parameter_gt tol_revs_phy = max_accel_step_phy * scale_v_to_rev_phy * 1.5f;
+            this->max_vel_limit = CtlScalar(max_vel_limit_phy);
+            this->max_accel_step = CtlScalar(max_accel_step_phy);
+            this->scale_v_to_rev = CtlScalar(scale_v_to_rev_phy);
+            this->coef_brake_s_to_vsq = CtlScalar(c_brake_phy);
+            this->arrival_tol_revs = CtlScalar(tol_revs_phy);
+            this->tracking_err_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->tracking_err_limit))));
+            this->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
+            if (this->divergence_limit < 1)
+                this->divergence_limit = 1;
+            this->planner_revs = {};
+            this->planner_angle = CtlScalar(0.0);
+            this->planner_vel_pu = CtlScalar(0.0);
+            this->target_revs = {};
+            this->target_angle = CtlScalar(0.0);
+            this->pos_if = NULL;
+            this->div_shared = NULL;
+            this->divergence_cnt = {};
+            this->flag_enable = {};
+            this->flag_fault_divergence = {};
+            this->flag_target_reached = 1;
+        }
+    };
 
     /**
      * @brief Internal Helper: Safely calculates pure position difference (Target - Feedback).
@@ -154,178 +313,12 @@ template <typename CtlScalar = float> struct trapezoidal_traj
     {
         int32_t d_revs = t_revs - f_revs;
         if (d_revs > 100)
-            return ((ctrl_gt)((CtlScalar)(100.0f)));
+            return CtlScalar(100.0f);
         if (d_revs < -100)
-            return ((ctrl_gt)((CtlScalar)(-100.0f)));
-        return ((ctrl_gt)((CtlScalar)((CtlScalar)d_revs))) + (t_ang - f_ang);
+            return CtlScalar(-100.0f);
+        return ((ctrl_gt)(CtlScalar((CtlScalar)d_revs))) + (t_ang - f_ang);
     }
 
-    /**
-     * @brief Attaches feedback and shared divider to the planner.
-     * @param[in,out] planner Trap planner instance.
-     * @param[in] pos_if Position feedback interface. Keep it valid while attached.
-     * @param[in] div_shared Divider interface for div shared.
-     */
-    static inline void ctl_attach_trap_planner(ctl_trap_planner_t* planner,
-        rotation_ift* pos_if,
-        ctl_divider_t* div_shared)
-    {
-        assert(pos_if != NULL);
-        assert(div_shared != NULL);
-        assert(div_shared->target >= 3);
-        planner->pos_if = pos_if;
-        planner->div_shared = div_shared;
-    }
-
-    /**
-     * @brief Bumpless Sync: Snaps the planner's ideal states to the actual motor feedback.
-     * @param[in,out] planner Trap planner instance.
-     */
-    static inline void ctl_sync_trap_planner(ctl_trap_planner_t* planner)
-    {
-        if (planner->pos_if)
-        {
-            planner->planner_revs = planner->pos_if->revolutions;
-            planner->planner_angle = planner->pos_if->position;
-            planner->target_revs = planner->planner_revs;
-            planner->target_angle = planner->planner_angle;
-        }
-        planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->divergence_cnt = 0;
-        planner->flag_fault_divergence = 0;
-        planner->flag_target_reached = 1;
-    }
-
-    /**
-     * @brief Sets a new absolute target position.
-     * @param[in,out] planner Trap planner instance.
-     * @param[in] target_revs Whole turns of the position reference.
-     * @param[in] target_angle Fractional turn of the commanded mechanical position.
-     */
-    static inline void ctl_set_trap_target(ctl_trap_planner_t* planner, int32_t target_revs, ctrl_gt target_angle)
-    {
-        planner->target_revs = target_revs;
-        planner->target_angle = target_angle;
-        planner->flag_target_reached = 0;
-    }
-
-    /**
-     * @brief Executes Time-Division Multiplexed (TDM) Trajectory Planning & Protection.
-     * @param[in,out] planner Trap planner instance.
-     */
-    static inline void ctl_step_trap_planner_tdm(ctl_trap_planner_t* planner)
-    {
-        if (!planner->flag_enable || planner->flag_fault_divergence)
-            return;
-        uint32_t cur_slot = divider<CtlScalar>::ctl_divider_get_cnt(planner->div_shared);
-        if (cur_slot == 1)
-        {
-            ctrl_gt dist_to_go = ctl_calc_pure_pos_err(planner->target_revs,
-                planner->target_angle,
-                planner->planner_revs,
-                planner->planner_angle);
-            ctrl_gt abs_dist = (dist_to_go > ((ctrl_gt)((CtlScalar)(0.0)))) ? dist_to_go : -dist_to_go;
-            ctrl_gt abs_vel = (planner->planner_vel_pu > ((ctrl_gt)((CtlScalar)(0.0)))) ? planner->planner_vel_pu
-                                                                                        : -planner->planner_vel_pu;
-            if (abs_dist <= planner->arrival_tol_revs && abs_vel <= planner->max_accel_step)
-            {
-                planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                planner->planner_revs = planner->target_revs;
-                planner->planner_angle = planner->target_angle;
-                planner->flag_target_reached = 1;
-                return;
-            }
-            ctrl_gt direction = (dist_to_go > ((ctrl_gt)((CtlScalar)(0.0)))) ? ((ctrl_gt)((CtlScalar)(1.0)))
-                                                                             : (-((ctrl_gt)((CtlScalar)(1.0))));
-            ctrl_gt v_sq = control_math<CtlScalar>::scalar_mul((planner->planner_vel_pu), (planner->planner_vel_pu));
-            ctrl_gt braking_v_sq = control_math<CtlScalar>::scalar_mul((planner->coef_brake_s_to_vsq), (abs_dist));
-            ctrl_gt dir_judge = control_math<CtlScalar>::scalar_mul((dist_to_go), (planner->planner_vel_pu));
-            fast_gt moving_towards = (dir_judge >= ((ctrl_gt)((CtlScalar)(0.0)))) ? 1 : 0;
-            ctrl_gt accel = ((ctrl_gt)((CtlScalar)(0.0)));
-            if (moving_towards && (v_sq >= braking_v_sq))
-            {
-                accel = control_math<CtlScalar>::scalar_mul((-direction), (planner->max_accel_step));
-            }
-            else
-            {
-                accel = control_math<CtlScalar>::scalar_mul((direction), (planner->max_accel_step));
-            }
-            planner->planner_vel_pu += accel;
-            planner->planner_vel_pu = control_math<CtlScalar>::saturation_static_inline((planner->planner_vel_pu),
-                (planner->max_vel_limit),
-                (-planner->max_vel_limit));
-            ctrl_gt delta_angle =
-                control_math<CtlScalar>::scalar_mul((planner->planner_vel_pu), (planner->scale_v_to_rev));
-            planner->planner_angle += delta_angle;
-            while (planner->planner_angle >= ((ctrl_gt)((CtlScalar)(1.0))))
-            {
-                planner->planner_angle -= ((ctrl_gt)((CtlScalar)(1.0)));
-                planner->planner_revs++;
-            }
-            while (planner->planner_angle < ((ctrl_gt)((CtlScalar)(0.0))))
-            {
-                planner->planner_angle += ((ctrl_gt)((CtlScalar)(1.0)));
-                planner->planner_revs--;
-            }
-        }
-        else if (cur_slot == 2)
-        {
-            ctrl_gt following_error = ctl_calc_pure_pos_err(planner->planner_revs,
-                planner->planner_angle,
-                planner->pos_if->revolutions,
-                planner->pos_if->position);
-            ctrl_gt abs_err = (following_error > ((ctrl_gt)((CtlScalar)(0.0)))) ? following_error : -following_error;
-            if (abs_err > planner->tracking_err_limit)
-            {
-                planner->divergence_cnt++;
-                if (planner->divergence_cnt >= planner->divergence_limit)
-                {
-                    planner->flag_fault_divergence = 1;
-                    planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-                }
-            }
-            else
-            {
-                if (planner->divergence_cnt > 0)
-                    planner->divergence_cnt--;
-            }
-        }
-    }
-
-    /**
-     * @brief Initialize the trap planner.
-     * @param[out] planner Trap planner instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_trap_planner(ctl_trap_planner_t* planner, const ctl_trap_planner_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs_motion > ((parameter_gt)(1.0e-12))) ? init->fs_motion : 1000.0f;
-        parameter_gt omega_base = (init->omega_base > ((parameter_gt)(1.0e-12))) ? init->omega_base : 1.0f;
-        parameter_gt max_vel_limit_phy = init->max_vel_pu;
-        parameter_gt max_accel_step_phy = init->max_accel_pu / fs_safe;
-        parameter_gt scale_v_to_rev_phy = omega_base / (((parameter_gt)(6.283185307179586476925286766559)) * fs_safe);
-        parameter_gt c_brake_phy = (2.0f * max_accel_step_phy) / scale_v_to_rev_phy;
-        parameter_gt tol_revs_phy = max_accel_step_phy * scale_v_to_rev_phy * 1.5f;
-        planner->max_vel_limit = ((ctrl_gt)((CtlScalar)(max_vel_limit_phy)));
-        planner->max_accel_step = ((ctrl_gt)((CtlScalar)(max_accel_step_phy)));
-        planner->scale_v_to_rev = ((ctrl_gt)((CtlScalar)(scale_v_to_rev_phy)));
-        planner->coef_brake_s_to_vsq = ((ctrl_gt)((CtlScalar)(c_brake_phy)));
-        planner->arrival_tol_revs = ((ctrl_gt)((CtlScalar)(tol_revs_phy)));
-        planner->tracking_err_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->tracking_err_limit))));
-        planner->divergence_limit = (uint32_t)(init->fault_time_ms * fs_safe / 1000.0f);
-        if (planner->divergence_limit < 1)
-            planner->divergence_limit = 1;
-        planner->planner_revs = 0;
-        planner->planner_angle = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->planner_vel_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->target_revs = 0;
-        planner->target_angle = ((ctrl_gt)((CtlScalar)(0.0)));
-        planner->pos_if = NULL;
-        planner->div_shared = NULL;
-        planner->divergence_cnt = 0;
-        planner->flag_enable = 0;
-        planner->flag_fault_divergence = 0;
-        planner->flag_target_reached = 1;
-    }
+    using state = ctl_trap_planner_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

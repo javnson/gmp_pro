@@ -2,7 +2,7 @@
 /**
  * @file pll_srf.hpp
  * @brief Three-phase synchronous-frame PLL and frequency estimation.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/pll_srf.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/pll_srf.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_pll_srf.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Three-phase synchronous-frame PLL and frequency estimation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pll_srf
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;       ///< Shared type from continuous_pid.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct pll_srf
     /**
      * @brief Data structure for the three-phase PLL controller.
      */
-    typedef struct _tag_srf_pll_3ph
+    struct srf_pll_t
     {
         /**
          * @brief Stationary alpha-beta input voltage in p.u.
@@ -67,116 +67,110 @@ template <typename CtlScalar = float> struct pll_srf
          * @brief PI controller for the phase-locking loop. Output is the frequency deviation.
          */
         ctl_pid_t pid_pll;
-    } srf_pll_t;
 
-    /**
-     * @brief Restore zero angle, unit frequency and a cleared loop regulator.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     */
-    static inline void ctl_clear_pll_3ph(srf_pll_t* pll)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&pll->e_ab);
-        pll->e_error = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->theta = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->v_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->freq_pu = ((ctrl_gt)((CtlScalar)(1.0)));
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(pll->theta, &pll->phasor);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&pll->pid_pll);
-    }
-
-    /**
-     * @brief Use the measured q-axis voltage error to update frequency and electrical phase once at f_ctrl.
-     * @details The stored phasor uses the previous angle for Park transformation. The return value is the angle
-     * after this sample's frequency increment.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] alpha Stationary alpha-axis voltage in p.u.
-     * @param[in] beta Stationary beta-axis voltage in p.u.
-     * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
-     */
-    static inline ctrl_gt ctl_step_pll_3ph(srf_pll_t* pll, ctrl_gt alpha, ctrl_gt beta)
-    {
-        ctl_vector2_t vdq_temp;
-        pll->e_ab.dat[control_math<CtlScalar>::phase_alpha] = alpha;
-        pll->e_ab.dat[control_math<CtlScalar>::phase_beta] = beta;
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(pll->theta, &pll->phasor);
-        control_math<CtlScalar>::ctl_ct_park2(&pll->e_ab, &pll->phasor, &vdq_temp);
-        pll->e_error = vdq_temp.dat[control_math<CtlScalar>::phase_q];
-        pll->v_mag = vdq_temp.dat[control_math<CtlScalar>::phase_d];
-        continuous_pid<CtlScalar>::ctl_step_pid_par(&pll->pid_pll, pll->e_error);
-        pll->freq_pu = ((ctrl_gt)((CtlScalar)(1.0))) + pll->pid_pll.out;
-        pll->theta += control_math<CtlScalar>::scalar_mul((pll->freq_pu), (pll->freq_sf));
-        pll->theta = ((CtlScalar)(((CtlScalar)(pll->theta)) - ((int32_t)(pll->theta))));
-        return pll->theta;
-    }
-
-    /**
-     * @brief Configure the SRF-PLL with proportional gain and integral and derivative times.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] f_base Nominal electrical frequency in Hz.
-     * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
-     * @param[in] pid_Ti Integral time in seconds.
-     * @param[in] pid_Td Derivative time in seconds.
-     * @param[in] f_ctrl Positive PLL execution rate in Hz.
-     */
-    static inline void ctl_init_sfr_pll_T(srf_pll_t* pll,
-        parameter_gt f_base,
-        parameter_gt pid_kp,
-        parameter_gt pid_Ti,
-        parameter_gt pid_Td,
-        parameter_gt f_ctrl)
-    {
-        ctl_clear_pll_3ph(pll);
-        pll->freq_sf = ((ctrl_gt)((CtlScalar)(f_base / f_ctrl)));
-        continuous_pid<CtlScalar>::ctl_init_pid_Tmode(&pll->pid_pll, pid_kp, pid_Ti, pid_Td, f_ctrl);
-    }
-
-    /**
-     * @brief Configure the SRF-PLL with explicit proportional, integral and derivative gains.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] f_base Nominal electrical frequency in Hz.
-     * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
-     * @param[in] pid_ki PLL integral gain per second.
-     * @param[in] pid_kd PLL derivative gain in seconds.
-     * @param[in] f_ctrl Positive PLL execution rate in Hz.
-     */
-    static inline void ctl_init_sfr_pll(srf_pll_t* pll,
-        parameter_gt f_base,
-        parameter_gt pid_kp,
-        parameter_gt pid_ki,
-        parameter_gt pid_kd,
-        parameter_gt f_ctrl)
-    {
-        ctl_clear_pll_3ph(pll);
-        pll->freq_sf = ((ctrl_gt)((CtlScalar)(f_base / f_ctrl)));
-        continuous_pid<CtlScalar>::ctl_init_pid(&pll->pid_pll, pid_kp, pid_ki, pid_kd, f_ctrl);
-    }
-
-    /**
-     * @brief Design the SRF-PLL from operating voltage, target bandwidth and damping ratio.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] f_base Nominal electrical frequency in Hz.
-     * @param[in] f_ctrl Positive PLL execution rate in Hz.
-     * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
-     * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
-     * @param[in] damping_factor Dimensionless PLL damping ratio.
-     */
-    static inline void ctl_init_srf_pll_auto_tune(srf_pll_t* pll,
-        parameter_gt f_base,
-        parameter_gt f_ctrl,
-        parameter_gt voltage_mag,
-        parameter_gt bandwidth_hz,
-        parameter_gt damping_factor)
-    {
-        parameter_gt omega_n = ((parameter_gt)(6.283185307179586476925286766559)) * bandwidth_hz;
-        parameter_gt loop_gain_constant = ((parameter_gt)(6.283185307179586476925286766559)) * voltage_mag * f_base;
-        if (loop_gain_constant < 0.0001f)
+        /**
+         * @brief Restore zero angle, unit frequency and a cleared loop regulator.
+         */
+        void clear_pll_3ph()
         {
-            loop_gain_constant = 0.0001f;
+            this->e_ab = {};
+            this->e_error = CtlScalar(0.0);
+            this->theta = CtlScalar(0.0);
+            this->v_mag = CtlScalar(0.0);
+            this->freq_pu = CtlScalar(1.0);
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta, &this->phasor);
+            this->pid_pll.clear();
         }
-        parameter_gt calculated_kp = (2.0f * damping_factor * omega_n) / loop_gain_constant;
-        parameter_gt calculated_ki = (omega_n * omega_n) / loop_gain_constant;
-        parameter_gt calculated_kd = 0.0f;
-        ctl_init_sfr_pll(pll, f_base, calculated_kp, calculated_ki, calculated_kd, f_ctrl);
-    }
+
+        /**
+         * @brief Use the measured q-axis voltage error to update frequency and electrical phase once at f_ctrl.
+         * @details The stored phasor uses the previous angle for Park transformation. The return value is the angle
+         * after this sample's frequency increment.
+         * @param[in] alpha Stationary alpha-axis voltage in p.u.
+         * @param[in] beta Stationary beta-axis voltage in p.u.
+         * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
+         */
+        ctrl_gt step_pll_3ph(ctrl_gt alpha, ctrl_gt beta)
+        {
+            ctl_vector2_t vdq_temp;
+            this->e_ab.dat[control_math<CtlScalar>::phase_alpha] = alpha;
+            this->e_ab.dat[control_math<CtlScalar>::phase_beta] = beta;
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta, &this->phasor);
+            vdq_temp = this->e_ab.rotated(this->phasor.phasor().conj());
+            this->e_error = vdq_temp.dat[control_math<CtlScalar>::phase_q];
+            this->v_mag = vdq_temp.dat[control_math<CtlScalar>::phase_d];
+            this->pid_pll.step_par(this->e_error);
+            this->freq_pu = CtlScalar(1.0) + this->pid_pll.out;
+            this->theta += (this->freq_pu * this->freq_sf);
+            this->theta = CtlScalar(CtlScalar(this->theta) - ((int32_t)(this->theta)));
+            return this->theta;
+        }
+
+        /**
+         * @brief Configure the SRF-PLL with proportional gain and integral and derivative times.
+         * @param[in] f_base Nominal electrical frequency in Hz.
+         * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+         * @param[in] pid_Ti Integral time in seconds.
+         * @param[in] pid_Td Derivative time in seconds.
+         * @param[in] f_ctrl Positive PLL execution rate in Hz.
+         */
+        void init_sfr_pll_T(parameter_gt f_base,
+            parameter_gt pid_kp,
+            parameter_gt pid_Ti,
+            parameter_gt pid_Td,
+            parameter_gt f_ctrl)
+        {
+            this->clear_pll_3ph();
+            this->freq_sf = CtlScalar(f_base / f_ctrl);
+            this->pid_pll.init_Tmode(pid_kp, pid_Ti, pid_Td, f_ctrl);
+        }
+
+        /**
+         * @brief Configure the SRF-PLL with explicit proportional, integral and derivative gains.
+         * @param[in] f_base Nominal electrical frequency in Hz.
+         * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+         * @param[in] pid_ki PLL integral gain per second.
+         * @param[in] pid_kd PLL derivative gain in seconds.
+         * @param[in] f_ctrl Positive PLL execution rate in Hz.
+         */
+        void init_sfr_pll(parameter_gt f_base,
+            parameter_gt pid_kp,
+            parameter_gt pid_ki,
+            parameter_gt pid_kd,
+            parameter_gt f_ctrl)
+        {
+            this->clear_pll_3ph();
+            this->freq_sf = CtlScalar(f_base / f_ctrl);
+            this->pid_pll.init(pid_kp, pid_ki, pid_kd, f_ctrl);
+        }
+
+        /**
+         * @brief Design the SRF-PLL from operating voltage, target bandwidth and damping ratio.
+         * @param[in] f_base Nominal electrical frequency in Hz.
+         * @param[in] f_ctrl Positive PLL execution rate in Hz.
+         * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+         * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
+         * @param[in] damping_factor Dimensionless PLL damping ratio.
+         */
+        void init_auto_tune(parameter_gt f_base,
+            parameter_gt f_ctrl,
+            parameter_gt voltage_mag,
+            parameter_gt bandwidth_hz,
+            parameter_gt damping_factor)
+        {
+            parameter_gt omega_n = CtlScalar(6.283185307179586476925286766559) * bandwidth_hz;
+            parameter_gt loop_gain_constant = CtlScalar(6.283185307179586476925286766559) * voltage_mag * f_base;
+            if (loop_gain_constant < 0.0001f)
+            {
+                loop_gain_constant = 0.0001f;
+            }
+            parameter_gt calculated_kp = (2.0f * damping_factor * omega_n) / loop_gain_constant;
+            parameter_gt calculated_ki = (omega_n * omega_n) / loop_gain_constant;
+            parameter_gt calculated_kd = 0.0f;
+            this->init_sfr_pll(f_base, calculated_kp, calculated_ki, calculated_kd, f_ctrl);
+        }
+    };
+
+    using state = srf_pll_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

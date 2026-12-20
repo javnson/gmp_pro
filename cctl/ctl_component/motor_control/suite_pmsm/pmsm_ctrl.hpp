@@ -2,7 +2,7 @@
 /**
  * @file pmsm_ctrl.hpp
  * @brief Provides a cross-platform core implementation of Field-Oriented Control (FOC) for PMSM.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/suite_pmsm/pmsm_ctrl.h.
+ * @details C++17 control API derived from ctl/component/motor_control/suite_pmsm/pmsm_ctrl.h.
  */
 // Implementation: ctl/component/motor_control/suite_pmsm/ctl_mc_pmsm_ctrl.c
 #pragma once
@@ -13,6 +13,7 @@
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/track_pid.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -20,12 +21,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a cross-platform core implementation of Field-Oriented Control (FOC) for PMSM.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_ctrl
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                   ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t; ///< Shared type from continuous_pid.
     using ctl_tracking_continuous_pid_t =
@@ -41,10 +41,12 @@ template <typename CtlScalar = float> struct pmsm_ctrl
     using vector2_gt = typename control_math<CtlScalar>::vector2_gt;     ///< Shared type from control_math.
     using vector3_gt = typename control_math<CtlScalar>::vector3_gt;     ///< Shared type from control_math.
 
+    struct pmsm_controller_init_t;
+
     /**
      * @brief Core data structure for the PMSM bare-metal controller.
      */
-    typedef struct _tag_pmsm_controller
+    struct pmsm_controller_t
     {
         /**
          * @brief Universal motor input interface (ADC, encoder, etc.).
@@ -138,12 +140,291 @@ template <typename CtlScalar = float> struct pmsm_ctrl
          * @brief Position loop enable flag.
          */
         fast_gt flag_enable_position_ctrl;
-    } pmsm_controller_t;
+
+        /**
+         * @brief Clears the internal states and integral terms of all PID controllers.
+         */
+        void clear_pmsm_ctrl()
+        {
+            this->current_ctrl[control_math<CtlScalar>::phase_d].clear();
+            this->current_ctrl[control_math<CtlScalar>::phase_q].clear();
+            this->spd_ctrl.clear();
+        }
+
+        /**
+         * @brief Executes one step of the PMSM controller calculation.
+         */
+        void step_pmsm_ctrl()
+        {
+            ctl_vector2_t phasor;
+            ctrl_gt etheta;
+            ctrl_gt vq_limit = CtlScalar(1.0);
+            this->isr_tick++;
+            if (this->flag_enable_controller)
+            {
+                control_math<CtlScalar>::ctl_ct_clarke(&this->mtr_interface.iabc->value, &this->iab0);
+                etheta = this->mtr_interface.get_mtr_elec_theta();
+                control_math<CtlScalar>::ctl_set_phasor_via_angle(etheta, &phasor);
+                this->idq0 = this->iab0.rotated(phasor.phasor().conj());
+                if (this->flag_enable_position_ctrl)
+                {
+                }
+                if (this->flag_enable_velocity_ctrl)
+                {
+                    this->idq_set.dat[control_math<CtlScalar>::phase_d] =
+                        this->idq_ff.dat[control_math<CtlScalar>::phase_d];
+                    this->idq_set.dat[control_math<CtlScalar>::phase_q] =
+                        this->spd_ctrl.step(this->speed_set, this->mtr_interface.get_mtr_velocity()) +
+                        this->idq_ff.dat[control_math<CtlScalar>::phase_q];
+                }
+                else
+                {
+                    this->idq_set = this->idq_ff;
+                }
+                if (this->flag_enable_current_ctrl)
+                {
+                    this->vdq_set.dat[control_math<CtlScalar>::phase_d] =
+                        this->current_ctrl[control_math<CtlScalar>::phase_d].step_ser(
+                            this->idq_set.dat[control_math<CtlScalar>::phase_d] -
+                            this->idq0.dat[control_math<CtlScalar>::phase_d]) +
+                        this->vdq_ff.dat[control_math<CtlScalar>::phase_d];
+                    vq_limit = std::sqrt((CtlScalar(1.0) - (this->vdq_set.dat[control_math<CtlScalar>::phase_d] *
+                                                               this->vdq_set.dat[control_math<CtlScalar>::phase_d])));
+                    this->current_ctrl[control_math<CtlScalar>::phase_q].set_limit(vq_limit, -vq_limit);
+                    this->vdq_set.dat[control_math<CtlScalar>::phase_q] =
+                        this->current_ctrl[control_math<CtlScalar>::phase_q].step_ser(
+                            this->idq_set.dat[control_math<CtlScalar>::phase_q] -
+                            this->idq0.dat[control_math<CtlScalar>::phase_q]) +
+                        this->vdq_ff.dat[control_math<CtlScalar>::phase_q];
+                    this->vdq_set.dat[control_math<CtlScalar>::phase_0] = {};
+                }
+                else
+                {
+                    this->vdq_set.set_head(this->vdq_ff);
+                    this->vdq_set.dat[control_math<CtlScalar>::phase_0] = {};
+                }
+                if (this->flag_enable_modulation)
+                {
+                    this->vab0_set = this->vdq_set.rotated(phasor.phasor());
+                }
+                if (this->flag_enable_output)
+                {
+                    control_math<CtlScalar>::ctl_ct_svpwm_calc(&this->vab0_set, &this->pwm_out->value);
+                }
+                else
+                {
+                    control_math<CtlScalar>::ctl_vector3_set(&this->pwm_out->value, CtlScalar(0.5));
+                }
+            }
+            else
+            {
+                control_math<CtlScalar>::ctl_vector3_set(&this->pwm_out->value, CtlScalar(0.5));
+            }
+        }
+
+        /**
+         * @brief Enables the master switch for the controller.
+         */
+        void enable_pmsm_ctrl()
+        {
+            this->flag_enable_controller = 1;
+        }
+
+        /**
+         * @brief Disables the master switch for the controller.
+         */
+        void disable_pmsm_ctrl()
+        {
+            this->flag_enable_controller = {};
+        }
+
+        /**
+         * @brief Enables the PWM output stage.
+         */
+        void enable_pmsm_ctrl_output()
+        {
+            this->flag_enable_output = 1;
+        }
+
+        /**
+         * @brief Disables the PWM output stage.
+         */
+        void disable_pmsm_ctrl_output()
+        {
+            this->flag_enable_output = {};
+        }
+
+        /**
+         * @brief Switches to Vαβ open-loop mode.
+         */
+        void pmsm_ctrl_valphabeta_mode()
+        {
+            this->flag_enable_output = 1;
+            this->flag_enable_modulation = {};
+            this->flag_enable_current_ctrl = {};
+            this->flag_enable_velocity_ctrl = {};
+            this->flag_enable_position_ctrl = {};
+        }
+
+        /**
+         * @brief Sets the target Vα and Vβ voltages.
+         * @param[in] valpha Stationary alpha-axis voltage in p.u.
+         * @param[in] vbeta Stationary beta-axis voltage in p.u.
+         */
+        void set_pmsm_ctrl_valphabeta(ctrl_gt valpha, ctrl_gt vbeta)
+        {
+            this->vab0_set.dat[control_math<CtlScalar>::phase_alpha] = valpha;
+            this->vab0_set.dat[control_math<CtlScalar>::phase_beta] = vbeta;
+            this->vab0_set.dat[control_math<CtlScalar>::phase_0] = {};
+        }
+
+        /**
+         * @brief Switches to Vdq open-loop voltage mode.
+         */
+        void pmsm_ctrl_voltage_mode()
+        {
+            this->flag_enable_output = 1;
+            this->flag_enable_modulation = 1;
+            this->flag_enable_current_ctrl = {};
+            this->flag_enable_velocity_ctrl = {};
+            this->flag_enable_position_ctrl = {};
+        }
+
+        /**
+         * @brief Sets the target Vd and Vq voltages.
+         * @param[in] vd Direct-axis voltage in p.u.
+         * @param[in] vq Quadrature-axis voltage in p.u.
+         */
+        void set_pmsm_ctrl_vdq_ff(ctrl_gt vd, ctrl_gt vq)
+        {
+            this->vdq_ff.dat[control_math<CtlScalar>::phase_d] = vd;
+            this->vdq_ff.dat[control_math<CtlScalar>::phase_q] = vq;
+        }
+
+        /**
+         * @brief Switches to Idq closed-loop current mode.
+         */
+        void pmsm_ctrl_current_mode()
+        {
+            this->flag_enable_output = 1;
+            this->flag_enable_modulation = 1;
+            this->flag_enable_current_ctrl = 1;
+            this->flag_enable_velocity_ctrl = {};
+            this->flag_enable_position_ctrl = {};
+        }
+
+        /**
+         * @brief Sets the target Id and Iq currents.
+         * @param[in] id Direct-axis current in p.u.
+         * @param[in] iq Quadrature-axis current in p.u.
+         */
+        void set_pmsm_ctrl_idq_ff(ctrl_gt id, ctrl_gt iq)
+        {
+            this->idq_ff.dat[control_math<CtlScalar>::phase_d] = id;
+            this->idq_ff.dat[control_math<CtlScalar>::phase_q] = iq;
+        }
+
+        /**
+         * @brief Switches to closed-loop velocity mode.
+         */
+        void pmsm_ctrl_velocity_mode()
+        {
+            this->flag_enable_output = 1;
+            this->flag_enable_modulation = 1;
+            this->flag_enable_current_ctrl = 1;
+            this->flag_enable_velocity_ctrl = 1;
+            this->flag_enable_position_ctrl = {};
+        }
+
+        /**
+         * @brief Sets the target velocity.
+         * @param[in] spd Speed command in p.u. on the motor speed base.
+         */
+        void set_pmsm_ctrl_speed(ctrl_gt spd)
+        {
+            this->speed_set = spd;
+        }
+
+        /**
+         * @brief Switches to closed-loop position mode.
+         */
+        void pmsm_ctrl_position_mode()
+        {
+            this->flag_enable_output = 1;
+            this->flag_enable_modulation = 1;
+            this->flag_enable_current_ctrl = 1;
+            this->flag_enable_velocity_ctrl = 1;
+            this->flag_enable_position_ctrl = 1;
+        }
+
+        /**
+         * @brief Sets the target position.
+         * @param[in] revolution Whole mechanical turns of the reference.
+         * @param[in] pos Fractional mechanical turn, 1.0 == 2*pi rad.
+         */
+        void set_pmsm_ctrl_position(int32_t revolution, ctrl_gt pos)
+        {
+            this->revolution_set = revolution;
+            this->pos_set = pos;
+        }
+
+        /**
+         * @brief Initialize the PMSM controller.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(pmsm_controller_init_t* init)
+        {
+            this->current_ctrl[control_math<CtlScalar>::phase_d].init_Tmode(init->current_pid_gain,
+                init->current_Ti,
+                init->current_Td,
+                init->fs);
+            this->current_ctrl[control_math<CtlScalar>::phase_d].set_limit(init->voltage_limit_max,
+                init->voltage_limit_min);
+            this->current_ctrl[control_math<CtlScalar>::phase_q].init_Tmode(init->current_pid_gain,
+                init->current_Ti,
+                init->current_Td,
+                init->fs);
+            this->current_ctrl[control_math<CtlScalar>::phase_q].set_limit(init->voltage_limit_max,
+                init->voltage_limit_min);
+            this->spd_ctrl.init(init->spd_pid_gain,
+                init->spd_Ti,
+                init->spd_Td,
+                init->current_limit_max,
+                init->current_limit_min,
+                init->acc_limit_max,
+                init->acc_limit_min,
+                init->spd_ctrl_div,
+                init->fs);
+            this->iab0 = {};
+            this->uab0 = {};
+            this->idq0 = {};
+            this->udq0 = {};
+            this->idq_ff = {};
+            this->vdq_ff = {};
+            this->vab0_set = {};
+            this->vdq_set = {};
+            this->idq_set = {};
+            this->speed_set = {};
+            this->pos_set = {};
+            this->revolution_set = {};
+            this->disable_pmsm_ctrl();
+            this->pmsm_ctrl_valphabeta_mode();
+        }
+
+        /**
+         * @brief Connect the PMSM output.
+         * @param[out] pwm Three-phase PWM interface that receives the compare commands.
+         */
+        void attach_pmsm_output(tri_pwm_ift* pwm)
+        {
+            this->pwm_out = pwm;
+        }
+    };
 
     /**
      * @brief Initialization parameters structure for the PMSM bare-metal controller.
      */
-    typedef struct _tag_pmsm_controller_init
+    struct pmsm_controller_init_t
     {
         /**
          * @brief Controller operating frequency (Hz).
@@ -201,314 +482,8 @@ template <typename CtlScalar = float> struct pmsm_ctrl
          * @brief Velocity loop execution frequency divider (relative to the main ISR).
          */
         uint32_t spd_ctrl_div;
-    } pmsm_controller_init_t;
+    };
 
-    /**
-     * @brief Clears the internal states and integral terms of all PID controllers.
-     * @param[in,out] ctrl Pointer to the PMSM controller instance.
-     */
-    static inline void ctl_clear_pmsm_ctrl(pmsm_controller_t* ctrl)
-    {
-        continuous_pid<CtlScalar>::ctl_clear_pid(&ctrl->current_ctrl[control_math<CtlScalar>::phase_d]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&ctrl->current_ctrl[control_math<CtlScalar>::phase_q]);
-        track_pid<CtlScalar>::ctl_clear_tracking_continuous_pid(&ctrl->spd_ctrl);
-    }
-
-    /**
-     * @brief Executes one step of the PMSM controller calculation.
-     * @param[in,out] ctrl Pointer to the PMSM controller instance.
-     */
-    static inline void ctl_step_pmsm_ctrl(pmsm_controller_t* ctrl)
-    {
-        ctl_vector2_t phasor;
-        ctrl_gt etheta;
-        ctrl_gt vq_limit = ((ctrl_gt)((CtlScalar)(1.0)));
-        ctrl->isr_tick++;
-        if (ctrl->flag_enable_controller)
-        {
-            control_math<CtlScalar>::ctl_ct_clarke(&ctrl->mtr_interface.iabc->value, &ctrl->iab0);
-            etheta = motor_universal_interface<CtlScalar>::ctl_get_mtr_elec_theta(&ctrl->mtr_interface);
-            control_math<CtlScalar>::ctl_set_phasor_via_angle(etheta, &phasor);
-            control_math<CtlScalar>::ctl_ct_park(&ctrl->iab0, &phasor, &ctrl->idq0);
-            if (ctrl->flag_enable_position_ctrl)
-            {
-            }
-            if (ctrl->flag_enable_velocity_ctrl)
-            {
-                ctrl->idq_set.dat[control_math<CtlScalar>::phase_d] =
-                    ctrl->idq_ff.dat[control_math<CtlScalar>::phase_d];
-                ctrl->idq_set.dat[control_math<CtlScalar>::phase_q] =
-                    track_pid<CtlScalar>::ctl_step_tracking_continuous_pid(&ctrl->spd_ctrl,
-                        ctrl->speed_set,
-                        motor_universal_interface<CtlScalar>::ctl_get_mtr_velocity(&ctrl->mtr_interface)) +
-                    ctrl->idq_ff.dat[control_math<CtlScalar>::phase_q];
-            }
-            else
-            {
-                control_math<CtlScalar>::ctl_vector2_copy(&ctrl->idq_set, &ctrl->idq_ff);
-            }
-            if (ctrl->flag_enable_current_ctrl)
-            {
-                ctrl->vdq_set.dat[control_math<CtlScalar>::phase_d] =
-                    continuous_pid<CtlScalar>::ctl_step_pid_ser(&ctrl->current_ctrl[control_math<CtlScalar>::phase_d],
-                        ctrl->idq_set.dat[control_math<CtlScalar>::phase_d] -
-                            ctrl->idq0.dat[control_math<CtlScalar>::phase_d]) +
-                    ctrl->vdq_ff.dat[control_math<CtlScalar>::phase_d];
-                vq_limit = std::sqrt(
-                    (((ctrl_gt)((CtlScalar)(1.0))) -
-                        control_math<CtlScalar>::scalar_mul((ctrl->vdq_set.dat[control_math<CtlScalar>::phase_d]),
-                            (ctrl->vdq_set.dat[control_math<CtlScalar>::phase_d]))));
-                continuous_pid<CtlScalar>::ctl_set_pid_limit(&ctrl->current_ctrl[control_math<CtlScalar>::phase_q],
-                    vq_limit,
-                    -vq_limit);
-                ctrl->vdq_set.dat[control_math<CtlScalar>::phase_q] =
-                    continuous_pid<CtlScalar>::ctl_step_pid_ser(&ctrl->current_ctrl[control_math<CtlScalar>::phase_q],
-                        ctrl->idq_set.dat[control_math<CtlScalar>::phase_q] -
-                            ctrl->idq0.dat[control_math<CtlScalar>::phase_q]) +
-                    ctrl->vdq_ff.dat[control_math<CtlScalar>::phase_q];
-                ctrl->vdq_set.dat[control_math<CtlScalar>::phase_0] = 0;
-            }
-            else
-            {
-                control_math<CtlScalar>::ctl_vector2_copy((ctl_vector2_t*)&ctrl->vdq_set, &ctrl->vdq_ff);
-                ctrl->vdq_set.dat[control_math<CtlScalar>::phase_0] = 0;
-            }
-            if (ctrl->flag_enable_modulation)
-            {
-                control_math<CtlScalar>::ctl_ct_ipark(&ctrl->vdq_set, &phasor, &ctrl->vab0_set);
-            }
-            if (ctrl->flag_enable_output)
-            {
-                control_math<CtlScalar>::ctl_ct_svpwm_calc(&ctrl->vab0_set, &ctrl->pwm_out->value);
-            }
-            else
-            {
-                control_math<CtlScalar>::ctl_vector3_set(&ctrl->pwm_out->value, ((ctrl_gt)((CtlScalar)(0.5))));
-            }
-        }
-        else
-        {
-            control_math<CtlScalar>::ctl_vector3_set(&ctrl->pwm_out->value, ((ctrl_gt)((CtlScalar)(0.5))));
-        }
-    }
-
-    /**
-     * @brief Enables the master switch for the controller.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_enable_pmsm_ctrl(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_controller = 1;
-    }
-
-    /**
-     * @brief Disables the master switch for the controller.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_disable_pmsm_ctrl(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_controller = 0;
-    }
-
-    /**
-     * @brief Enables the PWM output stage.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_enable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 1;
-    }
-
-    /**
-     * @brief Disables the PWM output stage.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_disable_pmsm_ctrl_output(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 0;
-    }
-
-    /**
-     * @brief Switches to Vαβ open-loop mode.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_pmsm_ctrl_valphabeta_mode(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 1;
-        ctrl->flag_enable_modulation = 0;
-        ctrl->flag_enable_current_ctrl = 0;
-        ctrl->flag_enable_velocity_ctrl = 0;
-        ctrl->flag_enable_position_ctrl = 0;
-    }
-
-    /**
-     * @brief Sets the target Vα and Vβ voltages.
-     * @param[in,out] ctrl PMSM controller instance.
-     * @param[in] valpha Stationary alpha-axis voltage in p.u.
-     * @param[in] vbeta Stationary beta-axis voltage in p.u.
-     */
-    static inline void ctl_set_pmsm_ctrl_valphabeta(pmsm_controller_t* ctrl, ctrl_gt valpha, ctrl_gt vbeta)
-    {
-        ctrl->vab0_set.dat[control_math<CtlScalar>::phase_alpha] = valpha;
-        ctrl->vab0_set.dat[control_math<CtlScalar>::phase_beta] = vbeta;
-        ctrl->vab0_set.dat[control_math<CtlScalar>::phase_0] = 0;
-    }
-
-    /**
-     * @brief Switches to Vdq open-loop voltage mode.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_pmsm_ctrl_voltage_mode(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 1;
-        ctrl->flag_enable_modulation = 1;
-        ctrl->flag_enable_current_ctrl = 0;
-        ctrl->flag_enable_velocity_ctrl = 0;
-        ctrl->flag_enable_position_ctrl = 0;
-    }
-
-    /**
-     * @brief Sets the target Vd and Vq voltages.
-     * @param[in,out] ctrl PMSM controller instance.
-     * @param[in] vd Direct-axis voltage in p.u.
-     * @param[in] vq Quadrature-axis voltage in p.u.
-     */
-    static inline void ctl_set_pmsm_ctrl_vdq_ff(pmsm_controller_t* ctrl, ctrl_gt vd, ctrl_gt vq)
-    {
-        ctrl->vdq_ff.dat[control_math<CtlScalar>::phase_d] = vd;
-        ctrl->vdq_ff.dat[control_math<CtlScalar>::phase_q] = vq;
-    }
-
-    /**
-     * @brief Switches to Idq closed-loop current mode.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_pmsm_ctrl_current_mode(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 1;
-        ctrl->flag_enable_modulation = 1;
-        ctrl->flag_enable_current_ctrl = 1;
-        ctrl->flag_enable_velocity_ctrl = 0;
-        ctrl->flag_enable_position_ctrl = 0;
-    }
-
-    /**
-     * @brief Sets the target Id and Iq currents.
-     * @param[in,out] ctrl PMSM controller instance.
-     * @param[in] id Direct-axis current in p.u.
-     * @param[in] iq Quadrature-axis current in p.u.
-     */
-    static inline void ctl_set_pmsm_ctrl_idq_ff(pmsm_controller_t* ctrl, ctrl_gt id, ctrl_gt iq)
-    {
-        ctrl->idq_ff.dat[control_math<CtlScalar>::phase_d] = id;
-        ctrl->idq_ff.dat[control_math<CtlScalar>::phase_q] = iq;
-    }
-
-    /**
-     * @brief Switches to closed-loop velocity mode.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_pmsm_ctrl_velocity_mode(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 1;
-        ctrl->flag_enable_modulation = 1;
-        ctrl->flag_enable_current_ctrl = 1;
-        ctrl->flag_enable_velocity_ctrl = 1;
-        ctrl->flag_enable_position_ctrl = 0;
-    }
-
-    /**
-     * @brief Sets the target velocity.
-     * @param[in,out] ctrl PMSM controller instance.
-     * @param[in] spd Speed command in p.u. on the motor speed base.
-     */
-    static inline void ctl_set_pmsm_ctrl_speed(pmsm_controller_t* ctrl, ctrl_gt spd)
-    {
-        ctrl->speed_set = spd;
-    }
-
-    /**
-     * @brief Switches to closed-loop position mode.
-     * @param[in,out] ctrl PMSM controller instance.
-     */
-    static inline void ctl_pmsm_ctrl_position_mode(pmsm_controller_t* ctrl)
-    {
-        ctrl->flag_enable_output = 1;
-        ctrl->flag_enable_modulation = 1;
-        ctrl->flag_enable_current_ctrl = 1;
-        ctrl->flag_enable_velocity_ctrl = 1;
-        ctrl->flag_enable_position_ctrl = 1;
-    }
-
-    /**
-     * @brief Sets the target position.
-     * @param[in,out] ctrl PMSM controller instance.
-     * @param[in] revolution Whole mechanical turns of the reference.
-     * @param[in] pos Fractional mechanical turn, 1.0 == 2*pi rad.
-     */
-    static inline void set_pmsm_ctrl_position(pmsm_controller_t* ctrl, int32_t revolution, ctrl_gt pos)
-    {
-        ctrl->revolution_set = revolution;
-        ctrl->pos_set = pos;
-    }
-
-    /**
-     * @brief Initialize the PMSM controller.
-     * @param[out] ctrl PMSM controller instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_pmsm_controller(pmsm_controller_t* ctrl, pmsm_controller_init_t* init)
-    {
-        continuous_pid<CtlScalar>::ctl_init_pid_Tmode(&ctrl->current_ctrl[control_math<CtlScalar>::phase_d],
-            init->current_pid_gain,
-            init->current_Ti,
-            init->current_Td,
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&ctrl->current_ctrl[control_math<CtlScalar>::phase_d],
-            init->voltage_limit_max,
-            init->voltage_limit_min);
-        continuous_pid<CtlScalar>::ctl_init_pid_Tmode(&ctrl->current_ctrl[control_math<CtlScalar>::phase_q],
-            init->current_pid_gain,
-            init->current_Ti,
-            init->current_Td,
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&ctrl->current_ctrl[control_math<CtlScalar>::phase_q],
-            init->voltage_limit_max,
-            init->voltage_limit_min);
-        track_pid<CtlScalar>::ctl_init_tracking_continuous_pid(&ctrl->spd_ctrl,
-            init->spd_pid_gain,
-            init->spd_Ti,
-            init->spd_Td,
-            init->current_limit_max,
-            init->current_limit_min,
-            init->acc_limit_max,
-            init->acc_limit_min,
-            init->spd_ctrl_div,
-            init->fs);
-        control_math<CtlScalar>::ctl_vector3_clear(&ctrl->iab0);
-        control_math<CtlScalar>::ctl_vector3_clear(&ctrl->uab0);
-        control_math<CtlScalar>::ctl_vector3_clear(&ctrl->idq0);
-        control_math<CtlScalar>::ctl_vector3_clear(&ctrl->udq0);
-        control_math<CtlScalar>::ctl_vector2_clear(&ctrl->idq_ff);
-        control_math<CtlScalar>::ctl_vector2_clear(&ctrl->vdq_ff);
-        control_math<CtlScalar>::ctl_vector3_clear(&ctrl->vab0_set);
-        control_math<CtlScalar>::ctl_vector3_clear(&ctrl->vdq_set);
-        control_math<CtlScalar>::ctl_vector2_clear(&ctrl->idq_set);
-        ctrl->speed_set = 0;
-        ctrl->pos_set = 0;
-        ctrl->revolution_set = 0;
-        ctl_disable_pmsm_ctrl(ctrl);
-        ctl_pmsm_ctrl_valphabeta_mode(ctrl);
-    }
-
-    /**
-     * @brief Connect the PMSM output.
-     * @param[in,out] ctrl PMSM controller instance.
-     * @param[out] pwm Three-phase PWM interface that receives the compare commands.
-     */
-    static inline void ctl_attach_pmsm_output(pmsm_controller_t* ctrl, tri_pwm_ift* pwm)
-    {
-        ctrl->pwm_out = pwm;
-    }
+    using state = pmsm_controller_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

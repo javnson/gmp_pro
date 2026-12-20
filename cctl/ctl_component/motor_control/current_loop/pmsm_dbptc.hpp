@@ -2,7 +2,7 @@
 /**
  * @file pmsm_dbptc.hpp
  * @brief Implements an O(1) Deadbeat Predictive Torque Controller (DB-PTC) for PMSM.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/current_loop/pmsm_dbptc.h.
+ * @details C++17 control API derived from ctl/component/motor_control/current_loop/pmsm_dbptc.h.
  */
 // Implementation: ctl/component/motor_control/current_loop/src/ctl_mc_pmsm_dbptc.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements an O(1) Deadbeat Predictive Torque Controller (DB-PTC) for PMSM.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_dbptc
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;             ///< Shared type from control_math.
@@ -36,7 +36,7 @@ template <typename CtlScalar = float> struct pmsm_dbptc
     /**
      * @brief Initialization parameters for the PMSM DB-PTC.
      */
-    typedef struct _tag_pmsm_dbptc_init
+    struct pmsm_dbptc_init_t
     {
         /**
          * @brief Controller execution frequency (Hz).
@@ -86,12 +86,12 @@ template <typename CtlScalar = float> struct pmsm_dbptc
          * @brief Absolute maximum allowed current vector magnitude (PU).
          */
         parameter_gt i_max_pu;
-    } pmsm_dbptc_init_t;
+    };
 
     /**
      * @brief Main structure for the PMSM DB-PTC controller.
      */
-    typedef struct _tag_pmsm_dbptc_ctrl
+    struct pmsm_dbptc_ctrl_t
     {
         /**
          * @brief Measured d-q axis current (PU).
@@ -169,136 +169,119 @@ template <typename CtlScalar = float> struct pmsm_dbptc
          * @brief Controller enable flag.
          */
         fast_gt flag_enable;
-    } pmsm_dbptc_ctrl_t;
 
-    /**
-     * @brief Enable the PMSM DBPTC.
-     * @param[in,out] mc PMSM DBPTC controller instance.
-     */
-    static inline void ctl_enable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
-    {
-        mc->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disable the PMSM DBPTC.
-     * @param[in,out] mc PMSM DBPTC controller instance.
-     */
-    static inline void ctl_disable_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
-    {
-        mc->flag_enable = 0;
-        mc->ud_prev = ((ctrl_gt)((CtlScalar)(0.0)));
-        mc->uq_prev = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_out);
-    }
-
-    /**
-     * @brief Safely sets the current reference with strictly enforced circular limits.
-     * @param[in,out] mc PMSM DBPTC controller instance.
-     * @param[in] id_ref Direct-axis current reference in p.u.
-     * @param[in] iq_ref Quadrature-axis current reference in p.u.
-     */
-    static inline void ctl_set_pmsm_dbptc_ref(pmsm_dbptc_ctrl_t* mc, ctrl_gt id_ref, ctrl_gt iq_ref)
-    {
-        ctrl_gt i_sq = control_math<CtlScalar>::scalar_mul((id_ref), (id_ref)) +
-                       control_math<CtlScalar>::scalar_mul((iq_ref), (iq_ref));
-        if (i_sq > mc->i_max_pu_sq)
+        /**
+         * @brief Enable the PMSM DBPTC.
+         */
+        void enable()
         {
-            ctrl_gt i_mag = std::sqrt((i_sq));
-            ctrl_gt scale = control_math<CtlScalar>::scalar_div((std::sqrt((mc->i_max_pu_sq))), (i_mag));
-            mc->idq_ref.dat[0] = control_math<CtlScalar>::scalar_mul((id_ref), (scale));
-            mc->idq_ref.dat[1] = control_math<CtlScalar>::scalar_mul((iq_ref), (scale));
+            this->flag_enable = 1;
         }
-        else
-        {
-            mc->idq_ref.dat[0] = id_ref;
-            mc->idq_ref.dat[1] = iq_ref;
-        }
-    }
 
-    /**
-     * @brief Executes one step of the Deadbeat Predictive Torque Controller.
-     * @details Solves the inverse system equations in pure PU space. Includes 2-step
-     * delay compensation and strict voltage vector saturation for robust anti-windup.
-     * @param[in,out] mc PMSM DBPTC controller instance.
-     */
-    static inline void ctl_step_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc)
-    {
-        if (!mc->flag_enable)
-            return;
-        ctrl_gt id_meas = mc->idq_meas->dat[0];
-        ctrl_gt iq_meas = mc->idq_meas->dat[1];
-        ctrl_gt we_pu = mc->spd_if->speed;
-        ctrl_gt id_hat =
-            control_math<CtlScalar>::scalar_mul((mc->A11), (id_meas)) +
-            control_math<CtlScalar>::scalar_mul((mc->Kw_d), (control_math<CtlScalar>::scalar_mul((we_pu), (iq_meas)))) +
-            control_math<CtlScalar>::scalar_mul((mc->B11), (mc->ud_prev));
-        ctrl_gt iq_hat =
-            control_math<CtlScalar>::scalar_mul((mc->A22), (iq_meas)) -
-            control_math<CtlScalar>::scalar_mul((mc->Kw_q), (control_math<CtlScalar>::scalar_mul((we_pu), (id_meas)))) +
-            control_math<CtlScalar>::scalar_mul((mc->B22), (mc->uq_prev)) -
-            control_math<CtlScalar>::scalar_mul((mc->K_emf), (we_pu));
-        ctrl_gt id_ref = mc->idq_ref.dat[0];
-        ctrl_gt iq_ref = mc->idq_ref.dat[1];
-        ctrl_gt ud_req = control_math<CtlScalar>::scalar_mul((mc->inv_B11),
-            (id_ref - control_math<CtlScalar>::scalar_mul((mc->A11), (id_hat)) -
-                control_math<CtlScalar>::scalar_mul((mc->Kw_d),
-                    (control_math<CtlScalar>::scalar_mul((we_pu), (iq_hat))))));
-        ctrl_gt uq_req = control_math<CtlScalar>::scalar_mul((mc->inv_B22),
-            (iq_ref - control_math<CtlScalar>::scalar_mul((mc->A22), (iq_hat)) +
-                control_math<CtlScalar>::scalar_mul((mc->Kw_q),
-                    (control_math<CtlScalar>::scalar_mul((we_pu), (id_hat)))) +
-                control_math<CtlScalar>::scalar_mul((mc->K_emf), (we_pu))));
-        ctrl_gt v_sq = control_math<CtlScalar>::scalar_mul((ud_req), (ud_req)) +
-                       control_math<CtlScalar>::scalar_mul((uq_req), (uq_req));
-        ctrl_gt v_max_sq = control_math<CtlScalar>::scalar_mul((mc->v_max_pu), (mc->v_max_pu));
-        if (v_sq > v_max_sq)
+        /**
+         * @brief Disable the PMSM DBPTC.
+         */
+        void disable()
         {
-            ctrl_gt v_mag = std::sqrt((v_sq));
-            ctrl_gt scale = control_math<CtlScalar>::scalar_div((mc->v_max_pu), (v_mag));
-            ud_req = control_math<CtlScalar>::scalar_mul((ud_req), (scale));
-            uq_req = control_math<CtlScalar>::scalar_mul((uq_req), (scale));
+            this->flag_enable = {};
+            this->ud_prev = CtlScalar(0.0);
+            this->uq_prev = CtlScalar(0.0);
+            this->vdq_out = {};
         }
-        mc->ud_prev = ud_req;
-        mc->uq_prev = uq_req;
-        mc->vdq_out.dat[0] = ud_req;
-        mc->vdq_out.dat[1] = uq_req;
-    }
 
-    /**
-     * @brief Initialize the PMSM DBPTC.
-     * @param[out] mc PMSM DBPTC controller instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_pmsm_dbptc(pmsm_dbptc_ctrl_t* mc, const pmsm_dbptc_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
-        parameter_gt Ts = 1.0f / fs_safe;
-        parameter_gt omega_base_elec =
-            (init->spd_base * 1000.0f) * ((parameter_gt)(3.141592653589793238462643383279)) / 30.0f * init->pole_pairs;
-        parameter_gt a11 = 1.0f - (init->mtr_Rs * Ts) / init->mtr_Ld;
-        parameter_gt a22 = 1.0f - (init->mtr_Rs * Ts) / init->mtr_Lq;
-        parameter_gt kw_d = (Ts * omega_base_elec * init->mtr_Lq) / init->mtr_Ld;
-        parameter_gt kw_q = (Ts * omega_base_elec * init->mtr_Ld) / init->mtr_Lq;
-        parameter_gt b11 = (Ts * init->v_base) / (init->mtr_Ld * init->i_base);
-        parameter_gt b22 = (Ts * init->v_base) / (init->mtr_Lq * init->i_base);
-        parameter_gt k_emf = (Ts * omega_base_elec * init->mtr_Flux) / (init->mtr_Lq * init->i_base);
-        mc->A11 = ((ctrl_gt)((CtlScalar)(a11)));
-        mc->A22 = ((ctrl_gt)((CtlScalar)(a22)));
-        mc->Kw_d = ((ctrl_gt)((CtlScalar)(kw_d)));
-        mc->Kw_q = ((ctrl_gt)((CtlScalar)(kw_q)));
-        mc->B11 = ((ctrl_gt)((CtlScalar)(b11)));
-        mc->B22 = ((ctrl_gt)((CtlScalar)(b22)));
-        mc->inv_B11 = ((ctrl_gt)((CtlScalar)(1.0f / b11)));
-        mc->inv_B22 = ((ctrl_gt)((CtlScalar)(1.0f / b22)));
-        mc->K_emf = ((ctrl_gt)((CtlScalar)(k_emf)));
-        mc->v_max_pu = ((ctrl_gt)((CtlScalar)((init->v_phase_limit * 1.4142f) / init->v_base)));
-        mc->i_max_pu_sq = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->i_max_pu * init->i_max_pu))));
-        mc->ud_prev = ((ctrl_gt)((CtlScalar)(0.0)));
-        mc->uq_prev = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vdq_out);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->idq_ref);
-        mc->flag_enable = 0;
-    }
+        /**
+         * @brief Safely sets the current reference with strictly enforced circular limits.
+         * @param[in] id_ref Direct-axis current reference in p.u.
+         * @param[in] iq_ref Quadrature-axis current reference in p.u.
+         */
+        void set_ref(ctrl_gt id_ref, ctrl_gt iq_ref)
+        {
+            ctrl_gt i_sq = (id_ref * id_ref) + (iq_ref * iq_ref);
+            if (i_sq > this->i_max_pu_sq)
+            {
+                ctrl_gt i_mag = std::sqrt((i_sq));
+                ctrl_gt scale = (CtlScalar(std::sqrt((this->i_max_pu_sq))) / i_mag);
+                this->idq_ref.dat[0] = (id_ref * scale);
+                this->idq_ref.dat[1] = (iq_ref * scale);
+            }
+            else
+            {
+                this->idq_ref.dat[0] = id_ref;
+                this->idq_ref.dat[1] = iq_ref;
+            }
+        }
+
+        /**
+         * @brief Executes one step of the Deadbeat Predictive Torque Controller.
+         * @details Solves the inverse system equations in pure PU space. Includes 2-step
+         * delay compensation and strict voltage vector saturation for robust anti-windup.
+         */
+        void step()
+        {
+            if (!this->flag_enable)
+                return;
+            ctrl_gt id_meas = this->idq_meas->dat[0];
+            ctrl_gt iq_meas = this->idq_meas->dat[1];
+            ctrl_gt we_pu = this->spd_if->speed;
+            ctrl_gt id_hat = (this->A11 * id_meas) + (this->Kw_d * (we_pu * iq_meas)) + (this->B11 * this->ud_prev);
+            ctrl_gt iq_hat = (this->A22 * iq_meas) - (this->Kw_q * (we_pu * id_meas)) + (this->B22 * this->uq_prev) -
+                             (this->K_emf * we_pu);
+            ctrl_gt id_ref = this->idq_ref.dat[0];
+            ctrl_gt iq_ref = this->idq_ref.dat[1];
+            ctrl_gt ud_req = (this->inv_B11 * (id_ref - (this->A11 * id_hat) - (this->Kw_d * (we_pu * iq_hat))));
+            ctrl_gt uq_req = (this->inv_B22 * (iq_ref - (this->A22 * iq_hat) + (this->Kw_q * (we_pu * id_hat)) +
+                                                  (this->K_emf * we_pu)));
+            ctrl_gt v_sq = (ud_req * ud_req) + (uq_req * uq_req);
+            ctrl_gt v_max_sq = (this->v_max_pu * this->v_max_pu);
+            if (v_sq > v_max_sq)
+            {
+                ctrl_gt v_mag = std::sqrt((v_sq));
+                ctrl_gt scale = (CtlScalar(this->v_max_pu) / v_mag);
+                ud_req = (ud_req * scale);
+                uq_req = (uq_req * scale);
+            }
+            this->ud_prev = ud_req;
+            this->uq_prev = uq_req;
+            this->vdq_out.dat[0] = ud_req;
+            this->vdq_out.dat[1] = uq_req;
+        }
+
+        /**
+         * @brief Initialize the PMSM DBPTC.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const pmsm_dbptc_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+            parameter_gt Ts = 1.0f / fs_safe;
+            parameter_gt omega_base_elec =
+                (init->spd_base * 1000.0f) * CtlScalar(3.141592653589793238462643383279) / 30.0f * init->pole_pairs;
+            parameter_gt a11 = 1.0f - (init->mtr_Rs * Ts) / init->mtr_Ld;
+            parameter_gt a22 = 1.0f - (init->mtr_Rs * Ts) / init->mtr_Lq;
+            parameter_gt kw_d = (Ts * omega_base_elec * init->mtr_Lq) / init->mtr_Ld;
+            parameter_gt kw_q = (Ts * omega_base_elec * init->mtr_Ld) / init->mtr_Lq;
+            parameter_gt b11 = (Ts * init->v_base) / (init->mtr_Ld * init->i_base);
+            parameter_gt b22 = (Ts * init->v_base) / (init->mtr_Lq * init->i_base);
+            parameter_gt k_emf = (Ts * omega_base_elec * init->mtr_Flux) / (init->mtr_Lq * init->i_base);
+            this->A11 = CtlScalar(a11);
+            this->A22 = CtlScalar(a22);
+            this->Kw_d = CtlScalar(kw_d);
+            this->Kw_q = CtlScalar(kw_q);
+            this->B11 = CtlScalar(b11);
+            this->B22 = CtlScalar(b22);
+            this->inv_B11 = CtlScalar(1.0f / b11);
+            this->inv_B22 = CtlScalar(1.0f / b22);
+            this->K_emf = CtlScalar(k_emf);
+            this->v_max_pu = ((ctrl_gt)(CtlScalar((init->v_phase_limit * 1.4142f) / init->v_base)));
+            this->i_max_pu_sq = ((ctrl_gt)(CtlScalar((parameter_gt)(init->i_max_pu * init->i_max_pu))));
+            this->ud_prev = CtlScalar(0.0);
+            this->uq_prev = CtlScalar(0.0);
+            this->vdq_out = {};
+            this->idq_ref = {};
+            this->flag_enable = {};
+        }
+    };
+
+    using state = pmsm_dbptc_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

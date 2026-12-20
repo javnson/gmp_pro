@@ -2,7 +2,7 @@
 /**
  * @file protectoion_strategy.hpp
  * @brief Provides standard protection strategies for DC/DC converters.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/basic/protectoion_strategy.h.
+ * @details C++17 control API derived from ctl/component/digital_power/basic/protectoion_strategy.h.
  */
 // Implementation: ctl/component/digital_power/basic/src/ctl_dp_basic.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/interface/interface_base.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/biquad_filter.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides standard protection strategies for DC/DC converters.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct protectoion_strategy
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                               ///< Selected control and coefficient type.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift; ///< Shared type from interface_base.
     using ctl_biquad_filter_t =
@@ -40,7 +40,7 @@ template <typename CtlScalar = float> struct protectoion_strategy
      * @details This module trips a persistent error flag if the output voltage, current,
      * or power exceeds their configured maximum limits.
      */
-    typedef struct _tag_std_vip_protection_type
+    struct std_vip_protection_t
     {
         /**
          * @brief ADC interface for the output voltage.
@@ -90,41 +90,79 @@ template <typename CtlScalar = float> struct protectoion_strategy
          * @brief Low-pass filter for the current measurement.
          */
         ctl_low_pass_filter_t current_filter;
-    } std_vip_protection_t;
 
-    /**
-     * @brief Clears a latched error flag.
-     * @details This function must be called to reset the protection module after a fault has occurred.
-     * @param[in,out] obj Pointer to the VIP protection instance.
-     */
-    static inline void ctl_clear_vip_protection_error(std_vip_protection_t* obj)
-    {
-        obj->flag_error = 0;
-    }
+        /**
+         * @brief Clears a latched error flag.
+         * @details This function must be called to reset the protection module after a fault has occurred.
+         */
+        void clear_vip_protection_error()
+        {
+            this->flag_error = {};
+        }
 
-    /**
-     * @brief Executes one step of the VIP protection logic.
-     * @details This function filters the inputs, calculates power, and checks against the limits.
-     * If a limit is exceeded, it sets a persistent error flag.
-     * @param[in,out] obj Pointer to the VIP protection instance.
-     * @return The current state of the error flag (0 for no error, 1 for error).
-     */
-    static inline fast_gt ctl_step_vip_protection(std_vip_protection_t* obj)
-    {
-        if (obj->flag_error != 0)
+        /**
+         * @brief Executes one step of the VIP protection logic.
+         * @details This function filters the inputs, calculates power, and checks against the limits.
+         * If a limit is exceeded, it sets a persistent error flag.
+         * @return The current state of the error flag (0 for no error, 1 for error).
+         */
+        fast_gt step_vip_protection()
         {
-            return obj->flag_error;
+            if (this->flag_error != 0)
+            {
+                return this->flag_error;
+            }
+            this->iout = this->current_filter.step_lowpass_filter(this->adc_io->value);
+            this->uout = this->voltage_filter.step_lowpass_filter(this->adc_uo->value);
+            this->pout = this->power_filter.step_lowpass_filter((this->iout * this->uout));
+            if ((this->iout > this->current_max) || (this->uout > this->voltage_max) || (this->pout > this->power_max))
+            {
+                this->flag_error = 1;
+            }
+            return this->flag_error;
         }
-        obj->iout = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&obj->current_filter, obj->adc_io->value);
-        obj->uout = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&obj->voltage_filter, obj->adc_uo->value);
-        obj->pout = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&obj->power_filter,
-            control_math<CtlScalar>::scalar_mul((obj->iout), (obj->uout)));
-        if ((obj->iout > obj->current_max) || (obj->uout > obj->voltage_max) || (obj->pout > obj->power_max))
+
+        /**
+         * @brief Attaches the protection module to the physical ADC input interfaces.
+         * @param[in] uo Pointer to the ADC interface for the output voltage.
+         * @param[in] io Pointer to the ADC interface for the output current.
+         */
+        void attach_vip_protection(adc_ift* uo, adc_ift* io)
         {
-            obj->flag_error = 1;
+            this->adc_io = io;
+            this->adc_uo = uo;
         }
-        return obj->flag_error;
-    }
+
+        /**
+         * @brief Initializes the VIP protection module.
+         * @param[in] power_f_cut Cutoff frequency for the power measurement filter in Hz.
+         * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter in Hz.
+         * @param[in] current_f_cut Cutoff frequency for the current measurement filter in Hz.
+         * @param[in] v_max Voltage protection threshold in V.
+         * @param[in] v_base Positive reference voltage in V for conversion to p.u.
+         * @param[in] i_max Current protection threshold in A.
+         * @param[in] i_base Positive reference current in A for conversion to p.u.
+         * @param[in] p_max Power protection threshold in W.
+         * @param[in] fs Sampling frequency of the controller in Hz.
+         */
+        void init_vip_protection(parameter_gt power_f_cut,
+            parameter_gt voltage_f_cut,
+            parameter_gt current_f_cut,
+            parameter_gt v_max,
+            parameter_gt v_base,
+            parameter_gt i_max,
+            parameter_gt i_base,
+            parameter_gt p_max,
+            parameter_gt fs)
+        {
+            this->voltage_max = CtlScalar(v_max / v_base);
+            this->current_max = CtlScalar(i_max / i_base);
+            this->power_max = CtlScalar(p_max / v_base / i_base);
+            this->power_filter.init_lp_filter(fs, power_f_cut);
+            this->voltage_filter.init_lp_filter(fs, voltage_f_cut);
+            this->current_filter.init_lp_filter(fs, current_f_cut);
+        }
+    };
 
     /**
      * @brief Data structure for a foldback current protection module.
@@ -134,7 +172,7 @@ template <typename CtlScalar = float> struct protectoion_strategy
      * The output of this module is a dynamic current limit reference, intended to be
      * fed into the current control loop.
      */
-    typedef struct _tag_std_foldback_protection_type
+    struct std_foldback_protection_t
     {
         /**
          * @brief ADC interface for the output voltage.
@@ -184,150 +222,99 @@ template <typename CtlScalar = float> struct protectoion_strategy
          * @brief Low-pass filter for the current measurement.
          */
         ctl_low_pass_filter_t current_filter;
-    } std_foldback_protection_t;
 
-    /**
-     * @brief Clears the overcurrent state flag.
-     * @details Call this function to acknowledge and reset the overcurrent flag.
-     * @param[in,out] obj Pointer to the foldback protection instance.
-     */
-    static inline void ctl_clear_foldback_state(std_foldback_protection_t* obj)
-    {
-        obj->flag_overcurrent = 0;
-    }
-
-    /**
-     * @brief Executes one step of the foldback protection logic.
-     * @details This function filters the inputs and calculates the dynamic current limit based on the
-     * measured output voltage. It also sets a flag if the measured current exceeds this limit.
-     * @param[in,out] obj Pointer to the foldback protection instance.
-     * @return The calculated dynamic current limit for the current control loop.
-     */
-    static inline fast_gt ctl_step_foldback_protection(std_foldback_protection_t* obj)
-    {
-        obj->iout = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&obj->current_filter, obj->adc_io->value);
-        obj->uout = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&obj->voltage_filter, obj->adc_uo->value);
-        if (obj->uout >= obj->voltage_rated)
+        /**
+         * @brief Clears the overcurrent state flag.
+         * @details Call this function to acknowledge and reset the overcurrent flag.
+         */
+        void clear_foldback_state()
         {
-            obj->current_limit_output = obj->current_max;
+            this->flag_overcurrent = {};
         }
-        else if (obj->uout > 0)
-        {
-            obj->current_limit_output = control_math<CtlScalar>::scalar_mul((obj->slope), (obj->uout));
-            obj->current_limit_output += obj->current_short_circuit;
-        }
-        else
-        {
-            obj->current_limit_output = obj->current_short_circuit;
-        }
-        if (obj->current_limit_output > obj->current_max)
-        {
-            obj->current_limit_output = obj->current_max;
-        }
-        if (obj->iout > obj->current_limit_output)
-        {
-            obj->flag_overcurrent = 1;
-        }
-        return obj->flag_overcurrent;
-    }
 
-    /**
-     * @brief this function will get foldback protect current limit result.
-     * @param[in] obj Std foldback protection instance.
-     * @return Foldback-adjusted current ceiling.
-     */
-    static inline ctrl_gt ctl_get_foldback_protection_current_limit(std_foldback_protection_t* obj)
-    {
-        return obj->current_limit_output;
-    }
-
-    /**
-     * @brief Attaches the protection module to the physical ADC input interfaces.
-     * @param[in,out] obj Pointer to the VIP protection instance.
-     * @param[in] uo Pointer to the ADC interface for the output voltage.
-     * @param[in] io Pointer to the ADC interface for the output current.
-     */
-    static inline void ctl_attach_vip_protection(std_vip_protection_t* obj, adc_ift* uo, adc_ift* io)
-    {
-        obj->adc_io = io;
-        obj->adc_uo = uo;
-    }
-
-    /**
-     * @brief Initializes the VIP protection module.
-     * @param[out] obj Pointer to the VIP protection instance.
-     * @param[in] power_f_cut Cutoff frequency for the power measurement filter in Hz.
-     * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter in Hz.
-     * @param[in] current_f_cut Cutoff frequency for the current measurement filter in Hz.
-     * @param[in] v_max Voltage protection threshold in V.
-     * @param[in] v_base Positive reference voltage in V for conversion to p.u.
-     * @param[in] i_max Current protection threshold in A.
-     * @param[in] i_base Positive reference current in A for conversion to p.u.
-     * @param[in] p_max Power protection threshold in W.
-     * @param[in] fs Sampling frequency of the controller in Hz.
-     */
-    static inline void ctl_init_vip_protection(std_vip_protection_t* obj,
-        parameter_gt power_f_cut,
-        parameter_gt voltage_f_cut,
-        parameter_gt current_f_cut,
-        parameter_gt v_max,
-        parameter_gt v_base,
-        parameter_gt i_max,
-        parameter_gt i_base,
-        parameter_gt p_max,
-        parameter_gt fs)
-    {
-        obj->voltage_max = ((ctrl_gt)((CtlScalar)(v_max / v_base)));
-        obj->current_max = ((ctrl_gt)((CtlScalar)(i_max / i_base)));
-        obj->power_max = ((ctrl_gt)((CtlScalar)(p_max / v_base / i_base)));
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&obj->power_filter, fs, power_f_cut);
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&obj->voltage_filter, fs, voltage_f_cut);
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&obj->current_filter, fs, current_f_cut);
-    }
-
-    /**
-     * @brief Initializes the foldback protection module.
-     * @param[out] obj Pointer to the foldback protection instance.
-     * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter in Hz.
-     * @param[in] current_f_cut Cutoff frequency for the current measurement filter in Hz.
-     * @param[in] v_rated The rated output voltage. Foldback begins when the voltage drops below this level.
-     * @param[in] i_max The maximum current limit under normal operation (at v_rated).
-     * @param[in] i_short The desired current limit during a full short-circuit (at v_out = 0).
-     * @param[in] fs Sampling frequency of the controller in Hz.
-     */
-    static inline void ctl_init_foldback_protection(std_foldback_protection_t* obj,
-        parameter_gt voltage_f_cut,
-        parameter_gt current_f_cut,
-        parameter_gt v_rated,
-        parameter_gt i_max,
-        parameter_gt i_short,
-        parameter_gt fs)
-    {
-        memset(obj, 0, sizeof(std_foldback_protection_t));
-        obj->voltage_rated = v_rated;
-        obj->current_max = i_max;
-        obj->current_short_circuit = i_short;
-        obj->current_limit_output = i_max;
-        if (v_rated > 0)
+        /**
+         * @brief Executes one step of the foldback protection logic.
+         * @details This function filters the inputs and calculates the dynamic current limit based on the
+         * measured output voltage. It also sets a flag if the measured current exceeds this limit.
+         * @return The calculated dynamic current limit for the current control loop.
+         */
+        fast_gt step_foldback_protection()
         {
-            obj->slope = control_math<CtlScalar>::scalar_div((obj->current_max - obj->current_short_circuit),
-                (obj->voltage_rated));
+            this->iout = this->current_filter.step_lowpass_filter(this->adc_io->value);
+            this->uout = this->voltage_filter.step_lowpass_filter(this->adc_uo->value);
+            if (this->uout >= this->voltage_rated)
+            {
+                this->current_limit_output = this->current_max;
+            }
+            else if (this->uout > 0)
+            {
+                this->current_limit_output = (this->slope * this->uout);
+                this->current_limit_output += this->current_short_circuit;
+            }
+            else
+            {
+                this->current_limit_output = this->current_short_circuit;
+            }
+            if (this->current_limit_output > this->current_max)
+            {
+                this->current_limit_output = this->current_max;
+            }
+            if (this->iout > this->current_limit_output)
+            {
+                this->flag_overcurrent = 1;
+            }
+            return this->flag_overcurrent;
         }
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&obj->voltage_filter, voltage_f_cut, fs);
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&obj->current_filter, current_f_cut, fs);
-    }
 
-    /**
-     * @brief Attaches the foldback protection module to the physical ADC input interfaces.
-     * @param[in,out] obj Pointer to the foldback protection instance.
-     * @param[in] uo Pointer to the ADC interface for the output voltage.
-     * @param[in] io Pointer to the ADC interface for the output current.
-     */
-    static inline void ctl_attach_foldback_protection(std_foldback_protection_t* obj, adc_ift* uo, adc_ift* io)
-    {
-        obj->adc_uo = uo;
-        obj->adc_io = io;
-    }
+        /**
+         * @brief this function will get foldback protect current limit result.
+         * @return Foldback-adjusted current ceiling.
+         */
+        ctrl_gt get_foldback_protection_current_limit()
+        {
+            return this->current_limit_output;
+        }
+
+        /**
+         * @brief Initializes the foldback protection module.
+         * @param[in] voltage_f_cut Cutoff frequency for the voltage measurement filter in Hz.
+         * @param[in] current_f_cut Cutoff frequency for the current measurement filter in Hz.
+         * @param[in] v_rated The rated output voltage. Foldback begins when the voltage drops below this level.
+         * @param[in] i_max The maximum current limit under normal operation (at v_rated).
+         * @param[in] i_short The desired current limit during a full short-circuit (at v_out = 0).
+         * @param[in] fs Sampling frequency of the controller in Hz.
+         */
+        void init_foldback_protection(parameter_gt voltage_f_cut,
+            parameter_gt current_f_cut,
+            parameter_gt v_rated,
+            parameter_gt i_max,
+            parameter_gt i_short,
+            parameter_gt fs)
+        {
+            memset(this, 0, sizeof(std_foldback_protection_t));
+            this->voltage_rated = v_rated;
+            this->current_max = i_max;
+            this->current_short_circuit = i_short;
+            this->current_limit_output = i_max;
+            if (v_rated > 0)
+            {
+                this->slope = (CtlScalar((this->current_max - this->current_short_circuit)) / this->voltage_rated);
+            }
+            this->voltage_filter.init_lp_filter(voltage_f_cut, fs);
+            this->current_filter.init_lp_filter(current_f_cut, fs);
+        }
+
+        /**
+         * @brief Attaches the foldback protection module to the physical ADC input interfaces.
+         * @param[in] uo Pointer to the ADC interface for the output voltage.
+         * @param[in] io Pointer to the ADC interface for the output current.
+         */
+        void attach_foldback_protection(adc_ift* uo, adc_ift* io)
+        {
+            this->adc_uo = uo;
+            this->adc_io = io;
+        }
+    };
 
     /**
      * @brief Helper to configure Biquad as a Band-Limited Differentiator.
@@ -343,7 +330,7 @@ template <typename CtlScalar = float> struct protectoion_strategy
         parameter_gt L,
         parameter_gt fc)
     {
-        parameter_gt wc = ((parameter_gt)(6.283185307179586476925286766559)) * fc;
+        parameter_gt wc = CtlScalar(6.283185307179586476925286766559) * fc;
         parameter_gt K = L * wc;
         parameter_gt k_tustin = 2.0f * fs;
         parameter_gt D0 = k_tustin + wc;
@@ -352,7 +339,9 @@ template <typename CtlScalar = float> struct protectoion_strategy
         obj->b[2] = 0.0f;
         obj->a[0] = (wc - k_tustin) / D0;
         obj->a[1] = 0.0f;
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(obj);
+        obj->clear();
     }
+
+    using state = std_foldback_protection_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

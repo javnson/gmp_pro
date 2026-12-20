@@ -2,11 +2,12 @@
 /**
  * @file gmp_sil_std_interface.hpp
  * @brief Defines a universal standard interface for GMP Software-in-the-Loop (SIL) simulations.
- * @details C++17 floating-point control API derived from ctl/component/interface/gmp_sil_std_interface.h.
+ * @details C++17 control API derived from ctl/component/interface/gmp_sil_std_interface.h.
  */
 #pragma once
 
 #include <cassert>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -14,12 +15,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Defines a universal standard interface for GMP Software-in-the-Loop (SIL) simulations.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct gmp_sil_std_interface
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
 
     /**
@@ -27,7 +27,7 @@ template <typename CtlScalar = float> struct gmp_sil_std_interface
      * @details This structure is typically mapped to the inputs and outputs of a
      * simulation block (e.g., an S-Function in Simulink).
      */
-    typedef struct _tag_sil_std_if
+    struct ctl_sil_std_ift
     {
         /**
          * @brief Simulation enable flag. Typically 1.0 for enabled, 0.0 for disabled.
@@ -45,6 +45,6 @@ template <typename CtlScalar = float> struct gmp_sil_std_interface
          * @brief Array for monitoring internal controller variables. Can be used to observe states, intermediate calculations, etc.
          */
         CtlScalar monitor_port[24];
-    } ctl_sil_std_ift;
+    };
 };
 } // namespace cctl::ctl_component

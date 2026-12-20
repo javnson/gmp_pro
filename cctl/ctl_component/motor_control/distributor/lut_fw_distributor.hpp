@@ -2,7 +2,7 @@
 /**
  * @file lut_fw_distributor.hpp
  * @brief Calibrated MTPA current distribution with voltage feedback.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/distributor/lut_fw_distributor.h.
+ * @details C++17 control API derived from ctl/component/motor_control/distributor/lut_fw_distributor.h.
  */
 // Implementation: ctl/component/motor_control/distributor/src/ctl_mc_lut_fw.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/advance/paired_lut1d.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Calibrated MTPA current distribution with voltage feedback.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct lut_fw_distributor
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_lut1d_pair_t = typename paired_lut1d<CtlScalar>::ctl_lut1d_pair_t;     ///< Shared type from paired_lut1d.
     using ctl_paired_lut1d_t = typename paired_lut1d<CtlScalar>::ctl_paired_lut1d_t; ///< Shared type from paired_lut1d.
@@ -36,7 +36,7 @@ template <typename CtlScalar = float> struct lut_fw_distributor
     /**
      * @brief Initialization parameters for the LUT FW Distributor.
      */
-    typedef struct _tag_lut_fw_distributor_init
+    struct ctl_lut_fw_distributor_init_t
     {
         /**
          * @brief Control loop execution frequency (Hz).
@@ -74,12 +74,28 @@ template <typename CtlScalar = float> struct lut_fw_distributor
          * @brief Maximum weakening correction in electrical turns.
          */
         parameter_gt alpha_max_fw_pu;
-    } ctl_lut_fw_distributor_init_t;
+
+        /**
+         * @brief Set the default voltage margin, angle allowance and series PI gains.
+         * @details Call before initialization. These fixed defaults require verification against the motor and
+         * available voltage.
+         * @post The selected defaults are stored in init.
+         */
+        void autotuning_lut_fw_distributor()
+        {
+            this->v_fw_margin = 0.95f;
+            this->alpha_max_fw_pu = 0.20f;
+            parameter_gt target_bandwidth_rad = 60.0f;
+            parameter_gt plant_gain_estimate = 1.0f;
+            this->kp_fw = target_bandwidth_rad / plant_gain_estimate;
+            this->ki_fw = 20.0f;
+        }
+    };
 
     /**
      * @brief Main structure for the LUT FW Distributor real-time execution.
      */
-    typedef struct _tag_lut_fw_distributor
+    struct ctl_lut_fw_distributor_t
     {
         /**
          * @brief Direct and quadrature current references [d, q] in pu.
@@ -113,161 +129,138 @@ template <typename CtlScalar = float> struct lut_fw_distributor
          * @brief Paired 1D Look-Up Table object for Im -> alpha_pu mapping.
          */
         ctl_paired_lut1d_t im_lut;
-    } ctl_lut_fw_distributor_t;
 
-    /**
-     * @brief Zero the current outputs, angle telemetry and PI memory.
-     * @param[in,out] dist Distributor with valid configuration.
-     * @post The enable flag, gains and configured limits are preserved.
-     */
-    static inline void ctl_clear_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&dist->idq_ref);
-        dist->delta_alpha_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        dist->alpha_out_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        continuous_pid<CtlScalar>::ctl_clear_pid(&dist->fw_pid);
-    }
+        /**
+         * @brief Zero the current outputs, angle telemetry and PI memory.
+         * @post The enable flag, gains and configured limits are preserved.
+         */
+        void clear()
+        {
+            this->idq_ref = {};
+            this->delta_alpha_pu = CtlScalar(0.0);
+            this->alpha_out_pu = CtlScalar(0.0);
+            this->fw_pid.clear();
+        }
 
-    /**
-     * @brief Enable voltage feedback and clear the previous PI correction.
-     * @param[in,out] dist Distributor with valid configuration.
-     * @post The first new correction appears on the next step.
-     */
-    static inline void ctl_enable_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
-    {
-        continuous_pid<CtlScalar>::ctl_clear_pid(&dist->fw_pid);
-        dist->delta_alpha_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        dist->flag_enable_fw = 1;
-    }
+        /**
+         * @brief Enable voltage feedback and clear the previous PI correction.
+         * @post The first new correction appears on the next step.
+         */
+        void enable()
+        {
+            this->fw_pid.clear();
+            this->delta_alpha_pu = CtlScalar(0.0);
+            this->flag_enable_fw = 1;
+        }
 
-    /**
-     * @brief Disable voltage feedback and set the weakening correction to zero.
-     * @param[in,out] dist Distributor with valid configuration.
-     * @post The next step still generates the base current reference.
-     */
-    static inline void ctl_disable_lut_fw_distributor(ctl_lut_fw_distributor_t* dist)
-    {
-        dist->flag_enable_fw = 0;
-        dist->delta_alpha_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Disable voltage feedback and set the weakening correction to zero.
+         * @post The next step still generates the base current reference.
+         */
+        void disable()
+        {
+            this->flag_enable_fw = {};
+            this->delta_alpha_pu = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Resolve a signed current request into the rotor d-q frame.
-     * @details Call once per sample at fs Hz. Table entries map nonnegative current magnitude in pu to the angle
-     * from +d towards +q in electrical turns (1.0 == 2*pi rad). Reverse torque mirrors the angle across the d
-     * axis. Keep the ordered table alive throughout operation.
-     * @param[in,out] dist Distributor with valid configuration.
-     * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
-     * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
-     * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
-     * @post Read the updated d and q references from dist.
-     */
-    static inline void ctl_step_lut_fw_distributor(ctl_lut_fw_distributor_t* dist, ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
-    {
-        ctrl_gt alpha_pos_base_pu;
-        ctrl_gt alpha_base_pu;
-        ctrl_gt im_mag = (im < ((ctrl_gt)((CtlScalar)(0.0)))) ? -im : im;
-        if (!dist->im_lut.table || dist->im_lut.size < 2)
+        /**
+         * @brief Resolve a signed current request into the rotor d-q frame.
+         * @details Call once per sample at fs Hz. Table entries map nonnegative current magnitude in pu to the angle
+         * from +d towards +q in electrical turns (1.0 == 2*pi rad). Reverse torque mirrors the angle across the d
+         * axis. Keep the ordered table alive throughout operation.
+         * @param[in] im Signed current request in pu. Positive requests select the motoring branch.
+         * @param[in] ud Direct-axis feedback voltage in pu on the configured base.
+         * @param[in] uq Quadrature-axis feedback voltage in pu on the same base.
+         * @post Read the updated d and q references from dist.
+         */
+        void step(ctrl_gt im, ctrl_gt ud, ctrl_gt uq)
         {
-            ctl_clear_lut_fw_distributor(dist);
-            return;
+            ctrl_gt alpha_pos_base_pu;
+            ctrl_gt alpha_base_pu;
+            ctrl_gt im_mag = (im < CtlScalar(0.0)) ? -im : im;
+            if (!this->im_lut.table || this->im_lut.size < 2)
+            {
+                this->clear();
+                return;
+            }
+            alpha_pos_base_pu = this->im_lut.step_interpolate(im_mag);
+            if (im < CtlScalar(0.0))
+            {
+                alpha_base_pu = CtlScalar(1.0) - alpha_pos_base_pu;
+            }
+            else
+            {
+                alpha_base_pu = alpha_pos_base_pu;
+            }
+            if (this->flag_enable_fw)
+            {
+                ctrl_gt u_sq = (ud * ud) + (uq * uq);
+                ctrl_gt u_amp = std::sqrt((u_sq));
+                ctrl_gt fw_err = u_amp - this->vs_limit_pu;
+                this->delta_alpha_pu = this->fw_pid.step_ser(fw_err);
+            }
+            else
+            {
+                this->delta_alpha_pu = CtlScalar(0.0);
+            }
+            if (im < CtlScalar(0.0))
+            {
+                this->alpha_out_pu = alpha_base_pu - this->delta_alpha_pu;
+            }
+            else
+            {
+                this->alpha_out_pu = alpha_base_pu + this->delta_alpha_pu;
+            }
+            this->idq_ref.dat[control_math<CtlScalar>::phase_d] =
+                (im_mag * std::cos(CtlScalar(6.283185307179586476925286766559) * (this->alpha_out_pu)));
+            this->idq_ref.dat[control_math<CtlScalar>::phase_q] =
+                (im_mag * std::sin(CtlScalar(6.283185307179586476925286766559) * (this->alpha_out_pu)));
         }
-        alpha_pos_base_pu = paired_lut1d<CtlScalar>::ctl_step_interpolate_paired_lut1d(&dist->im_lut, im_mag);
-        if (im < ((ctrl_gt)((CtlScalar)(0.0))))
-        {
-            alpha_base_pu = ((ctrl_gt)((CtlScalar)(1.0))) - alpha_pos_base_pu;
-        }
-        else
-        {
-            alpha_base_pu = alpha_pos_base_pu;
-        }
-        if (dist->flag_enable_fw)
-        {
-            ctrl_gt u_sq =
-                control_math<CtlScalar>::scalar_mul((ud), (ud)) + control_math<CtlScalar>::scalar_mul((uq), (uq));
-            ctrl_gt u_amp = std::sqrt((u_sq));
-            ctrl_gt fw_err = u_amp - dist->vs_limit_pu;
-            dist->delta_alpha_pu = continuous_pid<CtlScalar>::ctl_step_pid_ser(&dist->fw_pid, fw_err);
-        }
-        else
-        {
-            dist->delta_alpha_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        if (im < ((ctrl_gt)((CtlScalar)(0.0))))
-        {
-            dist->alpha_out_pu = alpha_base_pu - dist->delta_alpha_pu;
-        }
-        else
-        {
-            dist->alpha_out_pu = alpha_base_pu + dist->delta_alpha_pu;
-        }
-        dist->idq_ref.dat[control_math<CtlScalar>::phase_d] = control_math<CtlScalar>::scalar_mul((im_mag),
-            (std::cos(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (dist->alpha_out_pu))));
-        dist->idq_ref.dat[control_math<CtlScalar>::phase_q] = control_math<CtlScalar>::scalar_mul((im_mag),
-            (std::sin(((ctrl_gt)((CtlScalar)(6.283185307179586476925286766559))) * (dist->alpha_out_pu))));
-    }
 
-    /**
-     * @brief Access the most recent pair of current references.
-     * @param[in] dist Initialized current distributor.
-     * @return Borrowed [d, q] current vector in pu. Copy it before the next update to retain a sample.
-     */
-    static inline ctl_vector2_t* ctl_get_lut_fw_distributor_idq_ref(ctl_lut_fw_distributor_t* dist)
-    {
-        return &dist->idq_ref;
-    }
+        /**
+         * @brief Access the most recent pair of current references.
+         * @return Borrowed [d, q] current vector in pu. Copy it before the next update to retain a sample.
+         */
+        ctl_vector2_t* get_idq_ref()
+        {
+            return &this->idq_ref;
+        }
 
-    /**
-     * @brief Set the default voltage margin, angle allowance and series PI gains.
-     * @details Call before initialization. These fixed defaults require verification against the motor and
-     * available voltage.
-     * @param[in,out] init Offline settings with frequency in Hz and voltage bases in V.
-     * @post The selected defaults are stored in init.
-     */
-    static inline void ctl_autotuning_lut_fw_distributor(ctl_lut_fw_distributor_init_t* init)
-    {
-        init->v_fw_margin = 0.95f;
-        init->alpha_max_fw_pu = 0.20f;
-        parameter_gt target_bandwidth_rad = 60.0f;
-        parameter_gt plant_gain_estimate = 1.0f;
-        init->kp_fw = target_bandwidth_rad / plant_gain_estimate;
-        init->ki_fw = 20.0f;
-    }
+        /**
+         * @brief Initialize the current distributor and reset its PI state.
+         * @details Field weakening starts disabled. An invalid table produces zero current. The table is referenced
+         * directly.
+         * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
+         * @post The initialized distributor is ready for periodic calls.
+         */
+        void init(const ctl_lut_fw_distributor_init_t* init)
+        {
+            if (init->v_base > 1e-6f)
+            {
+                this->vs_limit_pu = ((ctrl_gt)(CtlScalar((init->v_nom * init->v_fw_margin) / init->v_base)));
+            }
+            else
+            {
+                this->vs_limit_pu = CtlScalar(0.0);
+            }
+            this->alpha_max_fw_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(init->alpha_max_fw_pu))));
+            this->flag_enable_fw = {};
+            this->fw_pid.init(init->kp_fw, init->ki_fw, 0.0f, init->fs);
+            this->fw_pid.set_limit(init->alpha_max_fw_pu, 0.0f);
+            this->fw_pid.set_int_limit(init->alpha_max_fw_pu, 0.0f);
+            if (init->lut_table != NULL && init->lut_size > 1)
+            {
+                this->im_lut.init(init->lut_table, init->lut_size);
+            }
+            else
+            {
+                this->im_lut.table = NULL;
+                this->im_lut.size = {};
+            }
+            this->clear();
+        }
+    };
 
-    /**
-     * @brief Initialize the current distributor and reset its PI state.
-     * @details Field weakening starts disabled. An invalid table produces zero current. The table is referenced
-     * directly.
-     * @param[out] dist Distributor storage for one motor.
-     * @param[in] init Execution rate in Hz, voltage base and limit in V, and controller gains.
-     * @post The initialized distributor is ready for periodic calls.
-     */
-    static inline void ctl_init_lut_fw_distributor(ctl_lut_fw_distributor_t* dist,
-        const ctl_lut_fw_distributor_init_t* init)
-    {
-        if (init->v_base > 1e-6f)
-        {
-            dist->vs_limit_pu = ((ctrl_gt)((CtlScalar)((init->v_nom * init->v_fw_margin) / init->v_base)));
-        }
-        else
-        {
-            dist->vs_limit_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        dist->alpha_max_fw_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->alpha_max_fw_pu))));
-        dist->flag_enable_fw = 0;
-        continuous_pid<CtlScalar>::ctl_init_pid(&dist->fw_pid, init->kp_fw, init->ki_fw, 0.0f, init->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&dist->fw_pid, init->alpha_max_fw_pu, 0.0f);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&dist->fw_pid, init->alpha_max_fw_pu, 0.0f);
-        if (init->lut_table != NULL && init->lut_size > 1)
-        {
-            paired_lut1d<CtlScalar>::ctl_init_paired_lut1d(&dist->im_lut, init->lut_table, init->lut_size);
-        }
-        else
-        {
-            dist->im_lut.table = NULL;
-            dist->im_lut.size = 0;
-        }
-        ctl_clear_lut_fw_distributor(dist);
-    }
+    using state = ctl_lut_fw_distributor_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

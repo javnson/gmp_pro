@@ -2,13 +2,14 @@
 /**
  * @file back_stepping.hpp
  * @brief Implements a Backstepping controller for Single-Input Single-Output (SISO) systems.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/back_stepping.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/back_stepping.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_back_stepping.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a Backstepping controller for Single-Input Single-Output (SISO) systems.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct back_stepping
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct back_stepping
      * @brief Initialization parameters for the Backstepping controller module.
      * @details These parameters model the plant as a first-order system.
      */
-    typedef struct
+    struct ctl_backstepping_init_t
     {
         /**
          * @brief The main gain for the tracking error dynamics.
@@ -44,12 +44,12 @@ template <typename CtlScalar = float> struct back_stepping
          * @brief Plant time constant (s).
          */
         parameter_gt tau_p;
-    } ctl_backstepping_init_t;
+    };
 
     /**
      * @brief Main structure for the Backstepping controller.
      */
-    typedef struct
+    struct ctl_backstepping_controller_t
     {
         /**
          * @brief The calculated control output.
@@ -67,55 +67,49 @@ template <typename CtlScalar = float> struct back_stepping
          * @brief Plant time constant.
          */
         ctrl_gt tau_p;
-    } ctl_backstepping_controller_t;
 
-    /**
-     * @brief Resets the internal states of the Backstepping controller.
-     * @param[out] bc Pointer to the Backstepping controller structure.
-     */
-    static inline void ctl_clear_backstepping(ctl_backstepping_controller_t* bc)
-    {
-        bc->u_out = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Resets the internal states of the Backstepping controller.
+         */
+        void clear_backstepping()
+        {
+            this->u_out = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Executes one step of the Backstepping control algorithm.
-     * @details This function calculates the required control input to
-     * make the plant's output track the reference signal.
-     * @param[out] bc Pointer to the Backstepping controller structure.
-     * @param[in] y_ref The reference command for the system.
-     * @param[in] y_ref_dot The time derivative of the reference command.
-     * @param[in] y_actual The measured output from the plant.
-     * @param[in] disturbance_est An estimate of an additive output disturbance.
-     * @return The calculated control signal `u` to be sent to the plant.
-     */
-    static inline ctrl_gt ctl_step_backstepping(ctl_backstepping_controller_t* bc,
-        ctrl_gt y_ref,
-        ctrl_gt y_ref_dot,
-        ctrl_gt y_actual,
-        ctrl_gt disturbance_est)
-    {
-        ctrl_gt error = y_ref - y_actual;
-        ctrl_gt term1 = control_math<CtlScalar>::scalar_mul((bc->tau_p),
-            ((y_ref_dot + control_math<CtlScalar>::scalar_mul((bc->k1), (error)))));
-        ctrl_gt term2 = y_actual - disturbance_est;
-        bc->u_out = control_math<CtlScalar>::scalar_mul((term1 + term2), (bc->inv_K_p));
-        return bc->u_out;
-    }
+        /**
+         * @brief Executes one step of the Backstepping control algorithm.
+         * @details This function calculates the required control input to
+         * make the plant's output track the reference signal.
+         * @param[in] y_ref The reference command for the system.
+         * @param[in] y_ref_dot The time derivative of the reference command.
+         * @param[in] y_actual The measured output from the plant.
+         * @param[in] disturbance_est An estimate of an additive output disturbance.
+         * @return The calculated control signal `u` to be sent to the plant.
+         */
+        ctrl_gt step_backstepping(ctrl_gt y_ref, ctrl_gt y_ref_dot, ctrl_gt y_actual, ctrl_gt disturbance_est)
+        {
+            ctrl_gt error = y_ref - y_actual;
+            ctrl_gt term1 = (this->tau_p * (y_ref_dot + (this->k1 * error)));
+            ctrl_gt term2 = y_actual - disturbance_est;
+            this->u_out = ((term1 + term2) * this->inv_K_p);
+            return this->u_out;
+        }
 
-    /**
-     * @brief Initializes the Backstepping controller module.
-     * @param[out] bc Pointer to the Backstepping controller structure.
-     * @param[in] init Pointer to the initialization parameters.
-     */
-    static inline void ctl_init_backstepping(ctl_backstepping_controller_t* bc, const ctl_backstepping_init_t* init)
-    {
-        assert(((parameter_gt)std::fabs((CtlScalar)(init->K_p))) > 1e-9f);
-        parameter_gt inv_kp_val = 1.0f / init->K_p;
-        bc->k1 = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->k1))));
-        bc->tau_p = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->tau_p))));
-        bc->inv_K_p = ((ctrl_gt)((CtlScalar)(inv_kp_val)));
-        ctl_clear_backstepping(bc);
-    }
+        /**
+         * @brief Initializes the Backstepping controller module.
+         * @param[in] init Pointer to the initialization parameters.
+         */
+        void init_backstepping(const ctl_backstepping_init_t* init)
+        {
+            assert(CtlScalar(std::fabs(CtlScalar(init->K_p))) > 1e-9f);
+            parameter_gt inv_kp_val = 1.0f / init->K_p;
+            this->k1 = ((ctrl_gt)(CtlScalar((parameter_gt)(init->k1))));
+            this->tau_p = ((ctrl_gt)(CtlScalar((parameter_gt)(init->tau_p))));
+            this->inv_K_p = CtlScalar(inv_kp_val);
+            this->clear_backstepping();
+        }
+    };
+
+    using state = ctl_backstepping_controller_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

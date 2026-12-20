@@ -172,7 +172,8 @@ class VariantTests(unittest.TestCase):
                         self.assertIn("cxx_std_17", cmake)
                         self.assertFalse((headers / "ctl").exists())
                         self.assertCountEqual([p.name for p in headers.rglob("*.hpp")],
-                                              ["dq_pi.hpp", "continuous_pid.hpp", "control_math.hpp"])
+                                              ["dq_pi.hpp", "continuous_pid.hpp", "control_math.hpp",
+                                               "fixed.hpp", "complex.hpp", "vector.hpp"])
             finally:
                 os.chdir(previous)
 

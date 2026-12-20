@@ -2,7 +2,7 @@
 /**
  * @file spll_sogi_dc.hpp
  * @brief Implements a Single-Phase Phase-Locked Loop (SPLL) using a Second-Order Generalized Integrator (SOGI).
- * @details C++17 floating-point control API derived from ctl/component/digital_power/sinv/spll_sogi_dc.h.
+ * @details C++17 control API derived from ctl/component/digital_power/sinv/spll_sogi_dc.h.
  */
 // Implementation: ctl/component/digital_power/sinv/src/ctl_dp_spll_sogi_dc.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_sogi.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a Single-Phase Phase-Locked Loop (SPLL) using a Second-Order Generalized Integrator (SOGI).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct spll_sogi_dc
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_low_pass_filter_t =
         typename discrete_filter<CtlScalar>::ctl_low_pass_filter_t;        ///< Shared type from discrete_filter.
@@ -38,7 +38,7 @@ template <typename CtlScalar = float> struct spll_sogi_dc
     /**
      * @brief Data structure for the Single-Phase SOGI-DC PLL controller.
      */
-    typedef struct _tag_single_phase_dc_pll
+    struct ctl_single_phase_dc_pll
     {
         /**
          * @brief Estimated grid frequency in per-unit (1.0 = nominal frequency).
@@ -88,79 +88,73 @@ template <typename CtlScalar = float> struct spll_sogi_dc
          * @brief Low-pass filter for the q-axis component to reduce harmonics.
          */
         ctl_low_pass_filter_t filter_uq;
-    } ctl_single_phase_dc_pll;
 
-    /**
-     * @brief Clears the internal states of the PLL.
-     * @param[in,out] spll SOGI-DC, low-pass, PI, electrical phase and frequency states.
-     */
-    static inline void ctl_clear_single_phase_dc_pll(ctl_single_phase_dc_pll* spll)
-    {
-        discrete_filter<CtlScalar>::ctl_clear_lowpass_filter(&spll->filter_uq);
-        discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi_dc(&spll->sogi_dc);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&spll->spll_ctrl);
-        spll->theta = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(spll->theta, &spll->phasor);
-        spll->frequency = ((ctrl_gt)((CtlScalar)(1.0)));
-        spll->v_mag = 0;
-        spll->v_dc_est = 0;
-        control_math<CtlScalar>::ctl_vector2_clear(&spll->uab);
-        control_math<CtlScalar>::ctl_vector2_clear(&spll->udq);
-    }
+        /**
+         * @brief Clears the internal states of the PLL.
+         */
+        void clear()
+        {
+            this->filter_uq.clear_lowpass_filter();
+            this->sogi_dc.clear();
+            this->spll_ctrl.clear();
+            this->theta = CtlScalar(0.0);
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta, &this->phasor);
+            this->frequency = CtlScalar(1.0);
+            this->v_mag = {};
+            this->v_dc_est = {};
+            this->uab = {};
+            this->udq = {};
+        }
 
-    /**
-     * @brief Update the single-phase PLL once per voltage sample at fs.
-     * @details The Park transform uses the phase at the start of the tick. The PI corrects frequency in p.u.
-     * of fg. The final angle advances by frequency times fg/fs in turns, 1.0 == 2*pi rad.
-     * The stored phasor still represents the start of the tick.
-     * @param[in,out] spll Pointer to the Single-Phase PLL instance.
-     * @param[in] ac_input Instantaneous terminal voltage in p.u. at the PLL sample rate.
-     */
-    static inline void ctl_step_single_phase_dc_pll(ctl_single_phase_dc_pll* spll, ctrl_gt ac_input)
-    {
-        discrete_sogi<CtlScalar>::ctl_step_discrete_sogi_dc(&spll->sogi_dc, ac_input);
-        spll->uab.dat[control_math<CtlScalar>::phase_alpha] =
-            -discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_dc_alpha(&spll->sogi_dc);
-        spll->uab.dat[control_math<CtlScalar>::phase_beta] =
-            discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_dc_beta(&spll->sogi_dc);
-        spll->v_dc_est = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_dc_offset(&spll->sogi_dc);
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(spll->theta, &spll->phasor);
-        control_math<CtlScalar>::ctl_ct_park2(&spll->uab, &spll->phasor, &spll->udq);
-        spll->v_mag = spll->udq.dat[control_math<CtlScalar>::phase_d];
-        discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&spll->filter_uq,
-            spll->udq.dat[control_math<CtlScalar>::phase_q]);
-        spll->freq_error = continuous_pid<CtlScalar>::ctl_step_pid_ser(&spll->spll_ctrl,
-            discrete_filter<CtlScalar>::ctl_get_lowpass_filter_result(&spll->filter_uq));
-        spll->frequency = ((ctrl_gt)((CtlScalar)(1.0))) + spll->freq_error;
-        spll->theta += control_math<CtlScalar>::scalar_mul((spll->frequency), (spll->freq_sf));
-        spll->theta = ((CtlScalar)(((CtlScalar)(spll->theta)) - ((int32_t)(spll->theta))));
-    }
+        /**
+         * @brief Update the single-phase PLL once per voltage sample at fs.
+         * @details The Park transform uses the phase at the start of the tick. The PI corrects frequency in p.u.
+         * of fg. The final angle advances by frequency times fg/fs in turns, 1.0 == 2*pi rad.
+         * The stored phasor still represents the start of the tick.
+         * @param[in] ac_input Instantaneous terminal voltage in p.u. at the PLL sample rate.
+         */
+        void step(ctrl_gt ac_input)
+        {
+            this->sogi_dc.step(ac_input);
+            this->uab.dat[control_math<CtlScalar>::phase_alpha] = -this->sogi_dc.get_alpha();
+            this->uab.dat[control_math<CtlScalar>::phase_beta] = this->sogi_dc.get_beta();
+            this->v_dc_est = this->sogi_dc.get_offset();
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta, &this->phasor);
+            this->udq = this->uab.rotated(this->phasor.phasor().conj());
+            this->v_mag = this->udq.dat[control_math<CtlScalar>::phase_d];
+            this->filter_uq.step_lowpass_filter(this->udq.dat[control_math<CtlScalar>::phase_q]);
+            this->freq_error = this->spll_ctrl.step_ser(this->filter_uq.get_lowpass_filter_result());
+            this->frequency = CtlScalar(1.0) + this->freq_error;
+            this->theta += (this->frequency * this->freq_sf);
+            this->theta = CtlScalar(CtlScalar(this->theta) - ((int32_t)(this->theta)));
+        }
 
-    /**
-     * @brief Initializes the Single-Phase SOGI-DC PLL module.
-     * @param[out] spll Pointer to the Single-Phase PLL instance.
-     * @param[in] loop_kp PI gain in p.u. frequency correction per p.u. quadrature voltage.
-     * @param[in] loop_ki Series PI integral gain in inverse seconds.
-     * @param[in] k_sogi SOGI damping gain (typically 1.414).
-     * @param[in] k_dc DC rejection gain (typically 0.5 - 1.0).
-     * @param[in] fc_uq Cutoff frequency (Hz) for the q-axis low-pass filter.
-     * @param[in] fg Nominal grid frequency (e.g., 50 or 60 Hz).
-     * @param[in] fs Controller execution frequency (Hz).
-     */
-    static inline void ctl_init_single_phase_dc_pll(ctl_single_phase_dc_pll* spll,
-        parameter_gt loop_kp,
-        parameter_gt loop_ki,
-        parameter_gt k_sogi,
-        parameter_gt k_dc,
-        parameter_gt fc_uq,
-        parameter_gt fg,
-        parameter_gt fs)
-    {
-        ctl_clear_single_phase_dc_pll(spll);
-        discrete_sogi<CtlScalar>::ctl_init_discrete_sogi_dc(&spll->sogi_dc, k_sogi, k_dc, fg, fs);
-        continuous_pid<CtlScalar>::ctl_init_pid(&spll->spll_ctrl, loop_kp, loop_ki, 0, fs);
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&spll->filter_uq, fs, fc_uq);
-        spll->freq_sf = ((ctrl_gt)((CtlScalar)(fg / fs)));
-    }
+        /**
+         * @brief Initializes the Single-Phase SOGI-DC PLL module.
+         * @param[in] loop_kp PI gain in p.u. frequency correction per p.u. quadrature voltage.
+         * @param[in] loop_ki Series PI integral gain in inverse seconds.
+         * @param[in] k_sogi SOGI damping gain (typically 1.414).
+         * @param[in] k_dc DC rejection gain (typically 0.5 - 1.0).
+         * @param[in] fc_uq Cutoff frequency (Hz) for the q-axis low-pass filter.
+         * @param[in] fg Nominal grid frequency (e.g., 50 or 60 Hz).
+         * @param[in] fs Controller execution frequency (Hz).
+         */
+        void init(parameter_gt loop_kp,
+            parameter_gt loop_ki,
+            parameter_gt k_sogi,
+            parameter_gt k_dc,
+            parameter_gt fc_uq,
+            parameter_gt fg,
+            parameter_gt fs)
+        {
+            this->clear();
+            this->sogi_dc.init(k_sogi, k_dc, fg, fs);
+            this->spll_ctrl.init(loop_kp, loop_ki, 0, fs);
+            this->filter_uq.init_lp_filter(fs, fc_uq);
+            this->freq_sf = CtlScalar(fg / fs);
+        }
+    };
+
+    using state = ctl_single_phase_dc_pll; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

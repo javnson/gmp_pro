@@ -2,7 +2,7 @@
 /**
  * @file virtual_imp.hpp
  * @brief Header-only library for a virtual RL impedance.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/basic/virtual_imp.h.
+ * @details C++17 control API derived from ctl/component/digital_power/basic/virtual_imp.h.
  */
 // Implementation: ctl/component/digital_power/basic/src/ctl_dp_basic.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/basic/protectoion_strategy.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/biquad_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Header-only library for a virtual RL impedance.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct virtual_imp
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_biquad_filter_t =
         typename biquad_filter<CtlScalar>::ctl_biquad_filter_t;          ///< Shared type from biquad_filter.
@@ -35,7 +35,7 @@ template <typename CtlScalar = float> struct virtual_imp
      * @details Implements @f[ Z(s) = R + sL @f].
      * Since pure 's' is noisy, we implement sL as:@f[ L \times (s / (s/wc + 1)) @f]
      */
-    typedef struct _tag_vir_imp
+    struct vir_imp_t
     {
         /**
          * @brief Proportional gain (R).
@@ -49,59 +49,57 @@ template <typename CtlScalar = float> struct virtual_imp
          * @brief Calculated voltage drop (V_inj).
          */
         ctrl_gt out;
-    } vir_imp_t;
 
-    /**
-     * @brief Reset the virtual impedance.
-     * @param[in,out] imp Virtual impedance instance.
-     */
-    static inline void ctl_clear_vir_imp(vir_imp_t* imp)
-    {
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&imp->diff_filter);
-    }
-
-    /**
-     * @brief Executes one step of the Virtual Impedance simulation.
-     * @param[in,out] imp Virtual impedance with differentiator state.
-     * @param[in] input_current Sampled current in A, or p.u. on the matching impedance base.
-     * @return Series voltage drop in V, or p.u. for a per-unit impedance model.
-     */
-    static inline ctrl_gt ctl_step_vir_imp(vir_imp_t* imp, ctrl_gt input_current)
-    {
-        ctrl_gt v_r = control_math<CtlScalar>::scalar_mul((input_current), (imp->gain_R));
-        ctrl_gt v_l = biquad_filter<CtlScalar>::ctl_step_biquad_filter(&imp->diff_filter, input_current);
-        imp->out = v_r + v_l;
-        return imp->out;
-    }
-
-    /**
-     * @brief Initializes the Virtual Impedance module.
-     * @param[out] imp Virtual impedance instance.
-     * @param[in] R_vir Virtual series resistance in ohms.
-     * @param[in] L_vir Virtual series inductance in H.
-     * @param[in] fs Control update rate in Hz.
-     */
-    static inline void ctl_init_vir_imp(vir_imp_t* imp,
-        const parameter_gt R_vir,
-        const parameter_gt L_vir,
-        parameter_gt fs)
-    {
-        assert(imp);
-        imp->gain_R = R_vir;
-        if (((parameter_gt)std::fabs((CtlScalar)(L_vir))) > ((parameter_gt)(1.0e-12)))
+        /**
+         * @brief Reset the virtual impedance.
+         */
+        void clear()
         {
-            protectoion_strategy<CtlScalar>::_ctl_init_biquad_differentiator(&imp->diff_filter, fs, L_vir, fs / 10);
+            this->diff_filter.clear();
         }
-        else
+
+        /**
+         * @brief Executes one step of the Virtual Impedance simulation.
+         * @param[in] input_current Sampled current in A, or p.u. on the matching impedance base.
+         * @return Series voltage drop in V, or p.u. for a per-unit impedance model.
+         */
+        ctrl_gt step(ctrl_gt input_current)
         {
-            biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&imp->diff_filter);
-            imp->diff_filter.b[0] = 0;
-            imp->diff_filter.b[1] = 0;
-            imp->diff_filter.b[2] = 0;
-            imp->diff_filter.a[0] = 0;
-            imp->diff_filter.a[1] = 0;
+            ctrl_gt v_r = (input_current * this->gain_R);
+            ctrl_gt v_l = this->diff_filter.step(input_current);
+            this->out = v_r + v_l;
+            return this->out;
         }
-        imp->out = 0.0f;
-    }
+
+        /**
+         * @brief Initializes the Virtual Impedance module.
+         * @param[in] R_vir Virtual series resistance in ohms.
+         * @param[in] L_vir Virtual series inductance in H.
+         * @param[in] fs Control update rate in Hz.
+         */
+        void init(const parameter_gt R_vir, const parameter_gt L_vir, parameter_gt fs)
+        {
+            this->gain_R = R_vir;
+            if (CtlScalar(std::fabs(CtlScalar(L_vir))) > CtlScalar(1.0e-12))
+            {
+                protectoion_strategy<CtlScalar>::_ctl_init_biquad_differentiator(&this->diff_filter,
+                    fs,
+                    L_vir,
+                    fs / 10);
+            }
+            else
+            {
+                this->diff_filter.clear();
+                this->diff_filter.b[0] = {};
+                this->diff_filter.b[1] = {};
+                this->diff_filter.b[2] = {};
+                this->diff_filter.a[0] = {};
+                this->diff_filter.a[1] = {};
+            }
+            this->out = 0.0f;
+        }
+    };
+
+    using state = vir_imp_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

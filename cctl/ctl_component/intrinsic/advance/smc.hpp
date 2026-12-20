@@ -2,13 +2,14 @@
 /**
  * @file smc.hpp
  * @brief Provides a Sliding Mode Controller (SMC).
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/smc.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/smc.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_smc.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a Sliding Mode Controller (SMC).
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct smc
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -43,7 +43,7 @@ template <typename CtlScalar = float> struct smc
      * where the gains @f$ \eta_1 @f$ and @f$ \eta_2 @f$ are switched based on the
      * signs of the sliding surface and the state variables.
      */
-    typedef struct _tag_smc_t_
+    struct ctl_smc_t
     {
         /**
          * @brief Gain for x1 when s > 0 and x1 > 0.
@@ -81,83 +81,77 @@ template <typename CtlScalar = float> struct smc
          * @brief The current value of the sliding surface, s.
          */
         ctrl_gt slide;
-    } ctl_smc_t;
 
-    /**
-     * @brief Clears the internal states of the SMC.
-     * @param[in,out] smc SMC instance.
-     */
-    static inline void ctl_clear_smc(ctl_smc_t* smc)
-    {
-        smc->output = ((ctrl_gt)((CtlScalar)(0.0)));
-        smc->slide = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears the internal states of the SMC.
+         */
+        void clear()
+        {
+            this->output = CtlScalar(0.0);
+            this->slide = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Executes one step of the Sliding Mode Controller.
-     * @param[in,out] smc Pointer to the SMC instance.
-     * @param[in] input The primary state variable, x1.
-     * @param[in] input_diff The derivative of the state variable, x2.
-     * @return ctrl_gt The calculated control output, u.
-     */
-    static inline ctrl_gt ctl_step_smc(ctl_smc_t* smc, ctrl_gt input, ctrl_gt input_diff)
-    {
-        ctrl_gt etax1;
-        ctrl_gt etax2;
-        ctrl_gt rhos;
-        smc->slide = control_math<CtlScalar>::scalar_mul((smc->lambda), (input)) + input_diff;
-        if (smc->slide > 0)
+        /**
+         * @brief Executes one step of the Sliding Mode Controller.
+         * @param[in] input The primary state variable, x1.
+         * @param[in] input_diff The derivative of the state variable, x2.
+         * @return ctrl_gt The calculated control output, u.
+         */
+        ctrl_gt step(ctrl_gt input, ctrl_gt input_diff)
         {
-            etax1 = (input > 0) ? control_math<CtlScalar>::scalar_mul((smc->eta11), (input))
-                                : control_math<CtlScalar>::scalar_mul((smc->eta12), (input));
-            etax2 = (input_diff > 0) ? control_math<CtlScalar>::scalar_mul((smc->eta21), (input_diff))
-                                     : control_math<CtlScalar>::scalar_mul((smc->eta22), (input_diff));
+            ctrl_gt etax1;
+            ctrl_gt etax2;
+            ctrl_gt rhos;
+            this->slide = (this->lambda * input) + input_diff;
+            if (this->slide > 0)
+            {
+                etax1 = (input > 0) ? (this->eta11 * input) : (this->eta12 * input);
+                etax2 = (input_diff > 0) ? (this->eta21 * input_diff) : (this->eta22 * input_diff);
+            }
+            else
+            {
+                etax1 = (input > 0) ? (this->eta12 * input) : (this->eta11 * input);
+                etax2 = (input_diff > 0) ? (this->eta22 * input_diff) : (this->eta21 * input_diff);
+            }
+            ctrl_gt s_over_phi = (this->slide * this->inv_phi);
+            rhos = control_math<CtlScalar>::saturation_static_inline((s_over_phi), (this->rho), (-this->rho));
+            this->output = etax1 + etax2 + rhos;
+            return this->output;
         }
-        else
-        {
-            etax1 = (input > 0) ? control_math<CtlScalar>::scalar_mul((smc->eta12), (input))
-                                : control_math<CtlScalar>::scalar_mul((smc->eta11), (input));
-            etax2 = (input_diff > 0) ? control_math<CtlScalar>::scalar_mul((smc->eta22), (input_diff))
-                                     : control_math<CtlScalar>::scalar_mul((smc->eta21), (input_diff));
-        }
-        ctrl_gt s_over_phi = control_math<CtlScalar>::scalar_mul((smc->slide), (smc->inv_phi));
-        rhos = control_math<CtlScalar>::saturation_static_inline((s_over_phi), (smc->rho), (-smc->rho));
-        smc->output = etax1 + etax2 + rhos;
-        return smc->output;
-    }
 
-    /**
-     * @brief Initializes the Sliding Mode Controller.
-     * @param[out] smc Pointer to the SMC instance.
-     * @param[in] eta11 Gain parameter.
-     * @param[in] eta12 Gain parameter.
-     * @param[in] eta21 Gain parameter.
-     * @param[in] eta22 Gain parameter.
-     * @param[in] rho Switching gain.
-     * @param[in] lambda Sliding surface slope.
-     * @param[in] phi The boundary layer thickness to mitigate chattering. Set to a very small value (e.g., 0.001) for near-ideal SMC.
-     */
-    static inline void ctl_init_smc(ctl_smc_t* smc,
-        parameter_gt eta11,
-        parameter_gt eta12,
-        parameter_gt eta21,
-        parameter_gt eta22,
-        parameter_gt rho,
-        parameter_gt lambda,
-        parameter_gt phi)
-    {
-        smc->eta11 = ((ctrl_gt)((CtlScalar)(eta11)));
-        smc->eta12 = ((ctrl_gt)((CtlScalar)(eta12)));
-        smc->eta21 = ((ctrl_gt)((CtlScalar)(eta21)));
-        smc->eta22 = ((ctrl_gt)((CtlScalar)(eta22)));
-        smc->rho = ((ctrl_gt)((CtlScalar)(rho)));
-        smc->lambda = ((ctrl_gt)((CtlScalar)(lambda)));
-        if (phi < 1e-6f)
+        /**
+         * @brief Initializes the Sliding Mode Controller.
+         * @param[in] eta11_arg Gain parameter.
+         * @param[in] eta12_arg Gain parameter.
+         * @param[in] eta21_arg Gain parameter.
+         * @param[in] eta22_arg Gain parameter.
+         * @param[in] rho_arg Switching gain.
+         * @param[in] lambda_arg Sliding surface slope.
+         * @param[in] phi The boundary layer thickness to mitigate chattering. Set to a very small value (e.g., 0.001) for near-ideal SMC.
+         */
+        void init(parameter_gt eta11_arg,
+            parameter_gt eta12_arg,
+            parameter_gt eta21_arg,
+            parameter_gt eta22_arg,
+            parameter_gt rho_arg,
+            parameter_gt lambda_arg,
+            parameter_gt phi)
         {
-            phi = ((parameter_gt)(1.0e-12));
+            this->eta11 = CtlScalar(eta11_arg);
+            this->eta12 = CtlScalar(eta12_arg);
+            this->eta21 = CtlScalar(eta21_arg);
+            this->eta22 = CtlScalar(eta22_arg);
+            this->rho = CtlScalar(rho_arg);
+            this->lambda = CtlScalar(lambda_arg);
+            if (phi < 1e-6f)
+            {
+                phi = CtlScalar(1.0e-12);
+            }
+            this->inv_phi = CtlScalar(1.0f / phi);
+            this->clear();
         }
-        smc->inv_phi = ((ctrl_gt)((CtlScalar)(1.0f / phi)));
-        ctl_clear_smc(smc);
-    }
+    };
+
+    using state = ctl_smc_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,7 +2,7 @@
 /**
  * @file dcdc_core.hpp
  * @brief Universal Digital Power DCDC Controller Core.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/dcdc/dcdc_core.h.
+ * @details C++17 control API derived from ctl/component/digital_power/dcdc/dcdc_core.h.
  */
 // Implementation: ctl/component/digital_power/dcdc/src/dcdc_core.c
 #pragma once
@@ -14,6 +14,7 @@
 #include <cctl/ctl_component/intrinsic/basic/slope_limiter.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -21,12 +22,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Universal Digital Power DCDC Controller Core.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dcdc_core
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                               ///< Selected control and coefficient type.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift; ///< Shared type from interface_base.
     using ctl_filter_IIR1_t =
@@ -39,6 +39,8 @@ template <typename CtlScalar = float> struct dcdc_core
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
+
+    struct ctl_dcdc_core_init_t;
 
     /**
      * @brief Runtime execution modes for the DCDC Core.
@@ -63,7 +65,7 @@ template <typename CtlScalar = float> struct dcdc_core
      * @brief Runtime instance structure for the universal DCDC Core controller.
      * @details Contains memory intercepts, internal subsystem components, and execution states.
      */
-    typedef struct _tag_dcdc_core_t
+    struct ctl_dcdc_core_t
     {
         /**
          * @brief External reference link pointing to input voltage (PU).
@@ -153,14 +155,278 @@ template <typename CtlScalar = float> struct dcdc_core
          * @brief Hard minimum limit clamp for the final formal voltage (PU).
          */
         ctrl_gt out_min;
-    } ctl_dcdc_core_t;
+
+        /**
+         * @brief Clears all historical internal states and accumulators of the DCDC core.
+         */
+        void clear()
+        {
+            this->filter_v_in.clear_filter_iir1();
+            this->filter_v_out.clear_filter_iir1();
+            this->filter_i_L.clear_filter_iir1();
+            this->filter_i_load.clear_filter_iir1();
+            this->ramp_v.clear();
+            this->ramp_i.clear();
+            this->voltage_pid.clear();
+            this->current_pid.clear();
+            this->v_ramp_ref = CtlScalar(0.0);
+            this->i_ramp_ref = CtlScalar(0.0);
+            this->v_out_formal = CtlScalar(0.0);
+            this->is_current_dominant = {};
+        }
+
+        /**
+         * @brief Configures safety protection limits for the final formal voltage output.
+         * @param[in] max_limit Upper clamp in output units.
+         * @param[in] min_limit Lower clamp in output units.
+         */
+        void set_limits(ctrl_gt max_limit, ctrl_gt min_limit)
+        {
+            this->out_max = max_limit;
+            this->out_min = min_limit;
+        }
+
+        /**
+         * @brief Binds external hardware ADC interface channels to the DCDC core.
+         * @param[in] _v_in Pointer to input voltage ADC interface.
+         * @param[in] _v_out Pointer to output voltage ADC interface.
+         * @param[in] _i_L Pointer to inductor current ADC interface.
+         * @param[in] _i_load Pointer to load current ADC interface.
+         */
+        void attach(adc_ift* _v_in, adc_ift* _v_out, adc_ift* _i_L, adc_ift* _i_load)
+        {
+            this->v_in_fdbk = _v_in;
+            this->v_out_fdbk = _v_out;
+            this->i_L_fdbk = _i_L;
+            this->i_load_fdbk = _i_load;
+        }
+
+        /**
+         * @brief Low-overhead asynchronous query interface to fetch CC/CV dominant state.
+         * @return fast_gt 1 if current control is dominant (CC), 0 if voltage control is dominant (CV).
+         */
+        fast_gt dcdc_is_current_dominant()
+        {
+            return this->is_current_dominant;
+        }
+
+        /**
+         * @brief Executes raw hardware signal ingestion and internal filter pipeline updates.
+         */
+        void dcdc_internal_ingest_and_filter()
+        {
+            ctrl_gt raw_v_in = interface_base<CtlScalar>::ctl_get_adc_result(this->v_in_fdbk);
+            ctrl_gt raw_v_out = interface_base<CtlScalar>::ctl_get_adc_result(this->v_out_fdbk);
+            ctrl_gt raw_i_L = interface_base<CtlScalar>::ctl_get_adc_result(this->i_L_fdbk);
+            ctrl_gt raw_i_load = interface_base<CtlScalar>::ctl_get_adc_result(this->i_load_fdbk);
+            this->filter_v_in.step_filter_iir1(raw_v_in);
+            this->filter_v_out.step_filter_iir1(raw_v_out);
+            this->filter_i_L.step_filter_iir1(raw_i_L);
+            this->filter_i_load.step_filter_iir1(raw_i_load);
+            this->i_dir_hcc.step(this->filter_i_L.out);
+        }
+
+        /**
+         * @brief Executes one step of pure open-loop control path.
+         * @return ctrl_gt The bounded formal voltage output.
+         */
+        ctrl_gt step_dcdc_open_loop()
+        {
+            this->dcdc_internal_ingest_and_filter();
+            this->is_current_dominant = {};
+            this->v_ramp_ref = this->ramp_v.step(this->v_target);
+            this->v_out_formal =
+                control_math<CtlScalar>::saturation_static_inline((this->v_ramp_ref), (this->out_max), (this->out_min));
+            return this->v_out_formal;
+        }
+
+        /**
+         * @brief Executes one step of single current loop closed-control strategy path.
+         * @return ctrl_gt The calculated formal voltage output.
+         */
+        ctrl_gt step_dcdc_current_loop()
+        {
+            this->dcdc_internal_ingest_and_filter();
+            this->is_current_dominant = 1;
+            this->i_ramp_ref = this->ramp_i.step(this->i_target);
+            ctrl_gt error_i = this->i_ramp_ref - this->filter_i_L.out;
+            this->v_out_formal = this->current_pid.step_ser(error_i);
+            this->v_out_formal = control_math<CtlScalar>::saturation_static_inline((this->v_out_formal),
+                (this->out_max),
+                (this->out_min));
+            return this->v_out_formal;
+        }
+
+        /**
+         * @brief Executes one step of single current loop closed-control strategy path.
+         * @return ctrl_gt The calculated formal voltage output.
+         */
+        ctrl_gt step_dcdc_output_current_loop()
+        {
+            this->dcdc_internal_ingest_and_filter();
+            this->is_current_dominant = 1;
+            this->i_ramp_ref = this->ramp_i.step(this->i_target);
+            ctrl_gt error_i = this->i_ramp_ref - this->filter_i_load.out;
+            this->v_out_formal = this->current_pid.step_ser(error_i);
+            this->v_out_formal = control_math<CtlScalar>::saturation_static_inline((this->v_out_formal),
+                (this->out_max),
+                (this->out_min));
+            return this->v_out_formal;
+        }
+
+        /**
+         * @brief Executes one step of direct output-voltage closed-loop control.
+         * @return ctrl_gt The bounded formal modulation command.
+         */
+        ctrl_gt step_dcdc_voltage_loop()
+        {
+            this->dcdc_internal_ingest_and_filter();
+            this->is_current_dominant = {};
+            this->v_ramp_ref = this->ramp_v.step(this->v_target);
+            ctrl_gt error_v = this->v_ramp_ref - this->filter_v_out.out;
+            this->v_out_formal = this->voltage_pid.step_ser(error_v);
+            this->v_out_formal = control_math<CtlScalar>::saturation_static_inline((this->v_out_formal),
+                (this->out_max),
+                (this->out_min));
+            return this->v_out_formal;
+        }
+
+        /**
+         * @brief Executes one step of dual-loop Cascade Control (Voltage Outer -> Current Inner).
+         * @return ctrl_gt The calculated formal voltage output.
+         */
+        ctrl_gt step_dcdc_cascade()
+        {
+            this->dcdc_internal_ingest_and_filter();
+            this->v_ramp_ref = this->ramp_v.step(this->v_target);
+            ctrl_gt error_v = this->v_ramp_ref - this->filter_v_out.out;
+            ctrl_gt inner_i_ref = this->voltage_pid.step_ser(error_v);
+            ctrl_gt error_i = inner_i_ref - this->filter_i_L.out;
+            this->v_out_formal = this->current_pid.step_ser(error_i);
+            this->v_out_formal = control_math<CtlScalar>::saturation_static_inline((this->v_out_formal),
+                (this->out_max),
+                (this->out_min));
+            if ((inner_i_ref >= this->voltage_pid.out_max) || (inner_i_ref <= this->voltage_pid.out_min))
+            {
+                this->is_current_dominant = 1;
+            }
+            else
+            {
+                this->is_current_dominant = {};
+            }
+            return this->v_out_formal;
+        }
+
+        /**
+         * @brief Executes one step of dual-loop Parallel Control with anti-windup synchronization.
+         * @return ctrl_gt The calculated formal voltage output.
+         */
+        ctrl_gt step_dcdc_parallel()
+        {
+            this->dcdc_internal_ingest_and_filter();
+            this->v_ramp_ref = this->ramp_v.step(this->v_target);
+            this->i_ramp_ref = this->ramp_i.step(this->i_target);
+            ctrl_gt error_v = this->v_ramp_ref - this->filter_v_out.out;
+            ctrl_gt error_i = this->i_ramp_ref - this->filter_i_load.out;
+            ctrl_gt out_v_pid = this->voltage_pid.step_ser(error_v);
+            ctrl_gt out_i_pid = this->current_pid.step_ser(error_i);
+            if (out_i_pid < out_v_pid)
+            {
+                this->v_out_formal = out_i_pid;
+                this->is_current_dominant = 1;
+                this->voltage_pid.clamping_correction_using_real_output(this->v_out_formal);
+            }
+            else
+            {
+                this->v_out_formal = out_v_pid;
+                this->is_current_dominant = {};
+                this->current_pid.clamping_correction_using_real_output(this->v_out_formal);
+            }
+            this->v_out_formal = control_math<CtlScalar>::saturation_static_inline((this->v_out_formal),
+                (this->out_max),
+                (this->out_min));
+            return this->v_out_formal;
+        }
+
+        /**
+         * @brief Generic cascade branch dispatcher entry for evaluation/debugging phase.
+         * @return ctrl_gt The calculated formal voltage output.
+         */
+        ctrl_gt step_cascade_generic()
+        {
+            switch (this->mode)
+            {
+            case CTL_DCDC_MODE_OPENLOOP:
+                return this->step_dcdc_open_loop();
+            case CTL_DCDC_MODE_CURRENTLOOP:
+                return this->step_dcdc_current_loop();
+            case CTL_DCDC_MODE_VOLTAGELOOP:
+                return this->step_dcdc_cascade();
+            default:
+                return this->step_dcdc_open_loop();
+            }
+        }
+
+        /**
+         * @brief Generic parallel branch dispatcher entry for evaluation/debugging phase.
+         * @return ctrl_gt The calculated formal voltage output.
+         */
+        ctrl_gt step_parallel_generic()
+        {
+            switch (this->mode)
+            {
+            case CTL_DCDC_MODE_OPENLOOP:
+                return this->step_dcdc_open_loop();
+            case CTL_DCDC_MODE_CURRENTLOOP:
+                return this->step_dcdc_output_current_loop();
+            case CTL_DCDC_MODE_VOLTAGELOOP:
+                return this->step_dcdc_parallel();
+            default:
+                return this->step_dcdc_open_loop();
+            }
+        }
+
+        /**
+         * @brief Initializes the universal DCDC core based on offline user configuration.
+         * @param[in] init_config Pointer to the parameter configuration package.
+         */
+        void init(const ctl_dcdc_core_init_t* init_config)
+        {
+            assert(init_config != NULL);
+            assert(init_config->fs > 0.0f);
+            this->mode = CTL_DCDC_MODE_OPENLOOP;
+            this->v_target = CtlScalar(0.0);
+            this->i_target = CtlScalar(0.0);
+            this->out_max = CtlScalar(1.0);
+            this->out_min = CtlScalar(0.0);
+            parameter_gt safe_fc_v_in = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_v_in);
+            parameter_gt safe_fc_v_out = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_v_out);
+            parameter_gt safe_fc_i_L = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_i_L);
+            parameter_gt safe_fc_i_load = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_i_load);
+            this->filter_v_in.init_filter_iir1_lpf(init_config->fs, safe_fc_v_in);
+            this->filter_v_out.init_filter_iir1_lpf(init_config->fs, safe_fc_v_out);
+            this->filter_i_L.init_filter_iir1_lag(init_config->fs, safe_fc_i_L);
+            this->filter_i_load.init_filter_iir1_lag(init_config->fs, safe_fc_i_load);
+            this->ramp_v.init(init_config->slope_v_pu_s, -init_config->slope_v_pu_s, init_config->fs);
+            this->ramp_i.init(init_config->slope_i_pu_s, -init_config->slope_i_pu_s, init_config->fs);
+            this->voltage_pid.init(init_config->v_kp, init_config->v_ki, init_config->v_kd, init_config->fs);
+            this->voltage_pid.set_limit(init_config->v_out_max, init_config->v_out_min);
+            this->voltage_pid.set_int_limit(init_config->v_out_max, init_config->v_out_min);
+            this->current_pid.init(init_config->i_kp, init_config->i_ki, init_config->i_kd, init_config->fs);
+            this->current_pid.set_limit(init_config->i_out_max, init_config->i_out_min);
+            this->current_pid.set_int_limit(init_config->i_out_max, init_config->i_out_min);
+            this->i_dir_hcc.init(1, (ctrl_gt)(CtlScalar(0.01f)));
+            this->i_dir_hcc.set_hysteresis_target((ctrl_gt)(CtlScalar(0.0)));
+            this->clear();
+        }
+    };
 
     /**
      * @brief Offline parameter configuration structure for DCDC Core initialization.
      * @details Allocates physical constraints and controller parameters using floating-point
      * types for maximum quantization precision prior to fixed-point conversion.
      */
-    typedef struct _tag_dcdc_core_init_t
+    struct ctl_dcdc_core_init_t
     {
         /**
          * @brief System sampling and control loop execution frequency (Hz).
@@ -230,251 +496,7 @@ template <typename CtlScalar = float> struct dcdc_core
          * @brief Maximum negative current/regeneration capability boundary.
          */
         ctrl_gt i_out_min;
-    } ctl_dcdc_core_init_t;
-
-    /**
-     * @brief Clears all historical internal states and accumulators of the DCDC core.
-     * @param[in,out] core DCDC core instance.
-     */
-    static inline void ctl_clear_dcdc_core(ctl_dcdc_core_t* core)
-    {
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&core->filter_v_in);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&core->filter_v_out);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&core->filter_i_L);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&core->filter_i_load);
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&core->ramp_v);
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&core->ramp_i);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&core->voltage_pid);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&core->current_pid);
-        core->v_ramp_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->i_ramp_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->v_out_formal = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->is_current_dominant = 0;
-    }
-
-    /**
-     * @brief Configures safety protection limits for the final formal voltage output.
-     * @param[in,out] core DCDC core instance.
-     * @param[in] max_limit Upper clamp in output units.
-     * @param[in] min_limit Lower clamp in output units.
-     */
-    static inline void ctl_set_dcdc_core_limits(ctl_dcdc_core_t* core, ctrl_gt max_limit, ctrl_gt min_limit)
-    {
-        core->out_max = max_limit;
-        core->out_min = min_limit;
-    }
-
-    /**
-     * @brief Binds external hardware ADC interface channels to the DCDC core.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @param[in] _v_in Pointer to input voltage ADC interface.
-     * @param[in] _v_out Pointer to output voltage ADC interface.
-     * @param[in] _i_L Pointer to inductor current ADC interface.
-     * @param[in] _i_load Pointer to load current ADC interface.
-     */
-    static inline void ctl_attach_dcdc_core(ctl_dcdc_core_t* core,
-        adc_ift* _v_in,
-        adc_ift* _v_out,
-        adc_ift* _i_L,
-        adc_ift* _i_load)
-    {
-        core->v_in_fdbk = _v_in;
-        core->v_out_fdbk = _v_out;
-        core->i_L_fdbk = _i_L;
-        core->i_load_fdbk = _i_load;
-    }
-
-    /**
-     * @brief Low-overhead asynchronous query interface to fetch CC/CV dominant state.
-     * @param[in] core Pointer to the DCDC core instance.
-     * @return fast_gt 1 if current control is dominant (CC), 0 if voltage control is dominant (CV).
-     */
-    static inline fast_gt ctl_dcdc_is_current_dominant(ctl_dcdc_core_t* core)
-    {
-        return core->is_current_dominant;
-    }
-
-    /**
-     * @brief Executes raw hardware signal ingestion and internal filter pipeline updates.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     */
-    static inline void ctl_dcdc_internal_ingest_and_filter(ctl_dcdc_core_t* core)
-    {
-        ctrl_gt raw_v_in = interface_base<CtlScalar>::ctl_get_adc_result(core->v_in_fdbk);
-        ctrl_gt raw_v_out = interface_base<CtlScalar>::ctl_get_adc_result(core->v_out_fdbk);
-        ctrl_gt raw_i_L = interface_base<CtlScalar>::ctl_get_adc_result(core->i_L_fdbk);
-        ctrl_gt raw_i_load = interface_base<CtlScalar>::ctl_get_adc_result(core->i_load_fdbk);
-        discrete_filter<CtlScalar>::ctl_step_filter_iir1(&core->filter_v_in, raw_v_in);
-        discrete_filter<CtlScalar>::ctl_step_filter_iir1(&core->filter_v_out, raw_v_out);
-        discrete_filter<CtlScalar>::ctl_step_filter_iir1(&core->filter_i_L, raw_i_L);
-        discrete_filter<CtlScalar>::ctl_step_filter_iir1(&core->filter_i_load, raw_i_load);
-        hysteresis_controller<CtlScalar>::ctl_step_hysteresis_controller(&core->i_dir_hcc, core->filter_i_L.out);
-    }
-
-    /**
-     * @brief Executes one step of pure open-loop control path.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The bounded formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_open_loop(ctl_dcdc_core_t* core)
-    {
-        ctl_dcdc_internal_ingest_and_filter(core);
-        core->is_current_dominant = 0;
-        core->v_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_v, core->v_target);
-        core->v_out_formal =
-            control_math<CtlScalar>::saturation_static_inline((core->v_ramp_ref), (core->out_max), (core->out_min));
-        return core->v_out_formal;
-    }
-
-    /**
-     * @brief Executes one step of single current loop closed-control strategy path.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The calculated formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_current_loop(ctl_dcdc_core_t* core)
-    {
-        ctl_dcdc_internal_ingest_and_filter(core);
-        core->is_current_dominant = 1;
-        core->i_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_i, core->i_target);
-        ctrl_gt error_i = core->i_ramp_ref - core->filter_i_L.out;
-        core->v_out_formal = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->current_pid, error_i);
-        core->v_out_formal =
-            control_math<CtlScalar>::saturation_static_inline((core->v_out_formal), (core->out_max), (core->out_min));
-        return core->v_out_formal;
-    }
-
-    /**
-     * @brief Executes one step of single current loop closed-control strategy path.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The calculated formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_output_current_loop(ctl_dcdc_core_t* core)
-    {
-        ctl_dcdc_internal_ingest_and_filter(core);
-        core->is_current_dominant = 1;
-        core->i_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_i, core->i_target);
-        ctrl_gt error_i = core->i_ramp_ref - core->filter_i_load.out;
-        core->v_out_formal = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->current_pid, error_i);
-        core->v_out_formal =
-            control_math<CtlScalar>::saturation_static_inline((core->v_out_formal), (core->out_max), (core->out_min));
-        return core->v_out_formal;
-    }
-
-    /**
-     * @brief Executes one step of direct output-voltage closed-loop control.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The bounded formal modulation command.
-     */
-    static inline ctrl_gt ctl_step_dcdc_voltage_loop(ctl_dcdc_core_t* core)
-    {
-        ctl_dcdc_internal_ingest_and_filter(core);
-        core->is_current_dominant = 0;
-        core->v_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_v, core->v_target);
-        ctrl_gt error_v = core->v_ramp_ref - core->filter_v_out.out;
-        core->v_out_formal = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->voltage_pid, error_v);
-        core->v_out_formal =
-            control_math<CtlScalar>::saturation_static_inline((core->v_out_formal), (core->out_max), (core->out_min));
-        return core->v_out_formal;
-    }
-
-    /**
-     * @brief Executes one step of dual-loop Cascade Control (Voltage Outer -> Current Inner).
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The calculated formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_cascade(ctl_dcdc_core_t* core)
-    {
-        ctl_dcdc_internal_ingest_and_filter(core);
-        core->v_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_v, core->v_target);
-        ctrl_gt error_v = core->v_ramp_ref - core->filter_v_out.out;
-        ctrl_gt inner_i_ref = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->voltage_pid, error_v);
-        ctrl_gt error_i = inner_i_ref - core->filter_i_L.out;
-        core->v_out_formal = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->current_pid, error_i);
-        core->v_out_formal =
-            control_math<CtlScalar>::saturation_static_inline((core->v_out_formal), (core->out_max), (core->out_min));
-        if ((inner_i_ref >= core->voltage_pid.out_max) || (inner_i_ref <= core->voltage_pid.out_min))
-        {
-            core->is_current_dominant = 1;
-        }
-        else
-        {
-            core->is_current_dominant = 0;
-        }
-        return core->v_out_formal;
-    }
-
-    /**
-     * @brief Executes one step of dual-loop Parallel Control with anti-windup synchronization.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The calculated formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_parallel(ctl_dcdc_core_t* core)
-    {
-        ctl_dcdc_internal_ingest_and_filter(core);
-        core->v_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_v, core->v_target);
-        core->i_ramp_ref = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&core->ramp_i, core->i_target);
-        ctrl_gt error_v = core->v_ramp_ref - core->filter_v_out.out;
-        ctrl_gt error_i = core->i_ramp_ref - core->filter_i_load.out;
-        ctrl_gt out_v_pid = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->voltage_pid, error_v);
-        ctrl_gt out_i_pid = continuous_pid<CtlScalar>::ctl_step_pid_ser(&core->current_pid, error_i);
-        if (out_i_pid < out_v_pid)
-        {
-            core->v_out_formal = out_i_pid;
-            core->is_current_dominant = 1;
-            continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(&core->voltage_pid,
-                core->v_out_formal);
-        }
-        else
-        {
-            core->v_out_formal = out_v_pid;
-            core->is_current_dominant = 0;
-            continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(&core->current_pid,
-                core->v_out_formal);
-        }
-        core->v_out_formal =
-            control_math<CtlScalar>::saturation_static_inline((core->v_out_formal), (core->out_max), (core->out_min));
-        return core->v_out_formal;
-    }
-
-    /**
-     * @brief Generic cascade branch dispatcher entry for evaluation/debugging phase.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The calculated formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_core_cascade_generic(ctl_dcdc_core_t* core)
-    {
-        switch (core->mode)
-        {
-        case CTL_DCDC_MODE_OPENLOOP:
-            return ctl_step_dcdc_open_loop(core);
-        case CTL_DCDC_MODE_CURRENTLOOP:
-            return ctl_step_dcdc_current_loop(core);
-        case CTL_DCDC_MODE_VOLTAGELOOP:
-            return ctl_step_dcdc_cascade(core);
-        default:
-            return ctl_step_dcdc_open_loop(core);
-        }
-    }
-
-    /**
-     * @brief Generic parallel branch dispatcher entry for evaluation/debugging phase.
-     * @param[in,out] core Pointer to the DCDC core instance.
-     * @return ctrl_gt The calculated formal voltage output.
-     */
-    static inline ctrl_gt ctl_step_dcdc_core_parallel_generic(ctl_dcdc_core_t* core)
-    {
-        switch (core->mode)
-        {
-        case CTL_DCDC_MODE_OPENLOOP:
-            return ctl_step_dcdc_open_loop(core);
-        case CTL_DCDC_MODE_CURRENTLOOP:
-            return ctl_step_dcdc_output_current_loop(core);
-        case CTL_DCDC_MODE_VOLTAGELOOP:
-            return ctl_step_dcdc_parallel(core);
-        default:
-            return ctl_step_dcdc_open_loop(core);
-        }
-    }
+    };
 
     /**
      * @brief Helper function to compute safe cutoff frequencies with protection limits.
@@ -496,64 +518,6 @@ template <typename CtlScalar = float> struct dcdc_core
         return fc;
     }
 
-    /**
-     * @brief Initializes the universal DCDC core based on offline user configuration.
-     * @param[out] core Pointer to the DCDC core instance.
-     * @param[in] init_config Pointer to the parameter configuration package.
-     */
-    static inline void ctl_init_dcdc_core(ctl_dcdc_core_t* core, const ctl_dcdc_core_init_t* init_config)
-    {
-        assert(core != NULL);
-        assert(init_config != NULL);
-        assert(init_config->fs > 0.0f);
-        core->mode = CTL_DCDC_MODE_OPENLOOP;
-        core->v_target = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->i_target = ((ctrl_gt)((CtlScalar)(0.0)));
-        core->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        core->out_min = ((ctrl_gt)((CtlScalar)(0.0)));
-        parameter_gt safe_fc_v_in = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_v_in);
-        parameter_gt safe_fc_v_out = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_v_out);
-        parameter_gt safe_fc_i_L = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_i_L);
-        parameter_gt safe_fc_i_load = ctl_dcdc_get_safe_fc(init_config->fs, init_config->fc_i_load);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&core->filter_v_in, init_config->fs, safe_fc_v_in);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&core->filter_v_out, init_config->fs, safe_fc_v_out);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lag(&core->filter_i_L, init_config->fs, safe_fc_i_L);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lag(&core->filter_i_load, init_config->fs, safe_fc_i_load);
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&core->ramp_v,
-            init_config->slope_v_pu_s,
-            -init_config->slope_v_pu_s,
-            init_config->fs);
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&core->ramp_i,
-            init_config->slope_i_pu_s,
-            -init_config->slope_i_pu_s,
-            init_config->fs);
-        continuous_pid<CtlScalar>::ctl_init_pid(&core->voltage_pid,
-            init_config->v_kp,
-            init_config->v_ki,
-            init_config->v_kd,
-            init_config->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&core->voltage_pid,
-            init_config->v_out_max,
-            init_config->v_out_min);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&core->voltage_pid,
-            init_config->v_out_max,
-            init_config->v_out_min);
-        continuous_pid<CtlScalar>::ctl_init_pid(&core->current_pid,
-            init_config->i_kp,
-            init_config->i_ki,
-            init_config->i_kd,
-            init_config->fs);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&core->current_pid,
-            init_config->i_out_max,
-            init_config->i_out_min);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&core->current_pid,
-            init_config->i_out_max,
-            init_config->i_out_min);
-        hysteresis_controller<CtlScalar>::ctl_init_hysteresis_controller(&core->i_dir_hcc,
-            1,
-            ((ctrl_gt)((CtlScalar)(0.01f))));
-        hysteresis_controller<CtlScalar>::ctl_set_hysteresis_target(&core->i_dir_hcc, ((ctrl_gt)((CtlScalar)(0.0))));
-        ctl_clear_dcdc_core(core);
-    }
+    using state = ctl_dcdc_core_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

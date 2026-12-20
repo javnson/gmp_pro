@@ -2,13 +2,14 @@
 /**
  * @file discrete_pid.hpp
  * @brief Provides a discrete PID controller implementation.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/discrete/discrete_pid.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/discrete/discrete_pid.h.
  */
 // Implementation: ctl/component/intrinsic/discrete/src/ctl_discrete_pid.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a discrete PID controller implementation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct discrete_pid
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -32,7 +32,7 @@ template <typename CtlScalar = float> struct discrete_pid
      * in the current implementation. The `ctl_init_discrete_pid` function accepts
      * individual parameters instead.
      */
-    typedef struct _tag_discrete_pid_tuning_t
+    struct discrete_pid_tuning_t
     {
         /**
          * @brief Proportional Gain
@@ -50,12 +50,12 @@ template <typename CtlScalar = float> struct discrete_pid
          * @brief Sampling Frequency in Hz
          */
         parameter_gt fs;
-    } discrete_pid_tuning_t;
+    };
 
     /**
      * @brief State variables and parameters for the discrete PID controller.
      */
-    typedef struct _tag_discrete_pid_t
+    struct discrete_pid_t
     {
         /**
          * @brief Controller input at the current time step (u[k])
@@ -97,107 +97,101 @@ template <typename CtlScalar = float> struct discrete_pid
          * @brief Output saturation lower limit
          */
         ctrl_gt output_min;
-    } discrete_pid_t;
 
-    /**
-     * @brief Clears the historical states of the PID controller.
-     * @details Resets the historical input and output values to zero, which is useful
-     * for restarting the control process without re-initialization.
-     * @param[out] pid Pointer to a discrete_pid_t structure.
-     */
-    static inline void ctl_clear_discrete_pid(discrete_pid_t* pid)
-    {
-        pid->input = ((ctrl_gt)((CtlScalar)(0.0)));
-        pid->input_1 = ((ctrl_gt)((CtlScalar)(0.0)));
-        pid->input_2 = ((ctrl_gt)((CtlScalar)(0.0)));
-        pid->output = ((ctrl_gt)((CtlScalar)(0.0)));
-        pid->output_1 = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Sets the output limits for the PID controller.
-     *
-     * @param[out] pid Pointer to a discrete_pid_t structure.
-     * @param[in] limit_max The maximum output value (upper saturation limit).
-     * @param[in] limit_min The minimum output value (lower saturation limit).
-     */
-    static inline void ctl_set_discrete_pid_limit(discrete_pid_t* pid, ctrl_gt limit_max, ctrl_gt limit_min)
-    {
-        pid->output_max = limit_max;
-        pid->output_min = limit_min;
-    }
-
-    /**
-     * @brief Executes one calculation step of the PID controller.
-     * @details Calculates the controller output based on the current input and updates the historical states.
-     * The output is saturated according to the configured limits.
-     *
-     * @param[in,out] ctrl Pointer to a discrete_pid_t structure.
-     * @param[in] input The current controller input value (e.g., the error signal).
-     * @return ctrl_gt The calculated and saturated output value of the controller.
-     */
-    static inline ctrl_gt ctl_step_discrete_pid(discrete_pid_t* ctrl, ctrl_gt input)
-    {
-        ctrl->input = input;
-        ctrl->output = control_math<CtlScalar>::scalar_mul((ctrl->b0), (ctrl->input));
-        ctrl->output += control_math<CtlScalar>::scalar_mul((ctrl->b1), (ctrl->input_1));
-        ctrl->output += control_math<CtlScalar>::scalar_mul((ctrl->b2), (ctrl->input_2));
-        ctrl->output += ctrl->output_1;
-        ctrl->output =
-            control_math<CtlScalar>::saturation_static_inline((ctrl->output), (ctrl->output_max), (ctrl->output_min));
-        ctrl->input_2 = ctrl->input_1;
-        ctrl->input_1 = ctrl->input;
-        ctrl->output_1 = ctrl->output;
-        return ctrl->output;
-    }
-
-    /**
-     * @brief Gets the most recent output value from the PID controller.
-     *
-     * @param[in] ctrl Pointer to a discrete_pid_t structure.
-     * @return ctrl_gt The last calculated output value of the controller.
-     */
-    static inline ctrl_gt ctl_get_discrete_pid_output(discrete_pid_t* ctrl)
-    {
-        return ctrl->output;
-    }
-
-    /**
-     * @brief Initializes the discrete PID controller.
-     *
-     * @param[out] pid Pointer to a discrete_pid_t structure.
-     * @param[in] kp Proportional gain.
-     * @param[in] Ti Integral time constant.
-     * @param[in] Td Derivative time constant.
-     * @param[in] fs Sampling frequency (Hz).
-     */
-    static inline void ctl_init_discrete_pid(discrete_pid_t* pid,
-        parameter_gt kp,
-        parameter_gt Ti,
-        parameter_gt Td,
-        parameter_gt fs)
-    {
-        assert(fs > ((parameter_gt)(0.0)));
-        pid->input = 0;
-        pid->input_1 = 0;
-        pid->input_2 = 0;
-        pid->output = 0;
-        pid->output_1 = 0;
-        parameter_gt ki = ((parameter_gt)(0.0));
-        if (Ti > ((parameter_gt)(1.0e-12)))
+        /**
+         * @brief Clears the historical states of the PID controller.
+         * @details Resets the historical input and output values to zero, which is useful
+         * for restarting the control process without re-initialization.
+         */
+        void clear()
         {
-            ki = kp / Ti;
+            this->input = CtlScalar(0.0);
+            this->input_1 = CtlScalar(0.0);
+            this->input_2 = CtlScalar(0.0);
+            this->output = CtlScalar(0.0);
+            this->output_1 = CtlScalar(0.0);
         }
-        parameter_gt kd = kp * Td;
-        parameter_gt b2 = kd * fs;
-        parameter_gt b1 = ki / ((parameter_gt)(2.0)) / fs - kp - ((parameter_gt)(2.0)) * kd * fs;
-        parameter_gt b0 = kp + kd * fs + ki / ((parameter_gt)(2.0)) / fs;
-        pid->b2 = ((ctrl_gt)((CtlScalar)((parameter_gt)(b2))));
-        pid->b1 = ((ctrl_gt)((CtlScalar)((parameter_gt)(b1))));
-        pid->b0 = ((ctrl_gt)((CtlScalar)((parameter_gt)(b0))));
-        pid->output_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        pid->output_min = (-((ctrl_gt)((CtlScalar)(1.0))));
-        ctl_clear_discrete_pid(pid);
-    }
+
+        /**
+         * @brief Sets the output limits for the PID controller.
+         *
+         * @param[in] limit_max The maximum output value (upper saturation limit).
+         * @param[in] limit_min The minimum output value (lower saturation limit).
+         */
+        void set_limit(ctrl_gt limit_max, ctrl_gt limit_min)
+        {
+            this->output_max = limit_max;
+            this->output_min = limit_min;
+        }
+
+        /**
+         * @brief Executes one calculation step of the PID controller.
+         * @details Calculates the controller output based on the current input and updates the historical states.
+         * The output is saturated according to the configured limits.
+         *
+         * @param[in] input_arg The current controller input value (e.g., the error signal).
+         * @return ctrl_gt The calculated and saturated output value of the controller.
+         */
+        ctrl_gt step(ctrl_gt input_arg)
+        {
+            this->input = input_arg;
+            this->output = (this->b0 * this->input);
+            this->output += (this->b1 * this->input_1);
+            this->output += (this->b2 * this->input_2);
+            this->output += this->output_1;
+            this->output = control_math<CtlScalar>::saturation_static_inline((this->output),
+                (this->output_max),
+                (this->output_min));
+            this->input_2 = this->input_1;
+            this->input_1 = this->input;
+            this->output_1 = this->output;
+            return this->output;
+        }
+
+        /**
+         * @brief Gets the most recent output value from the PID controller.
+         *
+         * @return ctrl_gt The last calculated output value of the controller.
+         */
+        ctrl_gt get_output()
+        {
+            return this->output;
+        }
+
+        /**
+         * @brief Initializes the discrete PID controller.
+         *
+         * @param[in] kp Proportional gain.
+         * @param[in] Ti Integral time constant.
+         * @param[in] Td Derivative time constant.
+         * @param[in] fs Sampling frequency (Hz).
+         */
+        void init(parameter_gt kp, parameter_gt Ti, parameter_gt Td, parameter_gt fs)
+        {
+            assert(fs > CtlScalar(0.0));
+            this->input = {};
+            this->input_1 = {};
+            this->input_2 = {};
+            this->output = {};
+            this->output_1 = {};
+            parameter_gt ki = CtlScalar(0.0);
+            if (Ti > CtlScalar(1.0e-12))
+            {
+                ki = kp / Ti;
+            }
+            parameter_gt kd = kp * Td;
+            parameter_gt b2_local = kd * fs;
+            parameter_gt b1_local = ki / CtlScalar(2.0) / fs - kp - CtlScalar(2.0) * kd * fs;
+            parameter_gt b0_local = kp + kd * fs + ki / CtlScalar(2.0) / fs;
+            this->b2 = CtlScalar(b2_local);
+            this->b1 = CtlScalar(b1_local);
+            this->b0 = CtlScalar(b0_local);
+            this->output_max = CtlScalar(1.0);
+            this->output_min = (-CtlScalar(1.0));
+            this->clear();
+        }
+    };
+
+    using state = discrete_pid_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

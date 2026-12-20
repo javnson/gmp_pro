@@ -2,7 +2,7 @@
 /**
  * @file pmsm_esmo.hpp
  * @brief Implements the Extended-EMF Sliding Mode Observer (ESMO) for PMSM.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/pmsm_esmo.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/pmsm_esmo.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_pmsm_esmo.c
 #pragma once
@@ -15,6 +15,7 @@
 #include <cctl/ctl_component/motor_control/current_loop/foc_core.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
 #include <cctl/ctl_component/motor_control/observer/ato_pll.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -22,12 +23,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Extended-EMF Sliding Mode Observer (ESMO) for PMSM.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_esmo
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_ato_pll_t = typename ato_pll<CtlScalar>::ctl_ato_pll_t; ///< Shared type from ato_pll.
     using ctl_consultant_pmsm_t =
@@ -46,12 +46,14 @@ template <typename CtlScalar = float> struct pmsm_esmo
     using velocity_ift =
         typename motor_universal_interface<CtlScalar>::velocity_ift; ///< Shared type from motor_universal_interface.
 
+    struct ctl_pmsm_esmo_init_t;
+
     /**
      * @brief Main structure for the PMSM ESMO controller.
      * @details Encapsulates all state variables, pre-calculated physical constants,
      * scale factors, and safety mechanisms required for the observer.
      */
-    typedef struct _tag_pmsm_esmo_t
+    struct ctl_pmsm_esmo_t
     {
         /**
          * @brief Standard position interface providing estimated electrical angle.
@@ -153,14 +155,287 @@ template <typename CtlScalar = float> struct pmsm_esmo
          * @brief Normalize the PLL phase detector by |E|. Disable to save sqrt/div cost.
          */
         fast_gt flag_emf_normalize;
-    } ctl_pmsm_esmo_t;
+
+        /**
+         * @brief Safely clears all history states, integrators, and health flags.
+         * @details Does not alter the enable/disable state. Essential for bumpless restarts.
+         */
+        void clear()
+        {
+            this->i_est = {};
+            this->e_est = {};
+            this->z_slid = {};
+            this->filter_e[0].clear_filter_iir1();
+            this->filter_e[1].clear_filter_iir1();
+            this->ato_pll.clear();
+            this->diverge_cnt = {};
+            this->flag_observer_locked = {};
+            this->pos_out.elec_position = CtlScalar(0.0);
+            this->spd_out.speed = CtlScalar(0.0);
+        }
+
+        /**
+         * @brief Enables the ESMO execution.
+         */
+        void enable()
+        {
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Disables the ESMO execution.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Enables the ESMO compensator.
+         */
+        void enable_compensate()
+        {
+            this->flag_lpf_compensate = 1;
+        }
+
+        /**
+         * @brief Disables the ESMO compensator.
+         */
+        void disable_compensate()
+        {
+            this->flag_lpf_compensate = {};
+        }
+
+        /**
+         * @brief Enables the ESMO compensator.
+         */
+        void enable_bias()
+        {
+            this->flag_enable_bias = 1;
+        }
+
+        /**
+         * @brief Disables the ESMO compensator.
+         */
+        void disable_bias()
+        {
+            this->flag_enable_bias = {};
+        }
+
+        /**
+         * @brief Enables back-EMF magnitude normalization in the PLL phase detector.
+         * @details This makes the configured ATO bandwidth nearly independent of
+         * speed and DC-bus voltage, at the cost of one square root and one division
+         * per observer step.
+         */
+        void enable_emf_normalization()
+        {
+            this->flag_emf_normalize = 1;
+        }
+
+        /**
+         * @brief Disables back-EMF magnitude normalization to reduce execution cost.
+         * @warning The raw phase-detector gain is then proportional to |E|. Retune
+         * the ATO at the intended operating speed; its bandwidth is no longer
+         * invariant with speed or DC-bus voltage.
+         */
+        void disable_emf_normalization()
+        {
+            this->flag_emf_normalize = {};
+        }
+
+        /**
+         * @brief Executes one high-frequency step of the Extended-EMF Sliding Mode Observer.
+         * @details Solves the physics-accurate difference equations, applies the sliding control law,
+         * assesses tracking health, and updates the Phase-Locked Loop (ATO).
+         * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
+         * @param[in] v_beta Applied beta-axis stator voltage (PU).
+         * @param[in] i_alpha Measured alpha-axis stator current (PU).
+         * @param[in] i_beta Measured beta-axis stator current (PU).
+         */
+        void step(ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_alpha, ctrl_gt i_beta)
+        {
+            if (!this->flag_enable)
+                return;
+            ctrl_gt wr_tick = (this->ato_pll.elec_speed_pu * this->sf_w_to_rad_tick);
+            ctrl_gt cross_term = (wr_tick * this->k3);
+            ctrl_gt delta_i_alpha = (this->k1 * (v_alpha - this->z_slid.dat[0])) - (this->k2 * this->i_est.dat[0]) -
+                                    (cross_term * this->i_est.dat[1]);
+            ctrl_gt delta_i_beta = (this->k1 * (v_beta - this->z_slid.dat[1])) - (this->k2 * this->i_est.dat[1]) +
+                                   (cross_term * this->i_est.dat[0]);
+            this->i_est.dat[0] += delta_i_alpha;
+            this->i_est.dat[1] += delta_i_beta;
+            ctrl_gt err_alpha = this->i_est.dat[0] - i_alpha;
+            ctrl_gt err_beta = this->i_est.dat[1] - i_beta;
+            ctrl_gt sat_alpha =
+                control_math<CtlScalar>::saturation_static_inline((err_alpha), (this->z_margin), (-this->z_margin));
+            ctrl_gt sat_beta =
+                control_math<CtlScalar>::saturation_static_inline((err_beta), (this->z_margin), (-this->z_margin));
+            this->z_slid.dat[0] = (this->k_slide * (sat_alpha * this->sf_z_margin_inv));
+            this->z_slid.dat[1] = (this->k_slide * (sat_beta * this->sf_z_margin_inv));
+            this->e_est.dat[0] = this->filter_e[0].step_filter_iir1(this->z_slid.dat[0]);
+            this->e_est.dat[1] = this->filter_e[1].step_filter_iir1(this->z_slid.dat[1]);
+            ctrl_gt abs_err_alpha = (err_alpha > CtlScalar(0.0)) ? err_alpha : -err_alpha;
+            ctrl_gt abs_err_beta = (err_beta > CtlScalar(0.0)) ? err_beta : -err_beta;
+            if ((abs_err_alpha > this->current_err_limit) || (abs_err_beta > this->current_err_limit))
+            {
+                if (this->diverge_cnt < this->diverge_limit)
+                {
+                    this->diverge_cnt++;
+                }
+                if (this->diverge_cnt >= this->diverge_limit)
+                {
+                    this->flag_observer_locked = {};
+                }
+            }
+            else
+            {
+                if (this->diverge_cnt > 0)
+                {
+                    this->diverge_cnt--;
+                }
+                if (this->diverge_cnt == 0)
+                {
+                    this->flag_observer_locked = 1;
+                }
+            }
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->ato_pll.elec_angle_pu, &this->phasor);
+            ctrl_gt e_err_voltage =
+                -(this->e_est.dat[0] * this->phasor.dat[1]) - (this->e_est.dat[1] * this->phasor.dat[0]);
+            if (this->flag_emf_normalize)
+            {
+                ctrl_gt e_mag_sq =
+                    (this->e_est.dat[0] * this->e_est.dat[0]) + (this->e_est.dat[1] * this->e_est.dat[1]);
+                ctrl_gt e_mag = std::sqrt((e_mag_sq));
+                if (e_mag > CtlScalar(0.01f))
+                    e_err_voltage =
+                        ((CtlScalar(e_err_voltage) / e_mag) * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373)));
+                else
+                    e_err_voltage = CtlScalar(0.0);
+            }
+            this->ato_pll.step(e_err_voltage);
+            ctrl_gt comp_angle_pu = this->ato_pll.elec_angle_pu;
+            if (this->flag_lpf_compensate)
+            {
+                ctrl_gt tan_phi = (this->ato_pll.elec_speed_pu * this->sf_wc_inv);
+                ctrl_gt phase_lag_rad = std::atan2((tan_phi), (CtlScalar(1.0)));
+                comp_angle_pu += (phase_lag_rad * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373)));
+            }
+            if (this->ato_pll.elec_speed_pu < CtlScalar(0.0))
+            {
+                comp_angle_pu += CtlScalar(0.5);
+                if (this->flag_enable_bias)
+                {
+                    comp_angle_pu += this->output_angle_bias;
+                }
+            }
+            else
+            {
+                if (this->flag_enable_bias)
+                {
+                    comp_angle_pu -= this->output_angle_bias;
+                }
+            }
+            this->pos_out.elec_position =
+                CtlScalar(CtlScalar(comp_angle_pu + CtlScalar(1.0)) - ((int32_t)(comp_angle_pu + CtlScalar(1.0))));
+            this->spd_out.speed = this->ato_pll.elec_speed_pu;
+        }
+
+        /**
+         * @brief Auto-tunes and initializes the ESMO using rigid physics from the Consultants.
+         * @details Absorbs all dimension conversions (W_base, I_base, etc.) and sampling time (Ts)
+         * into pure fixed-point constants for extreme execution efficiency.
+         * @param[in] motor Pointer to the PMSM physical model consultant.
+         * @param[in] pu Pointer to the Per-Unit base model consultant.
+         * @param[in] fs Controller execution frequency (Hz).
+         * @param[in] fc_emf Cutoff frequency for the Back-EMF extraction low-pass filter (Hz).
+         * @param[in] ato_bw_hz Bandwidth for the ATO/PLL tracking loop (Hz).
+         * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
+         */
+        void init_consultant(const ctl_consultant_pmsm_t* motor,
+            const ctl_consultant_pu_pmsm_t* pu,
+            parameter_gt fs,
+            parameter_gt fc_emf,
+            parameter_gt ato_bw_hz,
+            parameter_gt fault_time_ms)
+        {
+            parameter_gt fs_safe = (fs > CtlScalar(1.0e-12)) ? fs : CtlScalar(10000.0);
+            parameter_gt Ts = CtlScalar(1.0) / fs_safe;
+            parameter_gt k1_local = (Ts * pu->V_base) / (motor->Ld * pu->I_base);
+            parameter_gt k2_local = (motor->Rs * Ts) / motor->Ld;
+            parameter_gt k3_local = (motor->Ld - motor->Lq) / motor->Ld;
+            this->k1 = CtlScalar(k1_local);
+            this->k2 = CtlScalar(k2_local);
+            this->k3 = CtlScalar(k3_local);
+            this->sf_w_to_rad_tick = ((ctrl_gt)(CtlScalar((parameter_gt)(pu->W_base * Ts))));
+            parameter_gt e_max_pu = (pu->W_base * motor->flux_linkage) / pu->V_base;
+            this->k_slide = ((ctrl_gt)(CtlScalar((parameter_gt)(e_max_pu * CtlScalar(1.2)))));
+            parameter_gt default_margin = CtlScalar(0.05);
+            this->z_margin = CtlScalar(default_margin);
+            this->sf_z_margin_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(CtlScalar(1.0) / default_margin))));
+            this->filter_e[0].init_filter_iir1_lpf(fs_safe, fc_emf);
+            this->filter_e[1].init_filter_iir1_lpf(fs_safe, fc_emf);
+            this->ato_pll
+                .init(ato_bw_hz, (parameter_gt)(1.0), pu->W_base, fs_safe, (parameter_gt)(1.5), -CtlScalar(1.5));
+            parameter_gt wc = CtlScalar(6.283185307179586476925286766559) * fc_emf;
+            this->sf_wc_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(pu->W_base / wc))));
+            this->current_err_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(CtlScalar(0.3)))));
+            this->diverge_limit = (uint32_t)(fault_time_ms * fs_safe / CtlScalar(1000.0));
+            if (this->diverge_limit < 1)
+                this->diverge_limit = 1;
+            this->clear();
+            this->enable_emf_normalization();
+            this->disable();
+        }
+
+        /**
+         * @brief Core initialization function using the bare physical parameters.
+         * @param[in] init Pointer to the raw initialization structure.
+         */
+        void init(const ctl_pmsm_esmo_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > CtlScalar(1.0e-12)) ? init->fs : CtlScalar(10000.0);
+            parameter_gt Ts = CtlScalar(1.0) / fs_safe;
+            parameter_gt k1_local = (Ts * init->V_base) / (init->Ld * init->I_base);
+            parameter_gt k2_local = (init->Rs * Ts) / init->Ld;
+            parameter_gt k3_local = (init->Ld - init->Lq) / init->Ld;
+            this->k1 = CtlScalar(k1_local);
+            this->k2 = CtlScalar(k2_local);
+            this->k3 = CtlScalar(k3_local);
+            this->sf_w_to_rad_tick = ((ctrl_gt)(CtlScalar((parameter_gt)(init->W_base * Ts))));
+            parameter_gt e_max_pu = (init->W_base * init->flux_linkage) / init->V_base;
+            this->k_slide = ((ctrl_gt)(CtlScalar((parameter_gt)(e_max_pu * CtlScalar(1.2)))));
+            parameter_gt margin = (init->z_margin_pu > CtlScalar(1.0e-4)) ? init->z_margin_pu : CtlScalar(0.05);
+            this->z_margin = CtlScalar(margin);
+            this->sf_z_margin_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(CtlScalar(1.0) / margin))));
+            this->filter_e[0].init_filter_iir1_lpf(fs_safe, init->fc_emf);
+            this->filter_e[1].init_filter_iir1_lpf(fs_safe, init->fc_emf);
+            this->ato_pll.init(init->ato_bw_hz,
+                (parameter_gt)(1.0),
+                init->W_base,
+                fs_safe,
+                (parameter_gt)(1.5),
+                -CtlScalar(1.5));
+            parameter_gt wc = CtlScalar(6.283185307179586476925286766559) * init->fc_emf;
+            this->sf_wc_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(init->W_base / wc))));
+            parameter_gt err_lim =
+                (init->current_err_limit_pu > CtlScalar(1.0e-3)) ? init->current_err_limit_pu : CtlScalar(0.3);
+            this->current_err_limit = CtlScalar(err_lim);
+            this->diverge_limit = (uint32_t)(init->fault_time_ms * fs_safe / CtlScalar(1000.0));
+            if (this->diverge_limit < 1)
+                this->diverge_limit = 1;
+            this->clear();
+            this->enable_emf_normalization();
+            this->disable();
+        }
+    };
 
     /**
      * @brief Raw initialization structure for the ESMO.
      * @details Used when the user prefers to supply bare physical parameters directly
      * rather than using the high-level Consultant objects.
      */
-    typedef struct _tag_pmsm_esmo_init_t
+    struct ctl_pmsm_esmo_init_t
     {
         /**
          * @brief Stator phase resistance (Ohm).
@@ -214,310 +489,7 @@ template <typename CtlScalar = float> struct pmsm_esmo
          * @brief Boundary layer margin for sliding control (e.g., 0.05f).
          */
         parameter_gt z_margin_pu;
-    } ctl_pmsm_esmo_init_t;
-
-    /**
-     * @brief Safely clears all history states, integrators, and health flags.
-     * @details Does not alter the enable/disable state. Essential for bumpless restarts.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_clear_pmsm_esmo(ctl_pmsm_esmo_t* esmo)
-    {
-        control_math<CtlScalar>::ctl_vector2_clear(&esmo->i_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&esmo->e_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&esmo->z_slid);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&esmo->filter_e[0]);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&esmo->filter_e[1]);
-        ato_pll<CtlScalar>::ctl_clear_ato_pll(&esmo->ato_pll);
-        esmo->diverge_cnt = 0;
-        esmo->flag_observer_locked = 0;
-        esmo->pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        esmo->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Enables the ESMO execution.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_enable_pmsm_esmo(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disables the ESMO execution.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_disable_pmsm_esmo(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_enable = 0;
-    }
-
-    /**
-     * @brief Enables the ESMO compensator.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_enable_pmsm_esmo_compensate(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_lpf_compensate = 1;
-    }
-
-    /**
-     * @brief Disables the ESMO compensator.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_disable_pmsm_esmo_compensate(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_lpf_compensate = 0;
-    }
-
-    /**
-     * @brief Enables the ESMO compensator.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_enable_pmsm_esmo_bias(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_enable_bias = 1;
-    }
-
-    /**
-     * @brief Disables the ESMO compensator.
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     */
-    static inline void ctl_disable_pmsm_esmo_bias(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_enable_bias = 0;
-    }
-
-    /**
-     * @brief Enables back-EMF magnitude normalization in the PLL phase detector.
-     * @details This makes the configured ATO bandwidth nearly independent of
-     * speed and DC-bus voltage, at the cost of one square root and one division
-     * per observer step.
-     * @param[in,out] esmo PMSM ESMO instance.
-     */
-    static inline void ctl_enable_pmsm_esmo_emf_normalization(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_emf_normalize = 1;
-    }
-
-    /**
-     * @brief Disables back-EMF magnitude normalization to reduce execution cost.
-     * @warning The raw phase-detector gain is then proportional to |E|. Retune
-     * the ATO at the intended operating speed; its bandwidth is no longer
-     * invariant with speed or DC-bus voltage.
-     * @param[in,out] esmo PMSM ESMO instance.
-     */
-    static inline void ctl_disable_pmsm_esmo_emf_normalization(ctl_pmsm_esmo_t* esmo)
-    {
-        esmo->flag_emf_normalize = 0;
-    }
-
-    /**
-     * @brief Executes one high-frequency step of the Extended-EMF Sliding Mode Observer.
-     * @details Solves the physics-accurate difference equations, applies the sliding control law,
-     * assesses tracking health, and updates the Phase-Locked Loop (ATO).
-     * @param[in,out] esmo Pointer to the ESMO instance.
-     * @param[in] v_alpha Applied alpha-axis stator voltage (PU).
-     * @param[in] v_beta Applied beta-axis stator voltage (PU).
-     * @param[in] i_alpha Measured alpha-axis stator current (PU).
-     * @param[in] i_beta Measured beta-axis stator current (PU).
-     */
-    static inline void ctl_step_pmsm_esmo(ctl_pmsm_esmo_t* esmo,
-        ctrl_gt v_alpha,
-        ctrl_gt v_beta,
-        ctrl_gt i_alpha,
-        ctrl_gt i_beta)
-    {
-        if (!esmo->flag_enable)
-            return;
-        ctrl_gt wr_tick = control_math<CtlScalar>::scalar_mul((esmo->ato_pll.elec_speed_pu), (esmo->sf_w_to_rad_tick));
-        ctrl_gt cross_term = control_math<CtlScalar>::scalar_mul((wr_tick), (esmo->k3));
-        ctrl_gt delta_i_alpha = control_math<CtlScalar>::scalar_mul((esmo->k1), (v_alpha - esmo->z_slid.dat[0])) -
-                                control_math<CtlScalar>::scalar_mul((esmo->k2), (esmo->i_est.dat[0])) -
-                                control_math<CtlScalar>::scalar_mul((cross_term), (esmo->i_est.dat[1]));
-        ctrl_gt delta_i_beta = control_math<CtlScalar>::scalar_mul((esmo->k1), (v_beta - esmo->z_slid.dat[1])) -
-                               control_math<CtlScalar>::scalar_mul((esmo->k2), (esmo->i_est.dat[1])) +
-                               control_math<CtlScalar>::scalar_mul((cross_term), (esmo->i_est.dat[0]));
-        esmo->i_est.dat[0] += delta_i_alpha;
-        esmo->i_est.dat[1] += delta_i_beta;
-        ctrl_gt err_alpha = esmo->i_est.dat[0] - i_alpha;
-        ctrl_gt err_beta = esmo->i_est.dat[1] - i_beta;
-        ctrl_gt sat_alpha =
-            control_math<CtlScalar>::saturation_static_inline((err_alpha), (esmo->z_margin), (-esmo->z_margin));
-        ctrl_gt sat_beta =
-            control_math<CtlScalar>::saturation_static_inline((err_beta), (esmo->z_margin), (-esmo->z_margin));
-        esmo->z_slid.dat[0] = control_math<CtlScalar>::scalar_mul((esmo->k_slide),
-            (control_math<CtlScalar>::scalar_mul((sat_alpha), (esmo->sf_z_margin_inv))));
-        esmo->z_slid.dat[1] = control_math<CtlScalar>::scalar_mul((esmo->k_slide),
-            (control_math<CtlScalar>::scalar_mul((sat_beta), (esmo->sf_z_margin_inv))));
-        esmo->e_est.dat[0] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&esmo->filter_e[0], esmo->z_slid.dat[0]);
-        esmo->e_est.dat[1] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&esmo->filter_e[1], esmo->z_slid.dat[1]);
-        ctrl_gt abs_err_alpha = (err_alpha > ((ctrl_gt)((CtlScalar)(0.0)))) ? err_alpha : -err_alpha;
-        ctrl_gt abs_err_beta = (err_beta > ((ctrl_gt)((CtlScalar)(0.0)))) ? err_beta : -err_beta;
-        if ((abs_err_alpha > esmo->current_err_limit) || (abs_err_beta > esmo->current_err_limit))
-        {
-            if (esmo->diverge_cnt < esmo->diverge_limit)
-            {
-                esmo->diverge_cnt++;
-            }
-            if (esmo->diverge_cnt >= esmo->diverge_limit)
-            {
-                esmo->flag_observer_locked = 0;
-            }
-        }
-        else
-        {
-            if (esmo->diverge_cnt > 0)
-            {
-                esmo->diverge_cnt--;
-            }
-            if (esmo->diverge_cnt == 0)
-            {
-                esmo->flag_observer_locked = 1;
-            }
-        }
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(esmo->ato_pll.elec_angle_pu, &esmo->phasor);
-        ctrl_gt e_err_voltage = -control_math<CtlScalar>::scalar_mul((esmo->e_est.dat[0]), (esmo->phasor.dat[1])) -
-                                control_math<CtlScalar>::scalar_mul((esmo->e_est.dat[1]), (esmo->phasor.dat[0]));
-        if (esmo->flag_emf_normalize)
-        {
-            ctrl_gt e_mag_sq = control_math<CtlScalar>::scalar_mul((esmo->e_est.dat[0]), (esmo->e_est.dat[0])) +
-                               control_math<CtlScalar>::scalar_mul((esmo->e_est.dat[1]), (esmo->e_est.dat[1]));
-            ctrl_gt e_mag = std::sqrt((e_mag_sq));
-            if (e_mag > ((ctrl_gt)((CtlScalar)(0.01f))))
-                e_err_voltage =
-                    control_math<CtlScalar>::scalar_mul((control_math<CtlScalar>::scalar_div((e_err_voltage), (e_mag))),
-                        (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))));
-            else
-                e_err_voltage = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        ato_pll<CtlScalar>::ctl_step_ato_pll(&esmo->ato_pll, e_err_voltage);
-        ctrl_gt comp_angle_pu = esmo->ato_pll.elec_angle_pu;
-        if (esmo->flag_lpf_compensate)
-        {
-            ctrl_gt tan_phi = control_math<CtlScalar>::scalar_mul((esmo->ato_pll.elec_speed_pu), (esmo->sf_wc_inv));
-            ctrl_gt phase_lag_rad = std::atan2((tan_phi), (((ctrl_gt)((CtlScalar)(1.0)))));
-            comp_angle_pu += control_math<CtlScalar>::scalar_mul((phase_lag_rad),
-                (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))));
-        }
-        if (esmo->ato_pll.elec_speed_pu < ((ctrl_gt)((CtlScalar)(0.0))))
-        {
-            comp_angle_pu += ((ctrl_gt)((CtlScalar)(0.5)));
-            if (esmo->flag_enable_bias)
-            {
-                comp_angle_pu += esmo->output_angle_bias;
-            }
-        }
-        else
-        {
-            if (esmo->flag_enable_bias)
-            {
-                comp_angle_pu -= esmo->output_angle_bias;
-            }
-        }
-        esmo->pos_out.elec_position = ((CtlScalar)(((CtlScalar)(comp_angle_pu + ((ctrl_gt)((CtlScalar)(1.0))))) -
-                                                   ((int32_t)(comp_angle_pu + ((ctrl_gt)((CtlScalar)(1.0)))))));
-        esmo->spd_out.speed = esmo->ato_pll.elec_speed_pu;
-    }
-
-    /**
-     * @brief Auto-tunes and initializes the ESMO using rigid physics from the Consultants.
-     * @details Absorbs all dimension conversions (W_base, I_base, etc.) and sampling time (Ts)
-     * into pure fixed-point constants for extreme execution efficiency.
-     * @param[out] esmo Pointer to the ESMO structure to be initialized.
-     * @param[in] motor Pointer to the PMSM physical model consultant.
-     * @param[in] pu Pointer to the Per-Unit base model consultant.
-     * @param[in] fs Controller execution frequency (Hz).
-     * @param[in] fc_emf Cutoff frequency for the Back-EMF extraction low-pass filter (Hz).
-     * @param[in] ato_bw_hz Bandwidth for the ATO/PLL tracking loop (Hz).
-     * @param[in] fault_time_ms Divergence confirmation debounce time (ms).
-     */
-    static inline void ctl_init_pmsm_esmo_consultant(ctl_pmsm_esmo_t* esmo,
-        const ctl_consultant_pmsm_t* motor,
-        const ctl_consultant_pu_pmsm_t* pu,
-        parameter_gt fs,
-        parameter_gt fc_emf,
-        parameter_gt ato_bw_hz,
-        parameter_gt fault_time_ms)
-    {
-        parameter_gt fs_safe = (fs > ((parameter_gt)(1.0e-12))) ? fs : ((parameter_gt)(10000.0));
-        parameter_gt Ts = ((parameter_gt)(1.0)) / fs_safe;
-        parameter_gt k1 = (Ts * pu->V_base) / (motor->Ld * pu->I_base);
-        parameter_gt k2 = (motor->Rs * Ts) / motor->Ld;
-        parameter_gt k3 = (motor->Ld - motor->Lq) / motor->Ld;
-        esmo->k1 = ((ctrl_gt)((CtlScalar)((parameter_gt)(k1))));
-        esmo->k2 = ((ctrl_gt)((CtlScalar)((parameter_gt)(k2))));
-        esmo->k3 = ((ctrl_gt)((CtlScalar)((parameter_gt)(k3))));
-        esmo->sf_w_to_rad_tick = ((ctrl_gt)((CtlScalar)((parameter_gt)(pu->W_base * Ts))));
-        parameter_gt e_max_pu = (pu->W_base * motor->flux_linkage) / pu->V_base;
-        esmo->k_slide = ((ctrl_gt)((CtlScalar)((parameter_gt)(e_max_pu * ((parameter_gt)(1.2))))));
-        parameter_gt default_margin = ((parameter_gt)(0.05));
-        esmo->z_margin = ((ctrl_gt)((CtlScalar)((parameter_gt)(default_margin))));
-        esmo->sf_z_margin_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(((parameter_gt)(1.0)) / default_margin))));
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&esmo->filter_e[0], fs_safe, fc_emf);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&esmo->filter_e[1], fs_safe, fc_emf);
-        ato_pll<CtlScalar>::ctl_init_ato_pll(&esmo->ato_pll,
-            ato_bw_hz,
-            ((parameter_gt)(1.0)),
-            pu->W_base,
-            fs_safe,
-            ((parameter_gt)(1.5)),
-            -((parameter_gt)(1.5)));
-        parameter_gt wc = ((parameter_gt)(6.283185307179586476925286766559)) * fc_emf;
-        esmo->sf_wc_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(pu->W_base / wc))));
-        esmo->current_err_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(((parameter_gt)(0.3))))));
-        esmo->diverge_limit = (uint32_t)(fault_time_ms * fs_safe / ((parameter_gt)(1000.0)));
-        if (esmo->diverge_limit < 1)
-            esmo->diverge_limit = 1;
-        ctl_clear_pmsm_esmo(esmo);
-        ctl_enable_pmsm_esmo_emf_normalization(esmo);
-        ctl_disable_pmsm_esmo(esmo);
-    }
-
-    /**
-     * @brief Core initialization function using the bare physical parameters.
-     * @param[out] esmo Pointer to the ESMO instance.
-     * @param[in] init Pointer to the raw initialization structure.
-     */
-    static inline void ctl_init_pmsm_esmo(ctl_pmsm_esmo_t* esmo, const ctl_pmsm_esmo_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > ((parameter_gt)(1.0e-12))) ? init->fs : ((parameter_gt)(10000.0));
-        parameter_gt Ts = ((parameter_gt)(1.0)) / fs_safe;
-        parameter_gt k1 = (Ts * init->V_base) / (init->Ld * init->I_base);
-        parameter_gt k2 = (init->Rs * Ts) / init->Ld;
-        parameter_gt k3 = (init->Ld - init->Lq) / init->Ld;
-        esmo->k1 = ((ctrl_gt)((CtlScalar)((parameter_gt)(k1))));
-        esmo->k2 = ((ctrl_gt)((CtlScalar)((parameter_gt)(k2))));
-        esmo->k3 = ((ctrl_gt)((CtlScalar)((parameter_gt)(k3))));
-        esmo->sf_w_to_rad_tick = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->W_base * Ts))));
-        parameter_gt e_max_pu = (init->W_base * init->flux_linkage) / init->V_base;
-        esmo->k_slide = ((ctrl_gt)((CtlScalar)((parameter_gt)(e_max_pu * ((parameter_gt)(1.2))))));
-        parameter_gt margin =
-            (init->z_margin_pu > ((parameter_gt)(1.0e-4))) ? init->z_margin_pu : ((parameter_gt)(0.05));
-        esmo->z_margin = ((ctrl_gt)((CtlScalar)((parameter_gt)(margin))));
-        esmo->sf_z_margin_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(((parameter_gt)(1.0)) / margin))));
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&esmo->filter_e[0], fs_safe, init->fc_emf);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&esmo->filter_e[1], fs_safe, init->fc_emf);
-        ato_pll<CtlScalar>::ctl_init_ato_pll(&esmo->ato_pll,
-            init->ato_bw_hz,
-            ((parameter_gt)(1.0)),
-            init->W_base,
-            fs_safe,
-            ((parameter_gt)(1.5)),
-            -((parameter_gt)(1.5)));
-        parameter_gt wc = ((parameter_gt)(6.283185307179586476925286766559)) * init->fc_emf;
-        esmo->sf_wc_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->W_base / wc))));
-        parameter_gt err_lim = (init->current_err_limit_pu > ((parameter_gt)(1.0e-3))) ? init->current_err_limit_pu
-                                                                                       : ((parameter_gt)(0.3));
-        esmo->current_err_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(err_lim))));
-        esmo->diverge_limit = (uint32_t)(init->fault_time_ms * fs_safe / ((parameter_gt)(1000.0)));
-        if (esmo->diverge_limit < 1)
-            esmo->diverge_limit = 1;
-        ctl_clear_pmsm_esmo(esmo);
-        ctl_enable_pmsm_esmo_emf_normalization(esmo);
-        ctl_disable_pmsm_esmo(esmo);
-    }
+    };
 
     /**
      * @brief Auto-tunes and populates the ESMO init structure using motor base parameters.
@@ -532,8 +504,8 @@ template <typename CtlScalar = float> struct pmsm_esmo
         const mc_foc_init_t* cur_init,
         parameter_gt flux_linkage)
     {
-        if (esmo_init == 0 || cur_init == 0 || cur_init->fs < ((parameter_gt)(1.0e-12)) ||
-            cur_init->freq_base < ((parameter_gt)(1.0e-12)))
+        if (esmo_init == 0 || cur_init == 0 || cur_init->fs < CtlScalar(1.0e-12) ||
+            cur_init->freq_base < CtlScalar(1.0e-12))
         {
             return;
         }
@@ -544,12 +516,14 @@ template <typename CtlScalar = float> struct pmsm_esmo
         esmo_init->fs = cur_init->fs;
         esmo_init->V_base = cur_init->v_base;
         esmo_init->I_base = cur_init->i_base;
-        esmo_init->W_base = ((parameter_gt)(6.283185307179586476925286766559)) * cur_init->freq_base;
-        esmo_init->fc_emf = cur_init->fs * ((parameter_gt)(0.1));
-        esmo_init->ato_bw_hz = cur_init->freq_base * ((parameter_gt)(0.5));
-        esmo_init->fault_time_ms = ((parameter_gt)(50.0));
-        esmo_init->current_err_limit_pu = ((parameter_gt)(0.3));
-        esmo_init->z_margin_pu = ((parameter_gt)(0.05));
+        esmo_init->W_base = CtlScalar(6.283185307179586476925286766559) * cur_init->freq_base;
+        esmo_init->fc_emf = cur_init->fs * CtlScalar(0.1);
+        esmo_init->ato_bw_hz = cur_init->freq_base * CtlScalar(0.5);
+        esmo_init->fault_time_ms = CtlScalar(50.0);
+        esmo_init->current_err_limit_pu = CtlScalar(0.3);
+        esmo_init->z_margin_pu = CtlScalar(0.05);
     }
+
+    using state = ctl_pmsm_esmo_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

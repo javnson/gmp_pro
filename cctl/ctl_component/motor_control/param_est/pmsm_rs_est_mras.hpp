@@ -2,7 +2,7 @@
 /**
  * @file pmsm_rs_est_mras.hpp
  * @brief Model Reference Adaptive System (MRAS) for Online Stator Resistance (Rs) Estimation.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/param_est/pmsm_rs_est_mras.h.
+ * @details C++17 control API derived from ctl/component/motor_control/param_est/pmsm_rs_est_mras.h.
  */
 #pragma once
 
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/intrinsic/basic/slope_limiter.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pi.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Model Reference Adaptive System (MRAS) for Online Stator Resistance (Rs) Estimation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pmsm_rs_est_mras
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t; ///< Shared type from divider.
     using ctl_pi_t = typename continuous_pi<CtlScalar>::ctl_pi_t;     ///< Shared type from continuous_pi.
@@ -36,7 +36,7 @@ template <typename CtlScalar = float> struct pmsm_rs_est_mras
     /**
      * @brief Data structure for the MRAS Rs Observer.
      */
-    typedef struct _tag_pmsm_rs_mras_t
+    struct ctl_pmsm_rs_mras_t
     {
         /**
          * @brief Decimator for running observer at a lower frequency.
@@ -118,167 +118,157 @@ template <typename CtlScalar = float> struct pmsm_rs_est_mras
          * @brief Enable MRAS controller
          */
         fast_gt flag_enable_mras;
-    } ctl_pmsm_rs_mras_t;
 
-    /**
-     * @brief Clear the decimation sums and the estimated current without changing the motor bases.
-     * @param[in,out] obj PMSM stator resistance MRAS instance.
-     */
-    static inline void ctl_clear_pmsm_rs_mras(ctl_pmsm_rs_mras_t* obj)
-    {
-        obj->id_est = ((ctrl_gt)((CtlScalar)(0.0)));
-        obj->sum_ud = ((ctrl_gt)((CtlScalar)(0.0)));
-        obj->sum_id = ((ctrl_gt)((CtlScalar)(0.0)));
-        obj->sum_iq = ((ctrl_gt)((CtlScalar)(0.0)));
-        obj->sum_we = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Initialize the MRAS resistance observer at the specified per-unit operating point.
-     * @post Adaptation starts disabled. Set flag_enable_mras after excitation and feedback are valid.
-     * @note Both PI clamps span 0.5 to 2.0 times the nominal stator resistance.
-     * @param[out] obj Pointer to the MRAS instance.
-     * @param[in] fs_fast The fast execution frequency (Hz) of the main ISR (e.g., 20000Hz).
-     * @param[in] divider_N The decimation ratio (e.g., 200 for 100Hz MRAS execution).
-     * @param[in] Ld_pu Nominal D-axis Inductance (PU).
-     * @param[in] Lq_pu Nominal Q-axis Inductance (PU).
-     * @param[in] Rs_nom_pu Offline identified Nominal Resistance (PU).
-     * @param[in] ki_gain The conversion factor: target_Ki = Rs_pu * ki_gain.
-     * @param[in] min_id_exc Minimum Id excitation required to update Rs (e.g., 0.05pu).
-     */
-    static inline void ctl_init_pmsm_rs_mras(ctl_pmsm_rs_mras_t* obj,
-        parameter_gt fs_fast,
-        uint32_t divider_N,
-        parameter_gt Ld_pu,
-        parameter_gt Lq_pu,
-        parameter_gt Rs_nom_pu,
-        parameter_gt ki_gain,
-        parameter_gt min_id_exc)
-    {
-        if (divider_N == 0)
-            divider_N = 1;
-        divider<CtlScalar>::ctl_init_divider(&obj->divider, divider_N);
-        obj->inv_N = ((ctrl_gt)((CtlScalar)(1.0f / (CtlScalar)divider_N)));
-        obj->Ld_pu = ((ctrl_gt)((CtlScalar)(Ld_pu)));
-        obj->Lq_pu = ((ctrl_gt)((CtlScalar)(Lq_pu)));
-        obj->Tmras_over_Ld = ((ctrl_gt)((CtlScalar)(((CtlScalar)divider_N / fs_fast) / Ld_pu)));
-        obj->rs_nominal_pu = ((ctrl_gt)((CtlScalar)(Rs_nom_pu)));
-        obj->min_id_exc = ((ctrl_gt)((CtlScalar)(min_id_exc)));
-        obj->min_id_exc_sum = ((ctrl_gt)((CtlScalar)(min_id_exc * divider_N)));
-        obj->flag_enable_mras = 0;
-        obj->ki_gain = ((ctrl_gt)((CtlScalar)(ki_gain)));
-        parameter_gt fs_mras = fs_fast / (CtlScalar)divider_N;
-        continuous_pi<CtlScalar>::ctl_init_pi(&obj->pi_rs, 0.001f, 0.05f, fs_mras);
-        continuous_pi<CtlScalar>::ctl_set_pi_limit(&obj->pi_rs,
-            ((ctrl_gt)((CtlScalar)(Rs_nom_pu * 2.0f))),
-            ((ctrl_gt)((CtlScalar)(Rs_nom_pu * 0.5f))));
-        continuous_pi<CtlScalar>::ctl_set_pi_int_limit(&obj->pi_rs,
-            ((ctrl_gt)((CtlScalar)(Rs_nom_pu * 2.0f))),
-            ((ctrl_gt)((CtlScalar)(Rs_nom_pu * 0.5f))));
-        continuous_pi<CtlScalar>::ctl_set_pi_integrator(&obj->pi_rs, obj->rs_nominal_pu);
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&obj->ki_limiter, 0.00001f, -0.00001f, fs_fast);
-        obj->rs_est = obj->rs_nominal_pu;
-        obj->ki_target = control_math<CtlScalar>::scalar_mul((obj->rs_est), (obj->ki_gain));
-        slope_limiter<CtlScalar>::ctl_set_slope_limiter_current(&obj->ki_limiter, obj->ki_target);
-        obj->ki_out = obj->ki_target;
-        ctl_clear_pmsm_rs_mras(obj);
-    }
-
-    /**
-     * @brief Convert SI motor parameters to per-unit values and initialize the resistance observer.
-     * @param[out] obj Pointer to the MRAS instance.
-     * @param[in] fs_fast The fast execution frequency (Hz) of the main ISR (e.g., 20000Hz).
-     * @param[in] fs_mras The target execution frequency (Hz) of the MRAS logic (e.g., 100Hz).
-     * @param[in] Ld_phy Nominal D-axis Inductance in Henry.
-     * @param[in] Lq_phy Nominal Q-axis Inductance in Henry.
-     * @param[in] Rs_phy Nominal Stator Resistance in Ohms.
-     * @param[in] ki_default The default system-designed Ki value.
-     * @param[in] V_base System Base Voltage (V).
-     * @param[in] I_base System Base Current (A).
-     * @param[in] W_base System Base Electrical Angular Velocity (rad/s).
-     */
-    static inline void ctl_init_pmsm_rs_mras_physical(ctl_pmsm_rs_mras_t* obj,
-        parameter_gt fs_fast,
-        parameter_gt fs_mras,
-        parameter_gt Ld_phy,
-        parameter_gt Lq_phy,
-        parameter_gt Rs_phy,
-        parameter_gt ki_default,
-        parameter_gt V_base,
-        parameter_gt I_base,
-        parameter_gt W_base)
-    {
-        parameter_gt Z_base = V_base / I_base;
-        parameter_gt L_base = Z_base / W_base;
-        parameter_gt Ld_pu = Ld_phy / L_base;
-        parameter_gt Lq_pu = Lq_phy / L_base;
-        parameter_gt Rs_pu = Rs_phy / Z_base;
-        parameter_gt ki_gain = ki_default / Rs_pu;
-        uint32_t divider_N = (uint32_t)(fs_fast / fs_mras);
-        if (divider_N < 1)
-            divider_N = 1;
-        parameter_gt min_id_exc = 0.05f;
-        ctl_init_pmsm_rs_mras(obj, fs_fast, divider_N, Ld_pu, Lq_pu, Rs_pu, ki_gain, min_id_exc);
-    }
-
-    /**
-     * @brief High-frequency execution step for the MRAS Rs Observer.
-     * @details Accumulates fast data, executes the MRAS model upon divider trigger,
-     * and smooths the output Ki target every single fast cycle.
-     * @param[in,out] obj Pointer to the MRAS instance.
-     * @param[in] ud Current D-axis voltage reference (PU).
-     * @param[in] id Current D-axis measured current (PU).
-     * @param[in] iq Current Q-axis measured current (PU).
-     * @param[in] we Current electrical angular velocity (PU).
-     * @return ctrl_gt    The safe, slope-limited target Ki value to inject into FOC.
-     */
-    static inline ctrl_gt ctl_step_pmsm_rs_mras(ctl_pmsm_rs_mras_t* obj, ctrl_gt ud, ctrl_gt id, ctrl_gt iq, ctrl_gt we)
-    {
-        obj->sum_ud += ud;
-        obj->sum_id += id;
-        obj->sum_iq += iq;
-        obj->sum_we += we;
-        if (divider<CtlScalar>::ctl_step_divider(&obj->divider))
+        /**
+         * @brief Clear the decimation sums and the estimated current without changing the motor bases.
+         */
+        void clear()
         {
-            if (obj->flag_enable_mras && (obj->sum_id > obj->min_id_exc_sum || obj->sum_id < -obj->min_id_exc_sum))
-            {
-                ctrl_gt ud_avg = control_math<CtlScalar>::scalar_mul((obj->sum_ud), (obj->inv_N));
-                ctrl_gt id_avg = control_math<CtlScalar>::scalar_mul((obj->sum_id), (obj->inv_N));
-                ctrl_gt iq_avg = control_math<CtlScalar>::scalar_mul((obj->sum_iq), (obj->inv_N));
-                ctrl_gt we_avg = control_math<CtlScalar>::scalar_mul((obj->sum_we), (obj->inv_N));
-                ctrl_gt emf_term = control_math<CtlScalar>::scalar_mul((we_avg),
-                    (control_math<CtlScalar>::scalar_mul((obj->Lq_pu), (iq_avg))));
-                ctrl_gt rs_drop = control_math<CtlScalar>::scalar_mul((obj->rs_est), (obj->id_est));
-                ctrl_gt delta_id_est =
-                    control_math<CtlScalar>::scalar_mul((obj->Tmras_over_Ld), (ud_avg - rs_drop + emf_term));
-                obj->id_est += delta_id_est;
-                ctrl_gt err = obj->id_est - id_avg;
-                ctrl_gt pi_input = control_math<CtlScalar>::scalar_mul((err), (id_avg));
-                obj->rs_est = continuous_pi<CtlScalar>::ctl_step_pi_par(&obj->pi_rs, pi_input);
-                obj->ki_target = control_math<CtlScalar>::scalar_mul((obj->rs_est), (obj->ki_gain));
-            }
-            else
-            {
-                ctrl_gt id_avg = control_math<CtlScalar>::scalar_mul((obj->sum_id), (obj->inv_N));
-                obj->id_est = id_avg;
-            }
-            obj->sum_ud = ((ctrl_gt)((CtlScalar)(0.0)));
-            obj->sum_id = ((ctrl_gt)((CtlScalar)(0.0)));
-            obj->sum_iq = ((ctrl_gt)((CtlScalar)(0.0)));
-            obj->sum_we = ((ctrl_gt)((CtlScalar)(0.0)));
+            this->id_est = CtlScalar(0.0);
+            this->sum_ud = CtlScalar(0.0);
+            this->sum_id = CtlScalar(0.0);
+            this->sum_iq = CtlScalar(0.0);
+            this->sum_we = CtlScalar(0.0);
         }
-        obj->ki_out = slope_limiter<CtlScalar>::ctl_step_slope_limiter(&obj->ki_limiter, obj->ki_target);
-        return obj->ki_out;
-    }
 
-    /**
-     * @brief Read the PMSM stator resistance MRAS ki output.
-     * @param[in] obj PMSM stator resistance MRAS instance.
-     * @return Slew-limited integral gain for the current regulator.
-     */
-    static inline ctrl_gt ctl_get_pmsm_rs_mras_ki_out(ctl_pmsm_rs_mras_t* obj)
-    {
-        return obj->ki_out;
-    }
+        /**
+         * @brief Initialize the MRAS resistance observer at the specified per-unit operating point.
+         * @post Adaptation starts disabled. Set flag_enable_mras after excitation and feedback are valid.
+         * @note Both PI clamps span 0.5 to 2.0 times the nominal stator resistance.
+         * @param[in] fs_fast The fast execution frequency (Hz) of the main ISR (e.g., 20000Hz).
+         * @param[in] divider_N The decimation ratio (e.g., 200 for 100Hz MRAS execution).
+         * @param[in] Ld_pu_arg Nominal D-axis Inductance (PU).
+         * @param[in] Lq_pu_arg Nominal Q-axis Inductance (PU).
+         * @param[in] Rs_nom_pu Offline identified Nominal Resistance (PU).
+         * @param[in] ki_gain_arg The conversion factor: target_Ki = Rs_pu * ki_gain.
+         * @param[in] min_id_exc_arg Minimum Id excitation required to update Rs (e.g., 0.05pu).
+         */
+        void init(parameter_gt fs_fast,
+            uint32_t divider_N,
+            parameter_gt Ld_pu_arg,
+            parameter_gt Lq_pu_arg,
+            parameter_gt Rs_nom_pu,
+            parameter_gt ki_gain_arg,
+            parameter_gt min_id_exc_arg)
+        {
+            if (divider_N == 0)
+                divider_N = 1;
+            this->divider.init(divider_N);
+            this->inv_N = ((ctrl_gt)(CtlScalar(1.0f / (CtlScalar)divider_N)));
+            this->Ld_pu = CtlScalar(Ld_pu_arg);
+            this->Lq_pu = CtlScalar(Lq_pu_arg);
+            this->Tmras_over_Ld = ((ctrl_gt)(CtlScalar(((CtlScalar)divider_N / fs_fast) / Ld_pu_arg)));
+            this->rs_nominal_pu = CtlScalar(Rs_nom_pu);
+            this->min_id_exc = CtlScalar(min_id_exc_arg);
+            this->min_id_exc_sum = CtlScalar(min_id_exc_arg * divider_N);
+            this->flag_enable_mras = {};
+            this->ki_gain = CtlScalar(ki_gain_arg);
+            parameter_gt fs_mras = fs_fast / (CtlScalar)divider_N;
+            this->pi_rs.init(0.001f, 0.05f, fs_mras);
+            this->pi_rs.set_limit((ctrl_gt)(CtlScalar(Rs_nom_pu * 2.0f)), (ctrl_gt)(CtlScalar(Rs_nom_pu * 0.5f)));
+            this->pi_rs.set_int_limit((ctrl_gt)(CtlScalar(Rs_nom_pu * 2.0f)), (ctrl_gt)(CtlScalar(Rs_nom_pu * 0.5f)));
+            this->pi_rs.set_integrator(this->rs_nominal_pu);
+            this->ki_limiter.init(0.00001f, -0.00001f, fs_fast);
+            this->rs_est = this->rs_nominal_pu;
+            this->ki_target = (this->rs_est * this->ki_gain);
+            this->ki_limiter.set_current(this->ki_target);
+            this->ki_out = this->ki_target;
+            this->clear();
+        }
+
+        /**
+         * @brief Convert SI motor parameters to per-unit values and initialize the resistance observer.
+         * @param[in] fs_fast The fast execution frequency (Hz) of the main ISR (e.g., 20000Hz).
+         * @param[in] fs_mras The target execution frequency (Hz) of the MRAS logic (e.g., 100Hz).
+         * @param[in] Ld_phy Nominal D-axis Inductance in Henry.
+         * @param[in] Lq_phy Nominal Q-axis Inductance in Henry.
+         * @param[in] Rs_phy Nominal Stator Resistance in Ohms.
+         * @param[in] ki_default The default system-designed Ki value.
+         * @param[in] V_base System Base Voltage (V).
+         * @param[in] I_base System Base Current (A).
+         * @param[in] W_base System Base Electrical Angular Velocity (rad/s).
+         */
+        void init_physical(parameter_gt fs_fast,
+            parameter_gt fs_mras,
+            parameter_gt Ld_phy,
+            parameter_gt Lq_phy,
+            parameter_gt Rs_phy,
+            parameter_gt ki_default,
+            parameter_gt V_base,
+            parameter_gt I_base,
+            parameter_gt W_base)
+        {
+            parameter_gt Z_base = V_base / I_base;
+            parameter_gt L_base = Z_base / W_base;
+            parameter_gt Ld_pu_local = Ld_phy / L_base;
+            parameter_gt Lq_pu_local = Lq_phy / L_base;
+            parameter_gt Rs_pu = Rs_phy / Z_base;
+            parameter_gt ki_gain_local = ki_default / Rs_pu;
+            uint32_t divider_N = (uint32_t)(fs_fast / fs_mras);
+            if (divider_N < 1)
+                divider_N = 1;
+            parameter_gt min_id_exc_local = 0.05f;
+            this->init(fs_fast, divider_N, Ld_pu_local, Lq_pu_local, Rs_pu, ki_gain_local, min_id_exc_local);
+        }
+
+        /**
+         * @brief High-frequency execution step for the MRAS Rs Observer.
+         * @details Accumulates fast data, executes the MRAS model upon divider trigger,
+         * and smooths the output Ki target every single fast cycle.
+         * @param[in] ud Current D-axis voltage reference (PU).
+         * @param[in] id Current D-axis measured current (PU).
+         * @param[in] iq Current Q-axis measured current (PU).
+         * @param[in] we Current electrical angular velocity (PU).
+         * @return ctrl_gt    The safe, slope-limited target Ki value to inject into FOC.
+         */
+        ctrl_gt step(ctrl_gt ud, ctrl_gt id, ctrl_gt iq, ctrl_gt we)
+        {
+            this->sum_ud += ud;
+            this->sum_id += id;
+            this->sum_iq += iq;
+            this->sum_we += we;
+            if (this->divider.step())
+            {
+                if (this->flag_enable_mras &&
+                    (this->sum_id > this->min_id_exc_sum || this->sum_id < -this->min_id_exc_sum))
+                {
+                    ctrl_gt ud_avg = (this->sum_ud * this->inv_N);
+                    ctrl_gt id_avg = (this->sum_id * this->inv_N);
+                    ctrl_gt iq_avg = (this->sum_iq * this->inv_N);
+                    ctrl_gt we_avg = (this->sum_we * this->inv_N);
+                    ctrl_gt emf_term = (we_avg * (this->Lq_pu * iq_avg));
+                    ctrl_gt rs_drop = (this->rs_est * this->id_est);
+                    ctrl_gt delta_id_est = (this->Tmras_over_Ld * (ud_avg - rs_drop + emf_term));
+                    this->id_est += delta_id_est;
+                    ctrl_gt err = this->id_est - id_avg;
+                    ctrl_gt pi_input = (err * id_avg);
+                    this->rs_est = this->pi_rs.step_par(pi_input);
+                    this->ki_target = (this->rs_est * this->ki_gain);
+                }
+                else
+                {
+                    ctrl_gt id_avg = (this->sum_id * this->inv_N);
+                    this->id_est = id_avg;
+                }
+                this->sum_ud = CtlScalar(0.0);
+                this->sum_id = CtlScalar(0.0);
+                this->sum_iq = CtlScalar(0.0);
+                this->sum_we = CtlScalar(0.0);
+            }
+            this->ki_out = this->ki_limiter.step(this->ki_target);
+            return this->ki_out;
+        }
+
+        /**
+         * @brief Read the PMSM stator resistance MRAS ki output.
+         * @return Slew-limited integral gain for the current regulator.
+         */
+        ctrl_gt get_ki_out()
+        {
+            return this->ki_out;
+        }
+    };
+
+    using state = ctl_pmsm_rs_mras_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,13 +2,14 @@
 /**
  * @file ladrc1.hpp
  * @brief Implements a highly optimized, Fixed-Point friendly 1st-Order LADRC.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/continuous/ladrc1.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/continuous/ladrc1.h.
  */
 // Implementation: ctl/component/intrinsic/continuous/src/ctl_internal_ladrc1.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements a highly optimized, Fixed-Point friendly 1st-Order LADRC.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct ladrc1
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct ladrc1
     /**
      * @brief Data structure for the 1st-Order LADRC execution.
      */
-    typedef struct _tag_ladrc1_t
+    struct ctl_ladrc1_t
     {
         /**
          * @brief h * b0
@@ -71,145 +71,130 @@ template <typename CtlScalar = float> struct ladrc1
          * @brief Current controller output.
          */
         ctrl_gt out;
-    } ctl_ladrc1_t;
 
-    /**
-     * @brief Clears the internal observer states of the LADRC controller.
-     * @param[in,out] ladrc LADRC1 instance.
-     */
-    static inline void ctl_clear_ladrc1(ctl_ladrc1_t* ladrc)
-    {
-        ladrc->z1 = ((ctrl_gt)((CtlScalar)(0.0)));
-        ladrc->z2_u = ((ctrl_gt)((CtlScalar)(0.0)));
-        ladrc->u_prev = ((ctrl_gt)((CtlScalar)(0.0)));
-        ladrc->out = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears the internal observer states of the LADRC controller.
+         */
+        void clear()
+        {
+            this->z1 = CtlScalar(0.0);
+            this->z2_u = CtlScalar(0.0);
+            this->u_prev = CtlScalar(0.0);
+            this->out = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Sets the output saturation limits.
-     * @param[in,out] ladrc LADRC1 instance.
-     * @param[in] out_max Upper clamp in output units.
-     * @param[in] out_min Lower clamp in output units.
-     */
-    static inline void ctl_set_ladrc1_limit(ctl_ladrc1_t* ladrc, ctrl_gt out_max, ctrl_gt out_min)
-    {
-        ladrc->out_max = out_max;
-        ladrc->out_min = out_min;
-    }
+        /**
+         * @brief Sets the output saturation limits.
+         * @param[in] out_max_arg Upper clamp in output units.
+         * @param[in] out_min_arg Lower clamp in output units.
+         */
+        void set_limit(ctrl_gt out_max_arg, ctrl_gt out_min_arg)
+        {
+            this->out_max = out_max_arg;
+            this->out_min = out_min_arg;
+        }
 
-    /**
-     * @brief Pre-loads the observer states for bumpless transfer mode switching.
-     * @param[in,out] ladrc LADRC1 instance.
-     * @param[in] current_fbk Current feedback.
-     * @param[in] current_u Applied plant input used by the observer for this sample.
-     */
-    static inline void ctl_set_ladrc1_states(ctl_ladrc1_t* ladrc, ctrl_gt current_fbk, ctrl_gt current_u)
-    {
-        ladrc->z1 = current_fbk;
-        ladrc->u_prev = current_u;
-    }
+        /**
+         * @brief Pre-loads the observer states for bumpless transfer mode switching.
+         * @param[in] current_fbk Current feedback.
+         * @param[in] current_u Applied plant input used by the observer for this sample.
+         */
+        void set_states(ctrl_gt current_fbk, ctrl_gt current_u)
+        {
+            this->z1 = current_fbk;
+            this->u_prev = current_u;
+        }
 
-    /**
-     * @brief Executes one unsaturated step of the 1st-Order LADRC.
-     * @details Intended for composite controllers that apply a shared multi-axis
-     * limiter and then store the command actually applied to the plant.
-     * @param[in,out] ladrc Pointer to the LADRC instance.
-     * @param[in] ref The target reference value.
-     * @param[in] fbk The current actual feedback value.
-     * @return ctrl_gt The calculated output before output saturation.
-     */
-    static inline ctrl_gt ctl_step_ladrc1_raw(ctl_ladrc1_t* ladrc, ctrl_gt ref, ctrl_gt fbk)
-    {
-        ctrl_gt e = ladrc->z1 - fbk;
-        ctrl_gt z1_next = ladrc->z1 +
-                          control_math<CtlScalar>::scalar_mul((ladrc->h_b0), (ladrc->z2_u + ladrc->u_prev)) -
-                          control_math<CtlScalar>::scalar_mul((ladrc->h_beta1), (e));
-        ctrl_gt z2_u_next = ladrc->z2_u - control_math<CtlScalar>::scalar_mul((ladrc->h_beta2_b0), (e));
-        ladrc->z1 = z1_next;
-        ladrc->z2_u = z2_u_next;
-        ctrl_gt u0 = control_math<CtlScalar>::scalar_mul((ladrc->kp_b0), (ref - ladrc->z1));
-        ctrl_gt u = u0 - ladrc->z2_u;
-        ladrc->out = u;
-        return ladrc->out;
-    }
+        /**
+         * @brief Executes one unsaturated step of the 1st-Order LADRC.
+         * @details Intended for composite controllers that apply a shared multi-axis
+         * limiter and then store the command actually applied to the plant.
+         * @param[in] ref The target reference value.
+         * @param[in] fbk The current actual feedback value.
+         * @return ctrl_gt The calculated output before output saturation.
+         */
+        ctrl_gt step_raw(ctrl_gt ref, ctrl_gt fbk)
+        {
+            ctrl_gt e = this->z1 - fbk;
+            ctrl_gt z1_next = this->z1 + (this->h_b0 * (this->z2_u + this->u_prev)) - (this->h_beta1 * e);
+            ctrl_gt z2_u_next = this->z2_u - (this->h_beta2_b0 * e);
+            this->z1 = z1_next;
+            this->z2_u = z2_u_next;
+            ctrl_gt u0 = (this->kp_b0 * (ref - this->z1));
+            ctrl_gt u = u0 - this->z2_u;
+            this->out = u;
+            return this->out;
+        }
 
-    /**
-     * @brief Executes one step of the 1st-Order LADRC.
-     * @details Applies scalar output limits and stores the actual applied command
-     * for the observer's next update.
-     * @param[in,out] ladrc Pointer to the LADRC instance.
-     * @param[in] ref The target reference value.
-     * @param[in] fbk The current actual feedback value.
-     * @return ctrl_gt The saturated controller output.
-     */
-    static inline ctrl_gt ctl_step_ladrc1(ctl_ladrc1_t* ladrc, ctrl_gt ref, ctrl_gt fbk)
-    {
-        ctrl_gt out = ctl_step_ladrc1_raw(ladrc, ref, fbk);
-        ladrc->out = control_math<CtlScalar>::saturation_static_inline((out), (ladrc->out_max), (ladrc->out_min));
-        ladrc->u_prev = ladrc->out;
-        return ladrc->out;
-    }
+        /**
+         * @brief Executes one step of the 1st-Order LADRC.
+         * @details Applies scalar output limits and stores the actual applied command
+         * for the observer's next update.
+         * @param[in] ref The target reference value.
+         * @param[in] fbk The current actual feedback value.
+         * @return ctrl_gt The saturated controller output.
+         */
+        ctrl_gt step(ctrl_gt ref, ctrl_gt fbk)
+        {
+            ctrl_gt out_local = this->step_raw(ref, fbk);
+            this->out =
+                control_math<CtlScalar>::saturation_static_inline((out_local), (this->out_max), (this->out_min));
+            this->u_prev = this->out;
+            return this->out;
+        }
 
-    /**
-     * @brief Gets the estimated total disturbance in terms of input equivalent (PU).
-     * @param[in] ladrc LADRC1 instance.
-     * @return Estimated disturbance referred to the input, in p.u.
-     */
-    static inline ctrl_gt ctl_get_ladrc1_disturbance_pu(const ctl_ladrc1_t* ladrc)
-    {
-        return ladrc->z2_u;
-    }
+        /**
+         * @brief Gets the estimated total disturbance in terms of input equivalent (PU).
+         * @return Estimated disturbance referred to the input, in p.u.
+         */
+        ctrl_gt get_disturbance_pu() const
+        {
+            return this->z2_u;
+        }
 
-    /**
-     * @brief Dynamically upgrades/updates the LADRC parameters seamlessly.
-     * @details Recalculates all internal coefficients based on new bandwidths.
-     * States are preserved to guarantee bumpless parameter transition.
-     * @param[out] ladrc Pointer to the LADRC instance.
-     * @param[in] b0 Estimated system gain.
-     * @param[in] fc Controller bandwidth (Hz).
-     * @param[in] fo Observer bandwidth (Hz).
-     * @param[in] fs Controller execution frequency (Hz).
-     */
-    static inline void ctl_upgrade_ladrc1(ctl_ladrc1_t* ladrc,
-        parameter_gt b0,
-        parameter_gt fc,
-        parameter_gt fo,
-        parameter_gt fs)
-    {
-        parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
-        parameter_gt b0_safe = (b0 > 1e-9f || b0 < -1e-9f) ? b0 : 1.0f;
-        parameter_gt h = (parameter_gt)1.0f / fs_safe;
-        parameter_gt wc = ((parameter_gt)(6.283185307179586476925286766559)) * fc;
-        parameter_gt wo = ((parameter_gt)(6.283185307179586476925286766559)) * fo;
-        parameter_gt h_b0_phy = h * b0_safe;
-        parameter_gt h_beta1_phy = h * (parameter_gt)2.0f * wo;
-        parameter_gt h_beta2_b0_phy = h * (wo * wo) / b0_safe;
-        parameter_gt kp_b0_phy = wc / b0_safe;
-        ladrc->h_b0 = ((ctrl_gt)((CtlScalar)(h_b0_phy)));
-        ladrc->h_beta1 = ((ctrl_gt)((CtlScalar)(h_beta1_phy)));
-        ladrc->h_beta2_b0 = ((ctrl_gt)((CtlScalar)(h_beta2_b0_phy)));
-        ladrc->kp_b0 = ((ctrl_gt)((CtlScalar)(kp_b0_phy)));
-    }
+        /**
+         * @brief Dynamically upgrades/updates the LADRC parameters seamlessly.
+         * @details Recalculates all internal coefficients based on new bandwidths.
+         * States are preserved to guarantee bumpless parameter transition.
+         * @param[in] b0 Estimated system gain.
+         * @param[in] fc Controller bandwidth (Hz).
+         * @param[in] fo Observer bandwidth (Hz).
+         * @param[in] fs Controller execution frequency (Hz).
+         */
+        void upgrade(parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs)
+        {
+            parameter_gt fs_safe = (fs > 1e-6f) ? fs : 10000.0f;
+            parameter_gt b0_safe = (b0 > 1e-9f || b0 < -1e-9f) ? b0 : 1.0f;
+            parameter_gt h = CtlScalar(1.0f) / fs_safe;
+            parameter_gt wc = CtlScalar(6.283185307179586476925286766559) * fc;
+            parameter_gt wo = CtlScalar(6.283185307179586476925286766559) * fo;
+            parameter_gt h_b0_phy = h * b0_safe;
+            parameter_gt h_beta1_phy = h * CtlScalar(2.0f) * wo;
+            parameter_gt h_beta2_b0_phy = h * (wo * wo) / b0_safe;
+            parameter_gt kp_b0_phy = wc / b0_safe;
+            this->h_b0 = CtlScalar(h_b0_phy);
+            this->h_beta1 = CtlScalar(h_beta1_phy);
+            this->h_beta2_b0 = CtlScalar(h_beta2_b0_phy);
+            this->kp_b0 = CtlScalar(kp_b0_phy);
+        }
 
-    /**
-     * @brief Initializes the 1st-order LADRC controller.
-     * @details Sets up default limits (+/-1) and clears internal states.
-     * @param[out] ladrc Pointer to the LADRC instance.
-     * @param[in] b0 Estimated system gain.
-     * @param[in] fc Controller bandwidth (Hz).
-     * @param[in] fo Observer bandwidth (Hz).
-     * @param[in] fs Controller execution frequency (Hz).
-     */
-    static inline void ctl_init_ladrc1(ctl_ladrc1_t* ladrc,
-        parameter_gt b0,
-        parameter_gt fc,
-        parameter_gt fo,
-        parameter_gt fs)
-    {
-        ladrc->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        ladrc->out_min = (-((ctrl_gt)((CtlScalar)(1.0))));
-        ctl_upgrade_ladrc1(ladrc, b0, fc, fo, fs);
-        ctl_clear_ladrc1(ladrc);
-    }
+        /**
+         * @brief Initializes the 1st-order LADRC controller.
+         * @details Sets up default limits (+/-1) and clears internal states.
+         * @param[in] b0 Estimated system gain.
+         * @param[in] fc Controller bandwidth (Hz).
+         * @param[in] fo Observer bandwidth (Hz).
+         * @param[in] fs Controller execution frequency (Hz).
+         */
+        void init(parameter_gt b0, parameter_gt fc, parameter_gt fo, parameter_gt fs)
+        {
+            this->out_max = CtlScalar(1.0);
+            this->out_min = (-CtlScalar(1.0));
+            this->upgrade(b0, fc, fo, fs);
+            this->clear();
+        }
+    };
+
+    using state = ctl_ladrc1_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

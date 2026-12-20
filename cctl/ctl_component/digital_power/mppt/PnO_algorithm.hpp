@@ -2,7 +2,7 @@
 /**
  * @file PnO_algorithm.hpp
  * @brief Implements the Perturb and Observe (P&O) MPPT algorithm with adaptive step size.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/mppt/PnO_algorithm.h.
+ * @details C++17 control API derived from ctl/component/digital_power/mppt/PnO_algorithm.h.
  */
 // Implementation: ctl/component/digital_power/mppt/src/ctl_dp_mppt_po.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements the Perturb and Observe (P&O) MPPT algorithm with adaptive step size.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct PnO_algorithm
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t; ///< Shared type from divider.
     using ctl_low_pass_filter_t =
@@ -44,7 +44,7 @@ template <typename CtlScalar = float> struct PnO_algorithm
      *
      * Reference: https://ww2.mathworks.cn/discovery/mppt-algorithm.html
      */
-    typedef struct _tag_mppt_PnO_algo
+    struct mppt_PnO_algo_t
     {
         /**
          * @brief The calculated output voltage reference for the power converter.
@@ -114,183 +114,168 @@ template <typename CtlScalar = float> struct PnO_algorithm
          * @brief Flag to enable/disable the adaptive step size feature.
          */
         fast_gt flag_enable_adaptive_step_size;
-    } mppt_PnO_algo_t;
 
-    /**
-     * @brief Executes one step of the P&O MPPT algorithm.
-     * @details This function should be called periodically. It calculates the current power,
-     * compares it with the previous power, and adjusts the output voltage reference (`v_ref`)
-     * accordingly to track the maximum power point.
-     * @param[in,out] mppt Pointer to the MPPT algorithm instance.
-     * @param[in] current_voltage PV terminal voltage on the same base as voltage_0.
-     * @param[in] current_current PV output current on the controller current base.
-     * @return PV voltage command on the same base as the voltage feedback.
-     */
-    static inline ctrl_gt ctl_step_mppt_PnO_algo(mppt_PnO_algo_t* mppt,
-        ctrl_gt current_voltage,
-        ctrl_gt current_current)
-    {
-        mppt->current_power = discrete_filter<CtlScalar>::ctl_step_lowpass_filter(&mppt->power_filter,
-            control_math<CtlScalar>::scalar_mul((current_voltage), (current_current)));
-        if (mppt->flag_enable_mppt && divider<CtlScalar>::ctl_step_divider(&mppt->divider))
+        /**
+         * @brief Executes one step of the P&O MPPT algorithm.
+         * @details This function should be called periodically. It calculates the current power,
+         * compares it with the previous power, and adjusts the output voltage reference (`v_ref`)
+         * accordingly to track the maximum power point.
+         * @param[in] current_voltage PV terminal voltage on the same base as voltage_0.
+         * @param[in] current_current PV output current on the controller current base.
+         * @return PV voltage command on the same base as the voltage feedback.
+         */
+        ctrl_gt step(ctrl_gt current_voltage, ctrl_gt current_current)
         {
-            mppt->delta_power = mppt->current_power - mppt->last_power;
-            mppt->delta_voltage = current_voltage - mppt->last_voltage;
-            if (mppt->delta_power > (((ctrl_gt)((CtlScalar)(-0.000001)))))
+            this->current_power = this->power_filter.step_lowpass_filter((current_voltage * current_current));
+            if (this->flag_enable_mppt && this->divider.step())
             {
-                if (mppt->delta_voltage > 0)
+                this->delta_power = this->current_power - this->last_power;
+                this->delta_voltage = current_voltage - this->last_voltage;
+                if (this->delta_power > (CtlScalar(-0.000001)))
                 {
-                    mppt->v_ref += mppt->voltage_increment;
-                    mppt->mppt_record = (mppt->mppt_record << 1) + 1;
+                    if (this->delta_voltage > 0)
+                    {
+                        this->v_ref += this->voltage_increment;
+                        this->mppt_record = (this->mppt_record << 1) + 1;
+                    }
+                    else
+                    {
+                        this->v_ref -= this->voltage_increment;
+                        this->mppt_record = this->mppt_record << 1;
+                    }
                 }
                 else
                 {
-                    mppt->v_ref -= mppt->voltage_increment;
-                    mppt->mppt_record = mppt->mppt_record << 1;
+                    if (this->delta_voltage > 0)
+                    {
+                        this->v_ref -= this->voltage_increment;
+                        this->mppt_record = this->mppt_record << 1;
+                    }
+                    else
+                    {
+                        this->v_ref += this->voltage_increment;
+                        this->mppt_record = (this->mppt_record << 1) + 1;
+                    }
                 }
+                if (this->flag_enable_adaptive_step_size)
+                {
+                    if (((this->mppt_record & 0x07) == 2) || ((this->mppt_record & 0x07) == 5))
+                    {
+                        this->voltage_increment = (this->searching_step_min * this->inc_attenuation) +
+                                                  (this->voltage_increment * (CtlScalar(1.0) - this->inc_attenuation));
+                    }
+                    else if (((this->mppt_record & 0x0F) == 12))
+                    {
+                        this->v_ref += this->voltage_increment;
+                        this->voltage_increment = (this->searching_step_min * this->inc_attenuation) +
+                                                  (this->voltage_increment * (CtlScalar(1.0) - this->inc_attenuation));
+                        this->v_ref -= this->voltage_increment;
+                    }
+                    else if (((this->mppt_record & 0x0F) == 3))
+                    {
+                        this->v_ref -= this->voltage_increment;
+                        this->voltage_increment = (this->searching_step_min * this->inc_attenuation) +
+                                                  (this->voltage_increment * (CtlScalar(1.0) - this->inc_attenuation));
+                        this->v_ref += this->voltage_increment;
+                    }
+                    else if (((this->mppt_record & 0x0F) == 0x0F) || ((this->mppt_record & 0x0F) == 0x00))
+                    {
+                        this->voltage_increment = this->searching_step_max;
+                    }
+                }
+                this->v_ref = control_math<CtlScalar>::saturation_static_inline((this->v_ref),
+                    (this->max_voltage_limit),
+                    (this->min_voltage_limit));
+                this->last_power = this->current_power;
+                this->last_voltage = current_voltage;
             }
-            else
-            {
-                if (mppt->delta_voltage > 0)
-                {
-                    mppt->v_ref -= mppt->voltage_increment;
-                    mppt->mppt_record = mppt->mppt_record << 1;
-                }
-                else
-                {
-                    mppt->v_ref += mppt->voltage_increment;
-                    mppt->mppt_record = (mppt->mppt_record << 1) + 1;
-                }
-            }
-            if (mppt->flag_enable_adaptive_step_size)
-            {
-                if (((mppt->mppt_record & 0x07) == 2) || ((mppt->mppt_record & 0x07) == 5))
-                {
-                    mppt->voltage_increment =
-                        control_math<CtlScalar>::scalar_mul((mppt->searching_step_min), (mppt->inc_attenuation)) +
-                        control_math<CtlScalar>::scalar_mul((mppt->voltage_increment),
-                            (((ctrl_gt)((CtlScalar)(1.0))) - mppt->inc_attenuation));
-                }
-                else if (((mppt->mppt_record & 0x0F) == 12))
-                {
-                    mppt->v_ref += mppt->voltage_increment;
-                    mppt->voltage_increment =
-                        control_math<CtlScalar>::scalar_mul((mppt->searching_step_min), (mppt->inc_attenuation)) +
-                        control_math<CtlScalar>::scalar_mul((mppt->voltage_increment),
-                            (((ctrl_gt)((CtlScalar)(1.0))) - mppt->inc_attenuation));
-                    mppt->v_ref -= mppt->voltage_increment;
-                }
-                else if (((mppt->mppt_record & 0x0F) == 3))
-                {
-                    mppt->v_ref -= mppt->voltage_increment;
-                    mppt->voltage_increment =
-                        control_math<CtlScalar>::scalar_mul((mppt->searching_step_min), (mppt->inc_attenuation)) +
-                        control_math<CtlScalar>::scalar_mul((mppt->voltage_increment),
-                            (((ctrl_gt)((CtlScalar)(1.0))) - mppt->inc_attenuation));
-                    mppt->v_ref += mppt->voltage_increment;
-                }
-                else if (((mppt->mppt_record & 0x0F) == 0x0F) || ((mppt->mppt_record & 0x0F) == 0x00))
-                {
-                    mppt->voltage_increment = mppt->searching_step_max;
-                }
-            }
-            mppt->v_ref = control_math<CtlScalar>::saturation_static_inline((mppt->v_ref),
-                (mppt->max_voltage_limit),
-                (mppt->min_voltage_limit));
-            mppt->last_power = mppt->current_power;
-            mppt->last_voltage = current_voltage;
+            return this->v_ref;
         }
-        return mppt->v_ref;
-    }
 
-    /**
-     * @brief Clears the internal states of the MPPT algorithm.
-     * @details Resets power history, filters, and sets the step size back to maximum.
-     * @param[in,out] mppt Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_clear_mppt_PnO_algo(mppt_PnO_algo_t* mppt)
-    {
-        discrete_filter<CtlScalar>::ctl_clear_lowpass_filter(&mppt->power_filter);
-        divider<CtlScalar>::ctl_clear_divider(&mppt->divider);
-        mppt->voltage_increment = mppt->searching_step_max;
-        mppt->last_power = 0;
-        mppt->current_power = 0;
-        mppt->last_voltage = 0;
-        mppt->delta_power = 0;
-        mppt->delta_voltage = 0;
-        mppt->mppt_record = 0;
-    }
+        /**
+         * @brief Clears the internal states of the MPPT algorithm.
+         * @details Resets power history, filters, and sets the step size back to maximum.
+         */
+        void clear()
+        {
+            this->power_filter.clear_lowpass_filter();
+            this->divider.clear();
+            this->voltage_increment = this->searching_step_max;
+            this->last_power = {};
+            this->current_power = {};
+            this->last_voltage = {};
+            this->delta_power = {};
+            this->delta_voltage = {};
+            this->mppt_record = {};
+        }
 
-    /**
-     * @brief Enables the MPPT algorithm.
-     * @param[in,out] mppt Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_enable_mppt_PnO_algo(mppt_PnO_algo_t* mppt)
-    {
-        mppt->flag_enable_mppt = 1;
-    }
+        /**
+         * @brief Enables the MPPT algorithm.
+         */
+        void enable()
+        {
+            this->flag_enable_mppt = 1;
+        }
 
-    /**
-     * @brief Disables the MPPT algorithm.
-     * @param[in,out] mppt Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_disable_mppt_PnO_algo(mppt_PnO_algo_t* mppt)
-    {
-        mppt->flag_enable_mppt = 0;
-    }
+        /**
+         * @brief Disables the MPPT algorithm.
+         */
+        void disable()
+        {
+            this->flag_enable_mppt = {};
+        }
 
-    /**
-     * @brief Enables the adaptive step size feature.
-     * @param[in,out] mppt Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_enable_adaptive_step_size(mppt_PnO_algo_t* mppt)
-    {
-        mppt->flag_enable_adaptive_step_size = 1;
-    }
+        /**
+         * @brief Enables the adaptive step size feature.
+         */
+        void enable_adaptive_step_size()
+        {
+            this->flag_enable_adaptive_step_size = 1;
+        }
 
-    /**
-     * @brief Disables the adaptive step size feature, using a fixed step size.
-     * @param[in,out] mppt Pointer to the MPPT algorithm instance.
-     */
-    static inline void ctl_disable_adaptive_step_size(mppt_PnO_algo_t* mppt)
-    {
-        mppt->flag_enable_adaptive_step_size = 0;
-    }
+        /**
+         * @brief Disables the adaptive step size feature, using a fixed step size.
+         */
+        void disable_adaptive_step_size()
+        {
+            this->flag_enable_adaptive_step_size = {};
+        }
 
-    /**
-     * @brief Initializes the P&O MPPT algorithm module.
-     * @param[out] _mppt_obj Pointer to the MPPT algorithm instance.
-     * @param[in] voltage_0 Initial PV voltage reference in the measurement voltage base.
-     * @param[in] searching_range_max Upper PV reference clamp in the voltage measurement unit.
-     * @param[in] searching_range_min Lower PV reference clamp in the voltage measurement unit.
-     * @param[in] searching_step_max Largest allowed perturbation in the voltage measurement unit.
-     * @param[in] searching_step_min Smallest allowed perturbation in the voltage measurement unit.
-     * @param[in] attenuation_time Adaptation time constant in seconds.
-     * @param[in] freq_mppt The desired execution frequency of the MPPT algorithm (e.g., 50 Hz).
-     * @param[in] freq_ctrl Rate in Hz of calls to the P&O step function.
-     */
-    static inline void ctl_init_mppt_PnO_algo(mppt_PnO_algo_t* _mppt_obj,
-        parameter_gt voltage_0,
-        parameter_gt searching_range_max,
-        parameter_gt searching_range_min,
-        parameter_gt searching_step_max,
-        parameter_gt searching_step_min,
-        parameter_gt attenuation_time,
-        parameter_gt freq_mppt,
-        parameter_gt freq_ctrl)
-    {
-        discrete_filter<CtlScalar>::ctl_init_lp_filter(&_mppt_obj->power_filter, freq_ctrl, freq_mppt * 6.0f);
-        divider<CtlScalar>::ctl_init_divider(&_mppt_obj->divider, (uint32_t)(freq_ctrl / freq_mppt));
-        _mppt_obj->v_ref = voltage_0;
-        _mppt_obj->searching_step_max = searching_step_max;
-        _mppt_obj->searching_step_min = searching_step_min;
-        _mppt_obj->max_voltage_limit = searching_range_max;
-        _mppt_obj->min_voltage_limit = searching_range_min;
-        _mppt_obj->inc_attenuation =
-            discrete_filter<CtlScalar>::ctl_helper_lp_filter(freq_mppt, 1.0f / attenuation_time);
-        ctl_clear_mppt_PnO_algo(_mppt_obj);
-        ctl_disable_mppt_PnO_algo(_mppt_obj);
-        ctl_enable_adaptive_step_size(_mppt_obj);
-    }
+        /**
+         * @brief Initializes the P&O MPPT algorithm module.
+         * @param[in] voltage_0 Initial PV voltage reference in the measurement voltage base.
+         * @param[in] searching_range_max Upper PV reference clamp in the voltage measurement unit.
+         * @param[in] searching_range_min Lower PV reference clamp in the voltage measurement unit.
+         * @param[in] searching_step_max_arg Largest allowed perturbation in the voltage measurement unit.
+         * @param[in] searching_step_min_arg Smallest allowed perturbation in the voltage measurement unit.
+         * @param[in] attenuation_time Adaptation time constant in seconds.
+         * @param[in] freq_mppt The desired execution frequency of the MPPT algorithm (e.g., 50 Hz).
+         * @param[in] freq_ctrl Rate in Hz of calls to the P&O step function.
+         */
+        void init(parameter_gt voltage_0,
+            parameter_gt searching_range_max,
+            parameter_gt searching_range_min,
+            parameter_gt searching_step_max_arg,
+            parameter_gt searching_step_min_arg,
+            parameter_gt attenuation_time,
+            parameter_gt freq_mppt,
+            parameter_gt freq_ctrl)
+        {
+            this->power_filter.init_lp_filter(freq_ctrl, freq_mppt * 6.0f);
+            this->divider.init((uint32_t)(freq_ctrl / freq_mppt));
+            this->v_ref = voltage_0;
+            this->searching_step_max = searching_step_max_arg;
+            this->searching_step_min = searching_step_min_arg;
+            this->max_voltage_limit = searching_range_max;
+            this->min_voltage_limit = searching_range_min;
+            this->inc_attenuation =
+                discrete_filter<CtlScalar>::ctl_helper_lp_filter(freq_mppt, 1.0f / attenuation_time);
+            this->clear();
+            this->disable();
+            this->enable_adaptive_step_size();
+        }
+    };
+
+    using state = mppt_PnO_algo_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

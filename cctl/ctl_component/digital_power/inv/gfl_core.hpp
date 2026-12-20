@@ -2,7 +2,7 @@
 /**
  * @file gfl_core.hpp
  * @brief Grid-following three-phase inverter current loop and angle selection.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/gfl_core.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/gfl_core.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_gfl_core.c
 #pragma once
@@ -16,6 +16,7 @@
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/lead_lag.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/signal_generator.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -23,12 +24,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Grid-following three-phase inverter current loop and angle selection.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct gfl_core
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                               ///< Selected control and coefficient type.
     using adc_ift = typename interface_base<CtlScalar>::adc_ift; ///< Shared type from interface_base.
     using ctl_filter_IIR1_t =
@@ -47,10 +47,12 @@ template <typename CtlScalar = float> struct gfl_core
     using tri_adc_ift = typename interface_base<CtlScalar>::tri_adc_ift;   ///< Shared type from interface_base.
     using vector2_gt = typename control_math<CtlScalar>::vector2_gt;       ///< Shared type from control_math.
 
+    struct gfl_inv_ctrl_init_t;
+
     /**
      * @brief Main data structure for the three-phase inverter controller.
      */
-    typedef struct _tag_gfl_inv_ctrl_type
+    struct gfl_inv_ctrl_t
     {
         /**
          * @brief Main ISR tick counter.
@@ -224,49 +226,438 @@ template <typename CtlScalar = float> struct gfl_core
          * @brief Enables the external phasor input.
          */
         fast_gt flag_enable_external_phasor;
-    } gfl_inv_ctrl_t;
 
-    /**
-     * @brief Reset sampling filters, d-q PID, damping, lead and feedforward state while preserving the PLL.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_clear_gfl_inv(gfl_inv_ctrl_t* inv)
-    {
-        int i = 0;
-        for (i = 0; i < 3; ++i)
+        /**
+         * @brief Reset sampling filters, d-q PID, damping, lead and feedforward state while preserving the PLL.
+         */
+        void clear()
         {
-            discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&inv->filter_iabc[i]);
-            discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&inv->filter_uabc[i]);
+            int i = 0;
+            for (i = 0; i < 3; ++i)
+            {
+                this->filter_iabc[i].clear_filter_iir1();
+                this->filter_uabc[i].clear_filter_iir1();
+            }
+            this->filter_idc.clear_filter_iir1();
+            this->filter_udc.clear_filter_iir1();
+            this->pid_idq[control_math<CtlScalar>::phase_d].clear();
+            this->pid_idq[control_math<CtlScalar>::phase_q].clear();
+            this->filter_damping[control_math<CtlScalar>::phase_d].clear();
+            this->filter_damping[control_math<CtlScalar>::phase_q].clear();
+            this->vdq_last = {};
+            this->lead_compensator[control_math<CtlScalar>::phase_d].clear_lead();
+            this->lead_compensator[control_math<CtlScalar>::phase_q].clear_lead();
+            this->rg.current = {};
+            this->vdq_ff_external = {};
+            this->vab0_ff_external = {};
         }
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&inv->filter_idc);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&inv->filter_udc);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&inv->pid_idq[control_math<CtlScalar>::phase_d]);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&inv->pid_idq[control_math<CtlScalar>::phase_q]);
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&inv->filter_damping[control_math<CtlScalar>::phase_d]);
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&inv->filter_damping[control_math<CtlScalar>::phase_q]);
-        control_math<CtlScalar>::ctl_vector2_clear(&inv->vdq_last);
-        lead_lag<CtlScalar>::ctl_clear_lead(&inv->lead_compensator[control_math<CtlScalar>::phase_d]);
-        lead_lag<CtlScalar>::ctl_clear_lead(&inv->lead_compensator[control_math<CtlScalar>::phase_q]);
-        inv->rg.current = 0;
-        control_math<CtlScalar>::ctl_vector2_clear(&inv->vdq_ff_external);
-        control_math<CtlScalar>::ctl_vector3_clear(&inv->vab0_ff_external);
-    }
 
-    /**
-     * @brief Reset current control and the PLL, then inhibit the inverter output.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_clear_gfl_inv_with_PLL(gfl_inv_ctrl_t* inv)
-    {
-        ctl_clear_gfl_inv(inv);
-        pll_srf<CtlScalar>::ctl_clear_pll_3ph(&inv->pll);
-        inv->flag_enable_system = 0;
-    }
+        /**
+         * @brief Reset current control and the PLL, then inhibit the inverter output.
+         */
+        void clear_with_PLL()
+        {
+            this->clear();
+            this->pll.clear_pll_3ph();
+            this->flag_enable_system = {};
+        }
+
+        /**
+         * @brief Update samples and the enabled PLL once per control tick, then produce the bridge voltage request.
+         * @details Run at fs after refreshing all ADC ports. Frame precedence is free-running ramp, external phasor,
+         * then PLL. With output disabled the stationary voltage command is zero. The PWM stage consumes vab0_out in p.u.
+         */
+        void step()
+        {
+            assert(this->adc_idc && this->adc_udc);
+            assert(this->adc_iabc);
+            assert(this->adc_vabc);
+            this->isr_tick += 1;
+            this->filter_udc.step_filter_iir1(this->adc_udc->value);
+            this->filter_idc.step_filter_iir1(this->adc_idc->value);
+            this->iabc.dat[control_math<CtlScalar>::phase_A] =
+                this->filter_iabc[control_math<CtlScalar>::phase_A].step_filter_iir1(
+                    this->adc_iabc->value.dat[control_math<CtlScalar>::phase_A]);
+            this->iabc.dat[control_math<CtlScalar>::phase_B] =
+                this->filter_iabc[control_math<CtlScalar>::phase_B].step_filter_iir1(
+                    this->adc_iabc->value.dat[control_math<CtlScalar>::phase_B]);
+            this->iabc.dat[control_math<CtlScalar>::phase_C] =
+                this->filter_iabc[control_math<CtlScalar>::phase_C].step_filter_iir1(
+                    this->adc_iabc->value.dat[control_math<CtlScalar>::phase_C]);
+            control_math<CtlScalar>::ctl_ct_clarke(&this->iabc, &this->iab0);
+            this->vabc.dat[control_math<CtlScalar>::phase_A] =
+                this->filter_uabc[control_math<CtlScalar>::phase_A].step_filter_iir1(
+                    this->adc_vabc->value.dat[control_math<CtlScalar>::phase_A]);
+            this->vabc.dat[control_math<CtlScalar>::phase_B] =
+                this->filter_uabc[control_math<CtlScalar>::phase_B].step_filter_iir1(
+                    this->adc_vabc->value.dat[control_math<CtlScalar>::phase_B]);
+            this->vabc.dat[control_math<CtlScalar>::phase_C] =
+                this->filter_uabc[control_math<CtlScalar>::phase_C].step_filter_iir1(
+                    this->adc_vabc->value.dat[control_math<CtlScalar>::phase_C]);
+            control_math<CtlScalar>::ctl_ct_clarke(&this->vabc, &this->vab0);
+            if (this->flag_enable_pll)
+            {
+                this->pll.step_pll_3ph(this->vab0.dat[control_math<CtlScalar>::phase_alpha],
+                    this->vab0.dat[control_math<CtlScalar>::phase_beta]);
+            }
+            if (this->flag_enable_system)
+            {
+                if (this->flag_enable_offgrid)
+                {
+                    this->angle = this->rg.step();
+                    control_math<CtlScalar>::ctl_set_phasor_via_angle(this->angle, &this->phasor);
+                }
+                else if (this->flag_enable_external_phasor)
+                {
+                    assert(this->phasor_ext);
+                    this->phasor = *this->phasor_ext;
+                }
+                else
+                {
+                    this->angle = this->pll.theta;
+                    this->phasor = this->pll.phasor;
+                }
+                this->idq = this->iab0.template head<2>().rotated(this->phasor.phasor().conj());
+                this->vdq = this->vab0.template head<2>().rotated(this->phasor.phasor().conj());
+                if (this->flag_enable_current_ctrl)
+                {
+                    this->vdq_out.dat[control_math<CtlScalar>::phase_d] =
+                        this->pid_idq[control_math<CtlScalar>::phase_d].step_ser(
+                            this->idq_set.dat[control_math<CtlScalar>::phase_d] -
+                            this->idq.dat[control_math<CtlScalar>::phase_d]);
+                    this->vdq_out.dat[control_math<CtlScalar>::phase_q] =
+                        this->pid_idq[control_math<CtlScalar>::phase_q].step_ser(
+                            this->idq_set.dat[control_math<CtlScalar>::phase_q] -
+                            this->idq.dat[control_math<CtlScalar>::phase_q]);
+                    if (this->flag_enable_decouple)
+                    {
+                        this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] =
+                            (this->coef_ff_decouple * this->idq.dat[control_math<CtlScalar>::phase_q]);
+                        this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] =
+                            -(this->coef_ff_decouple * this->idq.dat[control_math<CtlScalar>::phase_d]);
+                    }
+                    else
+                    {
+                        this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] = {};
+                        this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] = {};
+                    }
+                    if (this->flag_enable_active_damping)
+                    {
+                        ctrl_gt diff_d = this->vdq.dat[control_math<CtlScalar>::phase_d] -
+                                         this->vdq_last.dat[control_math<CtlScalar>::phase_d];
+                        ctrl_gt diff_q = this->vdq.dat[control_math<CtlScalar>::phase_q] -
+                                         this->vdq_last.dat[control_math<CtlScalar>::phase_q];
+                        this->vdq_ff_damping.dat[control_math<CtlScalar>::phase_d] =
+                            this->filter_damping[control_math<CtlScalar>::phase_d].step(this->coef_ff_damping * diff_d);
+                        this->vdq_ff_damping.dat[control_math<CtlScalar>::phase_q] =
+                            this->filter_damping[control_math<CtlScalar>::phase_q].step(this->coef_ff_damping * diff_q);
+                        this->vdq_last = this->vdq;
+                    }
+                    else
+                    {
+                        this->vdq_ff_damping.dat[control_math<CtlScalar>::phase_d] = {};
+                        this->vdq_ff_damping.dat[control_math<CtlScalar>::phase_q] = {};
+                    }
+                    this->vdq_out.dat[control_math<CtlScalar>::phase_d] +=
+                        this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] +
+                        this->vdq_ff_damping.dat[control_math<CtlScalar>::phase_d];
+                    this->vdq_out.dat[control_math<CtlScalar>::phase_q] +=
+                        this->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] +
+                        this->vdq_ff_damping.dat[control_math<CtlScalar>::phase_q];
+                }
+                if (this->flag_enable_lead_compensator)
+                {
+                    this->vdq_out_comp.dat[control_math<CtlScalar>::phase_d] =
+                        this->lead_compensator[control_math<CtlScalar>::phase_d].step_lead(
+                            this->vdq_out.dat[control_math<CtlScalar>::phase_d]);
+                    this->vdq_out_comp.dat[control_math<CtlScalar>::phase_q] =
+                        this->lead_compensator[control_math<CtlScalar>::phase_q].step_lead(
+                            this->vdq_out.dat[control_math<CtlScalar>::phase_q]);
+                }
+                else
+                {
+                    this->vdq_out_comp = this->vdq_out;
+                }
+                this->vab_pos = this->vdq_out_comp.rotated(this->phasor.phasor());
+                this->vab0_out.dat[control_math<CtlScalar>::phase_alpha] =
+                    this->vab_pos.dat[control_math<CtlScalar>::phase_alpha] +
+                    this->vab0_ff_external.dat[control_math<CtlScalar>::phase_alpha];
+                this->vab0_out.dat[control_math<CtlScalar>::phase_beta] =
+                    this->vab_pos.dat[control_math<CtlScalar>::phase_beta] +
+                    this->vab0_ff_external.dat[control_math<CtlScalar>::phase_beta];
+                this->vab0_out.dat[control_math<CtlScalar>::phase_0] =
+                    this->vab0_ff_external.dat[control_math<CtlScalar>::phase_0];
+            }
+            else
+            {
+                this->vab0_out.dat[control_math<CtlScalar>::phase_alpha] = {};
+                this->vab0_out.dat[control_math<CtlScalar>::phase_beta] = {};
+                this->vab0_out.dat[control_math<CtlScalar>::phase_0] = {};
+            }
+        }
+
+        /**
+         * @brief Select a free-running voltage command. The mode change disables output, PLL and compensation.
+         */
+        void set_openloop_mode()
+        {
+            this->flag_enable_system = {};
+            this->flag_enable_pll = {};
+            this->flag_enable_offgrid = 1;
+            this->flag_enable_current_ctrl = {};
+            this->flag_enable_decouple = {};
+            this->flag_enable_active_damping = {};
+            this->flag_enable_lead_compensator = {};
+        }
+
+        /**
+         * @brief Write the rotating-frame voltage command used in open-loop mode.
+         * @param[in] vd d-axis voltage command in p.u.
+         * @param[in] vq q-axis voltage command in p.u.
+         */
+        void set_voltage_openloop(ctrl_gt vd, ctrl_gt vq)
+        {
+            this->vdq_out.dat[control_math<CtlScalar>::phase_d] = vd;
+            this->vdq_out.dat[control_math<CtlScalar>::phase_q] = vq;
+        }
+
+        /**
+         * @brief Select closed-loop current control. The mode change disables output, PLL and compensation.
+         */
+        void set_current_mode()
+        {
+            this->flag_enable_system = {};
+            this->flag_enable_pll = {};
+            this->flag_enable_offgrid = 1;
+            this->flag_enable_current_ctrl = 1;
+            this->flag_enable_decouple = {};
+            this->flag_enable_active_damping = {};
+            this->flag_enable_lead_compensator = {};
+        }
+
+        /**
+         * @brief Set the positive-sequence current target for the next enabled current tick.
+         * @param[in] id d-axis current command in p.u.
+         * @param[in] iq q-axis current command in p.u.
+         */
+        void set_current(ctrl_gt id, ctrl_gt iq)
+        {
+            this->idq_set.dat[control_math<CtlScalar>::phase_d] = id;
+            this->idq_set.dat[control_math<CtlScalar>::phase_q] = iq;
+        }
+
+        /**
+         * @brief Compute active power from the most recent rotating-frame samples.
+         * @return Active power Vd Id + Vq Iq in p.u.
+         */
+        ctrl_gt get_Pout()
+        {
+            return (
+                (this->vdq.dat[control_math<CtlScalar>::phase_d] * this->idq.dat[control_math<CtlScalar>::phase_d]) +
+                (this->vdq.dat[control_math<CtlScalar>::phase_q] * this->idq.dat[control_math<CtlScalar>::phase_q]));
+        }
+
+        /**
+         * @brief Compute reactive power with the positive direction defined by Vq Id minus Vd Iq.
+         * @return Reactive power Vq Id - Vd Iq in p.u.
+         */
+        ctrl_gt get_Qout()
+        {
+            return (
+                (this->vdq.dat[control_math<CtlScalar>::phase_q] * this->idq.dat[control_math<CtlScalar>::phase_d]) -
+                (this->vdq.dat[control_math<CtlScalar>::phase_d] * this->idq.dat[control_math<CtlScalar>::phase_q]));
+        }
+
+        /**
+         * @brief Select the internal ramp generator on the next enabled tick.
+         */
+        void set_freerun()
+        {
+            this->flag_enable_offgrid = 1;
+        }
+
+        /**
+         * @brief Leave free-running mode. The external phasor takes priority over the PLL when selected.
+         */
+        void set_grid_connect()
+        {
+            this->flag_enable_offgrid = {};
+        }
+
+        /**
+         * @brief Add the configured inductive cross-coupling compensation during current control.
+         */
+        void enable_decouple()
+        {
+            this->flag_enable_decouple = 1;
+        }
+
+        /**
+         * @brief Enable the capacitor-voltage damping path after configuring the LC filter.
+         */
+        void enable_active_damp()
+        {
+            this->flag_enable_active_damping = 1;
+        }
+
+        /**
+         * @brief Enable phase lead on the d-q voltage command before inverse Park transformation.
+         */
+        void enable_lead_compensator()
+        {
+            this->flag_enable_lead_compensator = 1;
+        }
+
+        /**
+         * @brief Read the most recent PLL q-axis voltage error.
+         * @return Most recent q-axis voltage error in p.u.
+         */
+        ctrl_gt get_gfl_pll_error()
+        {
+            return this->pll.e_error;
+        }
+
+        /**
+         * @brief Update the selected PLL on subsequent samples even while bridge output is disabled.
+         */
+        void enable_pll()
+        {
+            this->flag_enable_pll = 1;
+        }
+
+        /**
+         * @brief Freeze the PLL state without changing the angle-source selection.
+         */
+        void disable_pll()
+        {
+            this->flag_enable_pll = {};
+        }
+
+        /**
+         * @brief Read the selected angle-source mode. This flag does not measure a breaker or PLL lock.
+         * @return 0 in free-running mode and 1 otherwise.
+         */
+        fast_gt is_gfl_grid_connected()
+        {
+            if (this->flag_enable_offgrid)
+                return 0;
+            else
+                return 1;
+        }
+
+        /**
+         * @brief Enable bridge voltage calculation after mode selection and feedback attachment.
+         */
+        void enable()
+        {
+            this->flag_enable_system = 1;
+        }
+
+        /**
+         * @brief Inhibit the bridge voltage request on the next tick. Sampling and PLL updates remain available.
+         */
+        void disable()
+        {
+            this->flag_enable_system = {};
+        }
+
+        /**
+         * @brief Read the latest integrated PLL angle regardless of the active frame source.
+         * @return Electrical angle in turns, 1.0 == 2*pi rad.
+         */
+        ctrl_gt get_pll_theta()
+        {
+            return this->pll.theta;
+        }
+
+        /**
+         * @brief Copy the phasor used by the PLL for the most recent voltage transformation.
+         * @param[out] phasor_arg Unit phasor containing sine and cosine of the electrical angle.
+         */
+        void get_pll_phasor(vector2_gt* phasor_arg)
+        {
+            *phasor_arg = this->pll.phasor;
+        }
+
+        /**
+         * @brief Initialize filters, d-q gains, phase lead and the selected PLL from the prepared parameters.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void update_coeff(gfl_inv_ctrl_init_t* init)
+        {
+            int i = 0;
+            for (i = 0; i < 3; ++i)
+            {
+                this->filter_iabc[i].init_filter_iir1_lpf(init->fs, init->current_adc_fc);
+                this->filter_uabc[i].init_filter_iir1_lpf(init->fs, init->voltage_adc_fc);
+            }
+            parameter_gt kp_dq = init->grid_filter_L * CtlScalar(6.283185307179586476925286766559) *
+                                 init->current_loop_bw * init->i_base / init->v_base;
+            parameter_gt ki_dq = kp_dq * CtlScalar(6.283185307179586476925286766559) * init->current_loop_zero;
+            this->pid_idq[control_math<CtlScalar>::phase_d].init(kp_dq, ki_dq, 0, init->fs);
+            this->pid_idq[control_math<CtlScalar>::phase_q].init(kp_dq, ki_dq, 0, init->fs);
+            this->lead_compensator[control_math<CtlScalar>::phase_d].init_lead_form3(init->current_phase_lag,
+                init->current_loop_bw,
+                init->fs);
+            this->lead_compensator[control_math<CtlScalar>::phase_q].init_lead_form3(init->current_phase_lag,
+                init->current_loop_bw,
+                init->fs);
+            this->pll.init_auto_tune(init->freq_base, init->fs, init->v_grid, init->pll_bw, 0.707f);
+            this->rg.init_via_freq(init->fs, init->freq_base, 1, 0);
+            if (init->grid_filter_C < 1e-9f)
+            {
+                this->flag_enable_active_damping = {};
+                this->coef_ff_damping = {};
+            }
+            else
+            {
+                this->coef_ff_damping = ((ctrl_gt)(CtlScalar(
+                    (parameter_gt)(init->active_damping_resister * init->grid_filter_C * init->fs))));
+                this->filter_damping[control_math<CtlScalar>::phase_d].init_bpf(init->fs,
+                    init->active_damping_center_freq,
+                    init->active_damping_filter_q);
+                this->filter_damping[control_math<CtlScalar>::phase_q].init_bpf(init->fs,
+                    init->active_damping_center_freq,
+                    init->active_damping_filter_q);
+            }
+            this->coef_ff_decouple =
+                ((ctrl_gt)(CtlScalar((parameter_gt)(CtlScalar(6.283185307179586476925286766559) * init->grid_filter_L *
+                                                    init->freq_base * init->i_base / init->v_base))));
+        }
+
+        /**
+         * @brief Configure and reset the inverter before selecting a mode and attaching measurement ports.
+         * @details Start with zero-initialized storage. Select the mode first, then the angle source and optional
+         * compensation, then enable the controller.
+         * @param[in] init Design settings with positive control rate fs in Hz.
+         */
+        void init(gfl_inv_ctrl_init_t* init)
+        {
+            this->update_coeff(init);
+            this->clear_with_PLL();
+        }
+
+        /**
+         * @brief Bind the four measurement ports. Refresh all of them before each control tick.
+         * @details The caller owns the port storage and keeps it valid for the lifetime of the attachment.
+         * @param[in] adc_idc_arg Live DC-link current port in p.u.
+         * @param[in] adc_udc_arg Live DC-link voltage port in p.u.
+         * @param[in] adc_iabc_arg Live phase-current port in p.u. according to GFL_CURRENT_SAMPLE_PHASE_MODE.
+         * @param[in] adc_vabc_arg Live phase or line-voltage port in p.u. according to GFL_VOLTAGE_SAMPLE_PHASE_MODE.
+         */
+        void attach(adc_ift* adc_idc_arg, adc_ift* adc_udc_arg, tri_adc_ift* adc_iabc_arg, tri_adc_ift* adc_vabc_arg)
+        {
+            this->adc_idc = adc_idc_arg;
+            this->adc_udc = adc_udc_arg;
+            this->adc_iabc = adc_iabc_arg;
+            this->adc_vabc = adc_vabc_arg;
+        }
+    };
 
     /**
      * @brief Plant bases, acquisition settings and GFL loop design.
      */
-    typedef struct _tag_gfl_inv_ctrl_init
+    struct gfl_inv_ctrl_init_t
     {
         /**
          * @brief Positive control execution rate in Hz.
@@ -336,498 +727,51 @@ template <typename CtlScalar = float> struct gfl_core
          * @brief PLL design bandwidth in Hz.
          */
         parameter_gt pll_bw;
-    } gfl_inv_ctrl_init_t;
 
-    /**
-     * @brief Update samples and the enabled PLL once per control tick, then produce the bridge voltage request.
-     * @details Run at fs after refreshing all ADC ports. Frame precedence is free-running ramp, external phasor,
-     * then PLL. With output disabled the stationary voltage command is zero. The PWM stage consumes vab0_out in p.u.
-     * @param[in,out] gfl GFL core with current measurements and electrical phase state.
-     */
-    static inline void ctl_step_gfl_inv_ctrl(gfl_inv_ctrl_t* gfl)
-    {
-        assert(gfl);
-        assert(gfl->adc_idc && gfl->adc_udc);
-        assert(gfl->adc_iabc);
-        assert(gfl->adc_vabc);
-        gfl->isr_tick += 1;
-        discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_udc, gfl->adc_udc->value);
-        discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_idc, gfl->adc_idc->value);
-        gfl->iabc.dat[control_math<CtlScalar>::phase_A] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_iabc[control_math<CtlScalar>::phase_A],
-                gfl->adc_iabc->value.dat[control_math<CtlScalar>::phase_A]);
-        gfl->iabc.dat[control_math<CtlScalar>::phase_B] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_iabc[control_math<CtlScalar>::phase_B],
-                gfl->adc_iabc->value.dat[control_math<CtlScalar>::phase_B]);
-        gfl->iabc.dat[control_math<CtlScalar>::phase_C] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_iabc[control_math<CtlScalar>::phase_C],
-                gfl->adc_iabc->value.dat[control_math<CtlScalar>::phase_C]);
-        control_math<CtlScalar>::ctl_ct_clarke(&gfl->iabc, &gfl->iab0);
-        gfl->vabc.dat[control_math<CtlScalar>::phase_A] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_uabc[control_math<CtlScalar>::phase_A],
-                gfl->adc_vabc->value.dat[control_math<CtlScalar>::phase_A]);
-        gfl->vabc.dat[control_math<CtlScalar>::phase_B] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_uabc[control_math<CtlScalar>::phase_B],
-                gfl->adc_vabc->value.dat[control_math<CtlScalar>::phase_B]);
-        gfl->vabc.dat[control_math<CtlScalar>::phase_C] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&gfl->filter_uabc[control_math<CtlScalar>::phase_C],
-                gfl->adc_vabc->value.dat[control_math<CtlScalar>::phase_C]);
-        control_math<CtlScalar>::ctl_ct_clarke(&gfl->vabc, &gfl->vab0);
-        if (gfl->flag_enable_pll)
+        /**
+         * @brief Derive sampling filters, current bandwidth, phase lead, damping and PLL settings from the plant.
+         */
+        void auto_tuning_gfl_inv()
         {
-            pll_srf<CtlScalar>::ctl_step_pll_3ph(&gfl->pll,
-                gfl->vab0.dat[control_math<CtlScalar>::phase_alpha],
-                gfl->vab0.dat[control_math<CtlScalar>::phase_beta]);
-        }
-        if (gfl->flag_enable_system)
-        {
-            if (gfl->flag_enable_offgrid)
+            parameter_gt T_res;
+            parameter_gt LC_res_Hz;
+            parameter_gt freq1;
+            parameter_gt freq2;
+            parameter_gt control_delay;
+            parameter_gt filter_delay;
+            assert(this->grid_filter_L > 1e-9f);
+            this->current_adc_fc = this->fs / 3;
+            this->voltage_adc_fc = this->fs / 3;
+            if (this->grid_filter_C < 1e-9f)
             {
-                gfl->angle = signal_generator<CtlScalar>::ctl_step_ramp_generator(&gfl->rg);
-                control_math<CtlScalar>::ctl_set_phasor_via_angle(gfl->angle, &gfl->phasor);
-            }
-            else if (gfl->flag_enable_external_phasor)
-            {
-                assert(gfl->phasor_ext);
-                control_math<CtlScalar>::ctl_vector2_copy(&gfl->phasor, gfl->phasor_ext);
+                this->current_loop_bw = this->fs / 10;
+                this->active_damping_resister = {};
             }
             else
             {
-                gfl->angle = gfl->pll.theta;
-                control_math<CtlScalar>::ctl_vector2_copy(&gfl->phasor, &gfl->pll.phasor);
+                T_res = CtlScalar(6.283185307179586476925286766559) *
+                        CtlScalar(std::sqrt(CtlScalar(this->grid_filter_L * this->grid_filter_C)));
+                LC_res_Hz = 1.0f / T_res;
+                freq1 = LC_res_Hz / 3;
+                freq2 = this->fs / 10;
+                this->current_loop_bw = std::fmin(freq1, freq2) / 2;
+                parameter_gt k_damping_filter = 0.2f;
+                this->active_damping_resister =
+                    k_damping_filter * CtlScalar(std::sqrt(CtlScalar(this->grid_filter_L / this->grid_filter_C)));
+                this->active_damping_center_freq = LC_res_Hz;
+                this->active_damping_filter_q = 1.0f;
             }
-            control_math<CtlScalar>::ctl_ct_park2((ctl_vector2_t*)&gfl->iab0, &gfl->phasor, &gfl->idq);
-            control_math<CtlScalar>::ctl_ct_park2((ctl_vector2_t*)&gfl->vab0, &gfl->phasor, &gfl->vdq);
-            if (gfl->flag_enable_current_ctrl)
-            {
-                gfl->vdq_out.dat[control_math<CtlScalar>::phase_d] =
-                    continuous_pid<CtlScalar>::ctl_step_pid_ser(&gfl->pid_idq[control_math<CtlScalar>::phase_d],
-                        gfl->idq_set.dat[control_math<CtlScalar>::phase_d] -
-                            gfl->idq.dat[control_math<CtlScalar>::phase_d]);
-                gfl->vdq_out.dat[control_math<CtlScalar>::phase_q] =
-                    continuous_pid<CtlScalar>::ctl_step_pid_ser(&gfl->pid_idq[control_math<CtlScalar>::phase_q],
-                        gfl->idq_set.dat[control_math<CtlScalar>::phase_q] -
-                            gfl->idq.dat[control_math<CtlScalar>::phase_q]);
-                if (gfl->flag_enable_decouple)
-                {
-                    gfl->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] =
-                        control_math<CtlScalar>::scalar_mul((gfl->coef_ff_decouple),
-                            (gfl->idq.dat[control_math<CtlScalar>::phase_q]));
-                    gfl->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] =
-                        -control_math<CtlScalar>::scalar_mul((gfl->coef_ff_decouple),
-                            (gfl->idq.dat[control_math<CtlScalar>::phase_d]));
-                }
-                else
-                {
-                    gfl->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] = 0;
-                    gfl->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] = 0;
-                }
-                if (gfl->flag_enable_active_damping)
-                {
-                    ctrl_gt diff_d = gfl->vdq.dat[control_math<CtlScalar>::phase_d] -
-                                     gfl->vdq_last.dat[control_math<CtlScalar>::phase_d];
-                    ctrl_gt diff_q = gfl->vdq.dat[control_math<CtlScalar>::phase_q] -
-                                     gfl->vdq_last.dat[control_math<CtlScalar>::phase_q];
-                    gfl->vdq_ff_damping.dat[control_math<CtlScalar>::phase_d] =
-                        biquad_filter<CtlScalar>::ctl_step_biquad_filter(
-                            &gfl->filter_damping[control_math<CtlScalar>::phase_d],
-                            gfl->coef_ff_damping * diff_d);
-                    gfl->vdq_ff_damping.dat[control_math<CtlScalar>::phase_q] =
-                        biquad_filter<CtlScalar>::ctl_step_biquad_filter(
-                            &gfl->filter_damping[control_math<CtlScalar>::phase_q],
-                            gfl->coef_ff_damping * diff_q);
-                    control_math<CtlScalar>::ctl_vector2_copy(&gfl->vdq_last, &gfl->vdq);
-                }
-                else
-                {
-                    gfl->vdq_ff_damping.dat[control_math<CtlScalar>::phase_d] = 0;
-                    gfl->vdq_ff_damping.dat[control_math<CtlScalar>::phase_q] = 0;
-                }
-                gfl->vdq_out.dat[control_math<CtlScalar>::phase_d] +=
-                    gfl->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_d] +
-                    gfl->vdq_ff_damping.dat[control_math<CtlScalar>::phase_d];
-                gfl->vdq_out.dat[control_math<CtlScalar>::phase_q] +=
-                    gfl->vdq_ff_decouple.dat[control_math<CtlScalar>::phase_q] +
-                    gfl->vdq_ff_damping.dat[control_math<CtlScalar>::phase_q];
-            }
-            if (gfl->flag_enable_lead_compensator)
-            {
-                gfl->vdq_out_comp.dat[control_math<CtlScalar>::phase_d] =
-                    lead_lag<CtlScalar>::ctl_step_lead(&gfl->lead_compensator[control_math<CtlScalar>::phase_d],
-                        gfl->vdq_out.dat[control_math<CtlScalar>::phase_d]);
-                gfl->vdq_out_comp.dat[control_math<CtlScalar>::phase_q] =
-                    lead_lag<CtlScalar>::ctl_step_lead(&gfl->lead_compensator[control_math<CtlScalar>::phase_q],
-                        gfl->vdq_out.dat[control_math<CtlScalar>::phase_q]);
-            }
-            else
-            {
-                control_math<CtlScalar>::ctl_vector2_copy(&gfl->vdq_out_comp, &gfl->vdq_out);
-            }
-            control_math<CtlScalar>::ctl_ct_ipark2(&gfl->vdq_out_comp, &gfl->phasor, &gfl->vab_pos);
-            gfl->vab0_out.dat[control_math<CtlScalar>::phase_alpha] =
-                gfl->vab_pos.dat[control_math<CtlScalar>::phase_alpha] +
-                gfl->vab0_ff_external.dat[control_math<CtlScalar>::phase_alpha];
-            gfl->vab0_out.dat[control_math<CtlScalar>::phase_beta] =
-                gfl->vab_pos.dat[control_math<CtlScalar>::phase_beta] +
-                gfl->vab0_ff_external.dat[control_math<CtlScalar>::phase_beta];
-            gfl->vab0_out.dat[control_math<CtlScalar>::phase_0] =
-                gfl->vab0_ff_external.dat[control_math<CtlScalar>::phase_0];
+            this->current_loop_zero = this->current_loop_bw / 10;
+            control_delay = CtlScalar(6.283185307179586476925286766559) * this->current_loop_bw * 1.5f / this->fs;
+            ctl_filter_IIR1_t temp_filter;
+            temp_filter.init_filter_iir1_lpf(this->fs, this->current_adc_fc);
+            filter_delay = temp_filter.get_filter_iir1_phase_lag(this->fs, this->current_loop_bw);
+            this->current_phase_lag = control_delay + filter_delay;
+            this->pll_bw = this->freq_base / 3;
+            this->k_pll_sogi = 1.414f;
         }
-        else
-        {
-            gfl->vab0_out.dat[control_math<CtlScalar>::phase_alpha] = 0;
-            gfl->vab0_out.dat[control_math<CtlScalar>::phase_beta] = 0;
-            gfl->vab0_out.dat[control_math<CtlScalar>::phase_0] = 0;
-        }
-    }
+    };
 
-    /**
-     * @brief Select a free-running voltage command. The mode change disables output, PLL and compensation.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_set_gfl_inv_openloop_mode(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_system = 0;
-        inv->flag_enable_pll = 0;
-        inv->flag_enable_offgrid = 1;
-        inv->flag_enable_current_ctrl = 0;
-        inv->flag_enable_decouple = 0;
-        inv->flag_enable_active_damping = 0;
-        inv->flag_enable_lead_compensator = 0;
-    }
-
-    /**
-     * @brief Write the rotating-frame voltage command used in open-loop mode.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @param[in] vd d-axis voltage command in p.u.
-     * @param[in] vq q-axis voltage command in p.u.
-     */
-    static inline void ctl_set_gfl_inv_voltage_openloop(gfl_inv_ctrl_t* inv, ctrl_gt vd, ctrl_gt vq)
-    {
-        inv->vdq_out.dat[control_math<CtlScalar>::phase_d] = vd;
-        inv->vdq_out.dat[control_math<CtlScalar>::phase_q] = vq;
-    }
-
-    /**
-     * @brief Select closed-loop current control. The mode change disables output, PLL and compensation.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_set_gfl_inv_current_mode(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_system = 0;
-        inv->flag_enable_pll = 0;
-        inv->flag_enable_offgrid = 1;
-        inv->flag_enable_current_ctrl = 1;
-        inv->flag_enable_decouple = 0;
-        inv->flag_enable_active_damping = 0;
-        inv->flag_enable_lead_compensator = 0;
-    }
-
-    /**
-     * @brief Set the positive-sequence current target for the next enabled current tick.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @param[in] id d-axis current command in p.u.
-     * @param[in] iq q-axis current command in p.u.
-     */
-    static inline void ctl_set_gfl_inv_current(gfl_inv_ctrl_t* inv, ctrl_gt id, ctrl_gt iq)
-    {
-        inv->idq_set.dat[control_math<CtlScalar>::phase_d] = id;
-        inv->idq_set.dat[control_math<CtlScalar>::phase_q] = iq;
-    }
-
-    /**
-     * @brief Compute active power from the most recent rotating-frame samples.
-     * @param[in] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @return Active power Vd Id + Vq Iq in p.u.
-     */
-    static inline ctrl_gt ctl_get_gfl_inv_Pout(gfl_inv_ctrl_t* inv)
-    {
-        return control_math<CtlScalar>::scalar_add(
-            (control_math<CtlScalar>::scalar_mul((inv->vdq.dat[control_math<CtlScalar>::phase_d]),
-                (inv->idq.dat[control_math<CtlScalar>::phase_d]))),
-            (control_math<CtlScalar>::scalar_mul((inv->vdq.dat[control_math<CtlScalar>::phase_q]),
-                (inv->idq.dat[control_math<CtlScalar>::phase_q]))));
-    }
-
-    /**
-     * @brief Compute reactive power with the positive direction defined by Vq Id minus Vd Iq.
-     * @param[in] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @return Reactive power Vq Id - Vd Iq in p.u.
-     */
-    static inline ctrl_gt ctl_get_gfl_inv_Qout(gfl_inv_ctrl_t* inv)
-    {
-        return control_math<CtlScalar>::scalar_sub(
-            (control_math<CtlScalar>::scalar_mul((inv->vdq.dat[control_math<CtlScalar>::phase_q]),
-                (inv->idq.dat[control_math<CtlScalar>::phase_d]))),
-            (control_math<CtlScalar>::scalar_mul((inv->vdq.dat[control_math<CtlScalar>::phase_d]),
-                (inv->idq.dat[control_math<CtlScalar>::phase_q]))));
-    }
-
-    /**
-     * @brief Select the internal ramp generator on the next enabled tick.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_set_gfl_inv_freerun(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_offgrid = 1;
-    }
-
-    /**
-     * @brief Leave free-running mode. The external phasor takes priority over the PLL when selected.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_set_gfl_inv_grid_connect(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_offgrid = 0;
-    }
-
-    /**
-     * @brief Add the configured inductive cross-coupling compensation during current control.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_enable_gfl_inv_decouple(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_decouple = 1;
-    }
-
-    /**
-     * @brief Enable the capacitor-voltage damping path after configuring the LC filter.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_enable_gfl_inv_active_damp(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_active_damping = 1;
-    }
-
-    /**
-     * @brief Enable phase lead on the d-q voltage command before inverse Park transformation.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_enable_gfl_inv_lead_compensator(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_lead_compensator = 1;
-    }
-
-    /**
-     * @brief Read the most recent PLL q-axis voltage error.
-     * @param[in] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @return Most recent q-axis voltage error in p.u.
-     */
-    static inline ctrl_gt ctl_get_gfl_pll_error(gfl_inv_ctrl_t* inv)
-    {
-        return inv->pll.e_error;
-    }
-
-    /**
-     * @brief Update the selected PLL on subsequent samples even while bridge output is disabled.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_enable_gfl_inv_pll(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_pll = 1;
-    }
-
-    /**
-     * @brief Freeze the PLL state without changing the angle-source selection.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_disable_gfl_inv_pll(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_pll = 0;
-    }
-
-    /**
-     * @brief Read the selected angle-source mode. This flag does not measure a breaker or PLL lock.
-     * @param[in] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @return 0 in free-running mode and 1 otherwise.
-     */
-    static inline fast_gt ctl_is_gfl_grid_connected(gfl_inv_ctrl_t* inv)
-    {
-        if (inv->flag_enable_offgrid)
-            return 0;
-        else
-            return 1;
-    }
-
-    /**
-     * @brief Enable bridge voltage calculation after mode selection and feedback attachment.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_enable_gfl_inv(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_system = 1;
-    }
-
-    /**
-     * @brief Inhibit the bridge voltage request on the next tick. Sampling and PLL updates remain available.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     */
-    static inline void ctl_disable_gfl_inv(gfl_inv_ctrl_t* inv)
-    {
-        inv->flag_enable_system = 0;
-    }
-
-    /**
-     * @brief Read the latest integrated PLL angle regardless of the active frame source.
-     * @param[in] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @return Electrical angle in turns, 1.0 == 2*pi rad.
-     */
-    static inline ctrl_gt ctl_get_gfl_inv_pll_theta(gfl_inv_ctrl_t* inv)
-    {
-        return inv->pll.theta;
-    }
-
-    /**
-     * @brief Copy the phasor used by the PLL for the most recent voltage transformation.
-     * @param[in] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @param[out] phasor Unit phasor containing sine and cosine of the electrical angle.
-     */
-    static inline void ctl_get_gfl_inv_pll_phasor(gfl_inv_ctrl_t* inv, vector2_gt* phasor)
-    {
-        control_math<CtlScalar>::ctl_vector2_copy(phasor, &inv->pll.phasor);
-    }
-
-    /**
-     * @brief Derive sampling filters, current bandwidth, phase lead, damping and PLL settings from the plant.
-     * @param[in,out] init Plant and sampling data. Receives controller settings in Hz, rad and ohms.
-     */
-    static inline void ctl_auto_tuning_gfl_inv(gfl_inv_ctrl_init_t* init)
-    {
-        parameter_gt T_res;
-        parameter_gt LC_res_Hz;
-        parameter_gt freq1;
-        parameter_gt freq2;
-        parameter_gt control_delay;
-        parameter_gt filter_delay;
-        assert(init->grid_filter_L > 1e-9f);
-        init->current_adc_fc = init->fs / 3;
-        init->voltage_adc_fc = init->fs / 3;
-        if (init->grid_filter_C < 1e-9f)
-        {
-            init->current_loop_bw = init->fs / 10;
-            init->active_damping_resister = 0;
-        }
-        else
-        {
-            T_res = ((parameter_gt)(6.283185307179586476925286766559)) *
-                    ((parameter_gt)std::sqrt((CtlScalar)(init->grid_filter_L * init->grid_filter_C)));
-            LC_res_Hz = 1.0f / T_res;
-            freq1 = LC_res_Hz / 3;
-            freq2 = init->fs / 10;
-            init->current_loop_bw = std::fmin(freq1, freq2) / 2;
-            parameter_gt k_damping_filter = 0.2f;
-            init->active_damping_resister =
-                k_damping_filter * ((parameter_gt)std::sqrt((CtlScalar)(init->grid_filter_L / init->grid_filter_C)));
-            init->active_damping_center_freq = LC_res_Hz;
-            init->active_damping_filter_q = 1.0f;
-        }
-        init->current_loop_zero = init->current_loop_bw / 10;
-        control_delay = ((parameter_gt)(6.283185307179586476925286766559)) * init->current_loop_bw * 1.5f / init->fs;
-        ctl_filter_IIR1_t temp_filter;
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&temp_filter, init->fs, init->current_adc_fc);
-        filter_delay =
-            discrete_filter<CtlScalar>::ctl_get_filter_iir1_phase_lag(&temp_filter, init->fs, init->current_loop_bw);
-        init->current_phase_lag = control_delay + filter_delay;
-        init->pll_bw = init->freq_base / 3;
-        init->k_pll_sogi = 1.414f;
-    }
-
-    /**
-     * @brief Initialize filters, d-q gains, phase lead and the selected PLL from the prepared parameters.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_update_gfl_inv_coeff(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
-    {
-        int i = 0;
-        for (i = 0; i < 3; ++i)
-        {
-            discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&inv->filter_iabc[i], init->fs, init->current_adc_fc);
-            discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&inv->filter_uabc[i], init->fs, init->voltage_adc_fc);
-        }
-        parameter_gt kp_dq = init->grid_filter_L * ((parameter_gt)(6.283185307179586476925286766559)) *
-                             init->current_loop_bw * init->i_base / init->v_base;
-        parameter_gt ki_dq = kp_dq * ((parameter_gt)(6.283185307179586476925286766559)) * init->current_loop_zero;
-        continuous_pid<CtlScalar>::ctl_init_pid(&inv->pid_idq[control_math<CtlScalar>::phase_d],
-            kp_dq,
-            ki_dq,
-            0,
-            init->fs);
-        continuous_pid<CtlScalar>::ctl_init_pid(&inv->pid_idq[control_math<CtlScalar>::phase_q],
-            kp_dq,
-            ki_dq,
-            0,
-            init->fs);
-        lead_lag<CtlScalar>::ctl_init_lead_form3(&inv->lead_compensator[control_math<CtlScalar>::phase_d],
-            init->current_phase_lag,
-            init->current_loop_bw,
-            init->fs);
-        lead_lag<CtlScalar>::ctl_init_lead_form3(&inv->lead_compensator[control_math<CtlScalar>::phase_q],
-            init->current_phase_lag,
-            init->current_loop_bw,
-            init->fs);
-        pll_srf<CtlScalar>::ctl_init_srf_pll_auto_tune(&inv->pll,
-            init->freq_base,
-            init->fs,
-            init->v_grid,
-            init->pll_bw,
-            0.707f);
-        signal_generator<CtlScalar>::ctl_init_ramp_generator_via_freq(&inv->rg, init->fs, init->freq_base, 1, 0);
-        if (init->grid_filter_C < 1e-9f)
-        {
-            inv->flag_enable_active_damping = 0;
-            inv->coef_ff_damping = 0;
-        }
-        else
-        {
-            inv->coef_ff_damping = ((
-                ctrl_gt)((CtlScalar)((parameter_gt)(init->active_damping_resister * init->grid_filter_C * init->fs))));
-            biquad_filter<CtlScalar>::ctl_init_biquad_bpf(&inv->filter_damping[control_math<CtlScalar>::phase_d],
-                init->fs,
-                init->active_damping_center_freq,
-                init->active_damping_filter_q);
-            biquad_filter<CtlScalar>::ctl_init_biquad_bpf(&inv->filter_damping[control_math<CtlScalar>::phase_q],
-                init->fs,
-                init->active_damping_center_freq,
-                init->active_damping_filter_q);
-        }
-        inv->coef_ff_decouple = ((
-            ctrl_gt)((CtlScalar)((parameter_gt)(((parameter_gt)(6.283185307179586476925286766559)) *
-                                                init->grid_filter_L * init->freq_base * init->i_base / init->v_base))));
-    }
-
-    /**
-     * @brief Configure and reset the inverter before selecting a mode and attaching measurement ports.
-     * @details Start with zero-initialized storage. Select the mode first, then the angle source and optional
-     * compensation, then enable the controller.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @param[in] init Design settings with positive control rate fs in Hz.
-     */
-    static inline void ctl_init_gfl_inv(gfl_inv_ctrl_t* inv, gfl_inv_ctrl_init_t* init)
-    {
-        ctl_update_gfl_inv_coeff(inv, init);
-        ctl_clear_gfl_inv_with_PLL(inv);
-    }
-
-    /**
-     * @brief Bind the four measurement ports. Refresh all of them before each control tick.
-     * @details The caller owns the port storage and keeps it valid for the lifetime of the attachment.
-     * @param[in,out] inv GFL inverter state with controller-owned filter and PLL storage.
-     * @param[in] adc_idc Live DC-link current port in p.u.
-     * @param[in] adc_udc Live DC-link voltage port in p.u.
-     * @param[in] adc_iabc Live phase-current port in p.u. according to GFL_CURRENT_SAMPLE_PHASE_MODE.
-     * @param[in] adc_vabc Live phase or line-voltage port in p.u. according to GFL_VOLTAGE_SAMPLE_PHASE_MODE.
-     */
-    static inline void ctl_attach_gfl_inv(gfl_inv_ctrl_t* inv,
-        adc_ift* adc_idc,
-        adc_ift* adc_udc,
-        tri_adc_ift* adc_iabc,
-        tri_adc_ift* adc_vabc)
-    {
-        inv->adc_idc = adc_idc;
-        inv->adc_udc = adc_udc;
-        inv->adc_iabc = adc_iabc;
-        inv->adc_vabc = adc_vabc;
-    }
+    using state = gfl_inv_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,7 +2,7 @@
 /**
  * @file acim_smo.hpp
  * @brief Induction motor sliding-mode flux and speed observer.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/observer/acim_smo.h.
+ * @details C++17 control API derived from ctl/component/motor_control/observer/acim_smo.h.
  */
 // Implementation: ctl/component/motor_control/observer/src/ctl_mc_acim_smo.c
 #pragma once
@@ -14,6 +14,7 @@
 #include <cctl/ctl_component/motor_control/consultant/pu_consultant.hpp>
 #include <cctl/ctl_component/motor_control/interface/motor_universal_interface.hpp>
 #include <cctl/ctl_component/motor_control/observer/ato_pll.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -21,12 +22,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Induction motor sliding-mode flux and speed observer.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct acim_smo
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_ato_pll_t = typename ato_pll<CtlScalar>::ctl_ato_pll_t; ///< Shared type from ato_pll.
     using ctl_consultant_im_t =
@@ -48,7 +48,7 @@ template <typename CtlScalar = float> struct acim_smo
      * @brief Raw initialization structure for the IM SMO.
      * @details Contains explicit scale factors and sliding margins mapping physics to PU.
      */
-    typedef struct _tag_im_smo_init_t
+    struct ctl_im_smo_init_t
     {
         /**
          * @brief Controller execution frequency (@f$ f_s @f$) in Hz.
@@ -110,12 +110,12 @@ template <typename CtlScalar = float> struct acim_smo
          * @brief Torque constant magnitude: @f$ \frac{L_m}{L_r} @f$
          */
         parameter_gt sf_torque_const;
-    } ctl_im_smo_init_t;
+    };
 
     /**
      * @brief Main state structure for the IM SMO controller.
      */
-    typedef struct _tag_im_smo_t
+    struct ctl_im_smo_t
     {
         /**
          * @brief Synchronous flux angle in electrical turns (1.0 == 2*pi rad).
@@ -237,194 +237,173 @@ template <typename CtlScalar = float> struct acim_smo
          * @brief One when the flux estimate has passed the debounce check.
          */
         fast_gt flag_observer_locked;
-    } ctl_im_smo_t;
 
-    /**
-     * @brief Clear flux, compensation, angle tracking and fault history.
-     * @param[in,out] smo Initialized induction motor observer.
-     * @post Retains the gains and enable state.
-     */
-    static inline void ctl_clear_im_smo(ctl_im_smo_t* smo)
-    {
-        smo->psi_rd_cm = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_vector2_clear(&smo->psi_s_ref);
-        control_math<CtlScalar>::ctl_vector2_clear(&smo->psi_s_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&smo->psi_r_est);
-        control_math<CtlScalar>::ctl_vector2_clear(&smo->z_comp);
-        control_math<CtlScalar>::ctl_vector2_clear(&smo->u_comp);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&smo->filter_comp[0]);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&smo->filter_comp[1]);
-        ato_pll<CtlScalar>::ctl_clear_ato_pll(&smo->ato_pll);
-        smo->diverge_cnt = 0;
-        smo->flag_observer_locked = 0;
-        smo->pos_out.elec_position = ((ctrl_gt)((CtlScalar)(0.0)));
-        smo->spd_out.speed = ((ctrl_gt)((CtlScalar)(0.0)));
-        smo->torque_est = ((ctrl_gt)((CtlScalar)(0.0)));
-        smo->psi_r_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clear flux, compensation, angle tracking and fault history.
+         * @post Retains the gains and enable state.
+         */
+        void clear()
+        {
+            this->psi_rd_cm = CtlScalar(0.0);
+            this->psi_s_ref = {};
+            this->psi_s_est = {};
+            this->psi_r_est = {};
+            this->z_comp = {};
+            this->u_comp = {};
+            this->filter_comp[0].clear_filter_iir1();
+            this->filter_comp[1].clear_filter_iir1();
+            this->ato_pll.clear();
+            this->diverge_cnt = {};
+            this->flag_observer_locked = {};
+            this->pos_out.elec_position = CtlScalar(0.0);
+            this->spd_out.speed = CtlScalar(0.0);
+            this->torque_est = CtlScalar(0.0);
+            this->psi_r_mag = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Allow periodic estimation after successful initialization.
-     * @param[in,out] smo Initialized induction motor observer.
-     * @post An invalid configuration remains disabled.
-     */
-    static inline void ctl_enable_im_smo(ctl_im_smo_t* smo)
-    {
-        smo->flag_enable = smo->diverge_limit > 0;
-    }
+        /**
+         * @brief Allow periodic estimation after successful initialization.
+         * @post An invalid configuration remains disabled.
+         */
+        void enable()
+        {
+            this->flag_enable = this->diverge_limit > 0;
+        }
 
-    /**
-     * @brief Hold observer outputs and suspend state updates.
-     * @param[in,out] smo Initialized induction motor observer.
-     * @post The last estimate remains available until cleared.
-     */
-    static inline void ctl_disable_im_smo(ctl_im_smo_t* smo)
-    {
-        smo->flag_enable = 0;
-    }
+        /**
+         * @brief Hold observer outputs and suspend state updates.
+         * @post The last estimate remains available until cleared.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
 
-    /**
-     * @brief Advance flux, synchronous angle, slip and torque estimates once at fs Hz.
-     * @details All four inputs refer to the same sampling interval. When disabled, no state changes. The phase
-     * detector normalizes rotor flux above 0.01 pu. The slip estimate is zero at or below 0.001 pu squared flux.
-     * @param[in,out] smo Initialized induction motor observer.
-     * @param[in] v_alpha Stator alpha voltage in pu.
-     * @param[in] v_beta Stator beta voltage in pu.
-     * @param[in] i_alpha Stator alpha current in pu, positive into the machine.
-     * @param[in] i_beta Stator beta current in pu on the same base.
-     * @post Read electrical angle in turns, mechanical speed in pu and the lock flag from smo.
-     */
-    static inline void ctl_step_im_smo(ctl_im_smo_t* smo,
-        ctrl_gt v_alpha,
-        ctrl_gt v_beta,
-        ctrl_gt i_alpha,
-        ctrl_gt i_beta)
-    {
-        if (!smo->flag_enable)
-            return;
-        ctrl_gt theta_sync = smo->ato_pll.elec_angle_pu;
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(theta_sync, &smo->phasor);
-        ctrl_gt cos_t = smo->phasor.dat[control_math<CtlScalar>::phasor_cos];
-        ctrl_gt sin_t = smo->phasor.dat[control_math<CtlScalar>::phasor_sin];
-        ctrl_gt i_sd = control_math<CtlScalar>::scalar_mul((i_alpha), (cos_t)) +
-                       control_math<CtlScalar>::scalar_mul((i_beta), (sin_t));
-        smo->psi_rd_cm = control_math<CtlScalar>::scalar_mul((smo->sf_cm_k1), (smo->psi_rd_cm)) +
-                         control_math<CtlScalar>::scalar_mul((smo->sf_cm_k2), (i_sd));
-        ctrl_gt psi_r_alpha_cm = control_math<CtlScalar>::scalar_mul((smo->psi_rd_cm), (cos_t));
-        ctrl_gt psi_r_beta_cm = control_math<CtlScalar>::scalar_mul((smo->psi_rd_cm), (sin_t));
-        smo->psi_s_ref.dat[0] = control_math<CtlScalar>::scalar_mul((smo->sf_lm_over_lr), (psi_r_alpha_cm)) +
-                                control_math<CtlScalar>::scalar_mul((smo->sf_sigma_ls), (i_alpha));
-        smo->psi_s_ref.dat[1] = control_math<CtlScalar>::scalar_mul((smo->sf_lm_over_lr), (psi_r_beta_cm)) +
-                                control_math<CtlScalar>::scalar_mul((smo->sf_sigma_ls), (i_beta));
-        ctrl_gt err_psi_alpha = smo->psi_s_est.dat[0] - smo->psi_s_ref.dat[0];
-        ctrl_gt err_psi_beta = smo->psi_s_est.dat[1] - smo->psi_s_ref.dat[1];
-        ctrl_gt sat_alpha =
-            control_math<CtlScalar>::saturation_static_inline((err_psi_alpha), (smo->z_margin), (-smo->z_margin));
-        ctrl_gt sat_beta =
-            control_math<CtlScalar>::saturation_static_inline((err_psi_beta), (smo->z_margin), (-smo->z_margin));
-        smo->z_comp.dat[0] = control_math<CtlScalar>::scalar_mul((smo->k_slide),
-            (control_math<CtlScalar>::scalar_mul((sat_alpha), (smo->sf_z_margin_inv))));
-        smo->z_comp.dat[1] = control_math<CtlScalar>::scalar_mul((smo->k_slide),
-            (control_math<CtlScalar>::scalar_mul((sat_beta), (smo->sf_z_margin_inv))));
-        smo->u_comp.dat[0] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&smo->filter_comp[0], smo->z_comp.dat[0]);
-        smo->u_comp.dat[1] = discrete_filter<CtlScalar>::ctl_step_filter_iir1(&smo->filter_comp[1], smo->z_comp.dat[1]);
-        ctrl_gt bemf_alpha =
-            v_alpha - control_math<CtlScalar>::scalar_mul((smo->sf_rs), (i_alpha)) - smo->u_comp.dat[0];
-        ctrl_gt bemf_beta = v_beta - control_math<CtlScalar>::scalar_mul((smo->sf_rs), (i_beta)) - smo->u_comp.dat[1];
-        smo->psi_s_est.dat[0] += control_math<CtlScalar>::scalar_mul((bemf_alpha), (smo->sf_v_int));
-        smo->psi_s_est.dat[1] += control_math<CtlScalar>::scalar_mul((bemf_beta), (smo->sf_v_int));
-        ctrl_gt diff_alpha = smo->psi_s_est.dat[0] - control_math<CtlScalar>::scalar_mul((smo->sf_sigma_ls), (i_alpha));
-        ctrl_gt diff_beta = smo->psi_s_est.dat[1] - control_math<CtlScalar>::scalar_mul((smo->sf_sigma_ls), (i_beta));
-        smo->psi_r_est.dat[0] = control_math<CtlScalar>::scalar_mul((smo->sf_lr_over_lm), (diff_alpha));
-        smo->psi_r_est.dat[1] = control_math<CtlScalar>::scalar_mul((smo->sf_lr_over_lm), (diff_beta));
-        ctrl_gt psi_r_sq = control_math<CtlScalar>::scalar_mul((smo->psi_r_est.dat[0]), (smo->psi_r_est.dat[0])) +
-                           control_math<CtlScalar>::scalar_mul((smo->psi_r_est.dat[1]), (smo->psi_r_est.dat[1]));
-        smo->psi_r_mag = std::sqrt((psi_r_sq));
-        if ((smo->psi_r_mag < smo->flux_min_limit) || (smo->psi_r_mag > ((ctrl_gt)((CtlScalar)(1.5f)))))
+        /**
+         * @brief Advance flux, synchronous angle, slip and torque estimates once at fs Hz.
+         * @details All four inputs refer to the same sampling interval. When disabled, no state changes. The phase
+         * detector normalizes rotor flux above 0.01 pu. The slip estimate is zero at or below 0.001 pu squared flux.
+         * @param[in] v_alpha Stator alpha voltage in pu.
+         * @param[in] v_beta Stator beta voltage in pu.
+         * @param[in] i_alpha Stator alpha current in pu, positive into the machine.
+         * @param[in] i_beta Stator beta current in pu on the same base.
+         * @post Read electrical angle in turns, mechanical speed in pu and the lock flag from smo.
+         */
+        void step(ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_alpha, ctrl_gt i_beta)
         {
-            if (smo->diverge_cnt < smo->diverge_limit)
-                smo->diverge_cnt++;
-            if (smo->diverge_cnt >= smo->diverge_limit)
-                smo->flag_observer_locked = 0;
+            if (!this->flag_enable)
+                return;
+            ctrl_gt theta_sync = this->ato_pll.elec_angle_pu;
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(theta_sync, &this->phasor);
+            ctrl_gt cos_t = this->phasor.dat[control_math<CtlScalar>::phasor_cos];
+            ctrl_gt sin_t = this->phasor.dat[control_math<CtlScalar>::phasor_sin];
+            ctrl_gt i_sd = (i_alpha * cos_t) + (i_beta * sin_t);
+            this->psi_rd_cm = (this->sf_cm_k1 * this->psi_rd_cm) + (this->sf_cm_k2 * i_sd);
+            ctrl_gt psi_r_alpha_cm = (this->psi_rd_cm * cos_t);
+            ctrl_gt psi_r_beta_cm = (this->psi_rd_cm * sin_t);
+            this->psi_s_ref.dat[0] = (this->sf_lm_over_lr * psi_r_alpha_cm) + (this->sf_sigma_ls * i_alpha);
+            this->psi_s_ref.dat[1] = (this->sf_lm_over_lr * psi_r_beta_cm) + (this->sf_sigma_ls * i_beta);
+            ctrl_gt err_psi_alpha = this->psi_s_est.dat[0] - this->psi_s_ref.dat[0];
+            ctrl_gt err_psi_beta = this->psi_s_est.dat[1] - this->psi_s_ref.dat[1];
+            ctrl_gt sat_alpha =
+                control_math<CtlScalar>::saturation_static_inline((err_psi_alpha), (this->z_margin), (-this->z_margin));
+            ctrl_gt sat_beta =
+                control_math<CtlScalar>::saturation_static_inline((err_psi_beta), (this->z_margin), (-this->z_margin));
+            this->z_comp.dat[0] = (this->k_slide * (sat_alpha * this->sf_z_margin_inv));
+            this->z_comp.dat[1] = (this->k_slide * (sat_beta * this->sf_z_margin_inv));
+            this->u_comp.dat[0] = this->filter_comp[0].step_filter_iir1(this->z_comp.dat[0]);
+            this->u_comp.dat[1] = this->filter_comp[1].step_filter_iir1(this->z_comp.dat[1]);
+            ctrl_gt bemf_alpha = v_alpha - (this->sf_rs * i_alpha) - this->u_comp.dat[0];
+            ctrl_gt bemf_beta = v_beta - (this->sf_rs * i_beta) - this->u_comp.dat[1];
+            this->psi_s_est.dat[0] += (bemf_alpha * this->sf_v_int);
+            this->psi_s_est.dat[1] += (bemf_beta * this->sf_v_int);
+            ctrl_gt diff_alpha = this->psi_s_est.dat[0] - (this->sf_sigma_ls * i_alpha);
+            ctrl_gt diff_beta = this->psi_s_est.dat[1] - (this->sf_sigma_ls * i_beta);
+            this->psi_r_est.dat[0] = (this->sf_lr_over_lm * diff_alpha);
+            this->psi_r_est.dat[1] = (this->sf_lr_over_lm * diff_beta);
+            ctrl_gt psi_r_sq =
+                (this->psi_r_est.dat[0] * this->psi_r_est.dat[0]) + (this->psi_r_est.dat[1] * this->psi_r_est.dat[1]);
+            this->psi_r_mag = std::sqrt((psi_r_sq));
+            if ((this->psi_r_mag < this->flux_min_limit) || (this->psi_r_mag > CtlScalar(1.5f)))
+            {
+                if (this->diverge_cnt < this->diverge_limit)
+                    this->diverge_cnt++;
+                if (this->diverge_cnt >= this->diverge_limit)
+                    this->flag_observer_locked = {};
+            }
+            else
+            {
+                if (this->diverge_cnt > 0)
+                    this->diverge_cnt--;
+                if (this->diverge_cnt == 0)
+                    this->flag_observer_locked = 1;
+            }
+            ctrl_gt pll_err = -(this->psi_r_est.dat[0] * sin_t) + (this->psi_r_est.dat[1] * cos_t);
+            if (this->psi_r_mag > CtlScalar(0.01f))
+            {
+                pll_err = (CtlScalar(pll_err) / this->psi_r_mag);
+            }
+            else
+            {
+                pll_err = CtlScalar(0.0);
+            }
+            pll_err = (pll_err * (ctrl_gt)(CtlScalar(0.159154943091895335768883763373)));
+            this->ato_pll.step(pll_err);
+            ctrl_gt cross_flux_i = (this->psi_r_est.dat[0] * i_beta) - (this->psi_r_est.dat[1] * i_alpha);
+            ctrl_gt w_slip_pu = CtlScalar(0.0);
+            if (psi_r_sq > CtlScalar(0.001f))
+            {
+                w_slip_pu = (this->sf_slip_const * (CtlScalar(cross_flux_i) / psi_r_sq));
+            }
+            ctrl_gt w_mech_pu = this->ato_pll.elec_speed_pu - w_slip_pu;
+            this->torque_est = (this->sf_torque_const * cross_flux_i);
+            this->pos_out.elec_position = this->ato_pll.elec_angle_pu;
+            this->spd_out.speed = w_mech_pu;
         }
-        else
-        {
-            if (smo->diverge_cnt > 0)
-                smo->diverge_cnt--;
-            if (smo->diverge_cnt == 0)
-                smo->flag_observer_locked = 1;
-        }
-        ctrl_gt pll_err = -control_math<CtlScalar>::scalar_mul((smo->psi_r_est.dat[0]), (sin_t)) +
-                          control_math<CtlScalar>::scalar_mul((smo->psi_r_est.dat[1]), (cos_t));
-        if (smo->psi_r_mag > ((ctrl_gt)((CtlScalar)(0.01f))))
-        {
-            pll_err = control_math<CtlScalar>::scalar_div((pll_err), (smo->psi_r_mag));
-        }
-        else
-        {
-            pll_err = ((ctrl_gt)((CtlScalar)(0.0)));
-        }
-        pll_err = control_math<CtlScalar>::scalar_mul((pll_err),
-            (((ctrl_gt)((CtlScalar)(0.159154943091895335768883763373)))));
-        ato_pll<CtlScalar>::ctl_step_ato_pll(&smo->ato_pll, pll_err);
-        ctrl_gt cross_flux_i = control_math<CtlScalar>::scalar_mul((smo->psi_r_est.dat[0]), (i_beta)) -
-                               control_math<CtlScalar>::scalar_mul((smo->psi_r_est.dat[1]), (i_alpha));
-        ctrl_gt w_slip_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (psi_r_sq > ((ctrl_gt)((CtlScalar)(0.001f))))
-        {
-            w_slip_pu = control_math<CtlScalar>::scalar_mul((smo->sf_slip_const),
-                (control_math<CtlScalar>::scalar_div((cross_flux_i), (psi_r_sq))));
-        }
-        ctrl_gt w_mech_pu = smo->ato_pll.elec_speed_pu - w_slip_pu;
-        smo->torque_est = control_math<CtlScalar>::scalar_mul((smo->sf_torque_const), (cross_flux_i));
-        smo->pos_out.elec_position = smo->ato_pll.elec_angle_pu;
-        smo->spd_out.speed = w_mech_pu;
-    }
 
-    /**
-     * @brief Initialize the disabled observer using explicit coefficients.
-     * @details Electrical base speed in rad/s is sf_v_int multiplied by fs. As in the ACIM flux observer, the ATO
-     * uses unit damping, speed limits of +/-2 pu and a 0.001 pu flux floor. Debounce lasts at least one sample.
-     * @pre Provide positive ATO bandwidth, voltage integration scale and sliding margin. Use a positive
-     * compensation cutoff below Nyquist and a nonnegative fault interval fitting in 32 bits of ticks.
-     * @param[out] smo State, compensation filters and angle tracking loop for one observer.
-     * @param[in] init Motor coefficients on one set of pu bases and positive update rate in Hz.
-     * @post A zero divergence count limit marks a rejected configuration and inhibits enabling.
-     */
-    static inline void ctl_init_im_smo(ctl_im_smo_t* smo, const ctl_im_smo_init_t* init)
-    {
-        const parameter_gt omega_base = init->sf_v_int * init->fs;
-        const parameter_gt fault_ticks = init->fault_time_ms * init->fs / ((parameter_gt)(1000));
-        ctl_disable_im_smo(smo);
-        ctl_clear_im_smo(smo);
-        smo->diverge_limit = 0;
-        if (!(init->fs > 0 && init->fc_comp_hz > 0 && init->fc_comp_hz < init->fs / 2 && init->ato_bw_hz > 0 &&
-                omega_base > 0 && init->z_margin_pu > 0 && fault_ticks >= 0 && fault_ticks < (parameter_gt)UINT32_MAX))
-            return;
-        smo->sf_cm_k1 = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_cm_k1))));
-        smo->sf_cm_k2 = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_cm_k2))));
-        smo->sf_rs = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_rs))));
-        smo->sf_lm_over_lr = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_lm_over_lr))));
-        smo->sf_sigma_ls = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_sigma_ls))));
-        smo->sf_lr_over_lm = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_lr_over_lm))));
-        smo->sf_v_int = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_v_int))));
-        smo->sf_slip_const = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_slip_const))));
-        smo->sf_torque_const = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->sf_torque_const))));
-        smo->k_slide = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->k_slide_pu))));
-        smo->z_margin = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->z_margin_pu))));
-        smo->sf_z_margin_inv = ((ctrl_gt)((CtlScalar)((parameter_gt)(((parameter_gt)(1.0)) / init->z_margin_pu))));
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&smo->filter_comp[0], init->fs, init->fc_comp_hz);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&smo->filter_comp[1], init->fs, init->fc_comp_hz);
-        ato_pll<CtlScalar>::ctl_init_ato_pll(&smo->ato_pll,
-            init->ato_bw_hz,
-            ((parameter_gt)(1.0)),
-            omega_base,
-            init->fs,
-            ((parameter_gt)(2)),
-            ((parameter_gt)(-2)));
-        smo->flux_min_limit = ((ctrl_gt)((CtlScalar)(0.001)));
-        smo->diverge_limit = fault_ticks >= 1 ? (uint32_t)fault_ticks : 1;
-    }
+        /**
+         * @brief Initialize the disabled observer using explicit coefficients.
+         * @details Electrical base speed in rad/s is sf_v_int multiplied by fs. As in the ACIM flux observer, the ATO
+         * uses unit damping, speed limits of +/-2 pu and a 0.001 pu flux floor. Debounce lasts at least one sample.
+         * @pre Provide positive ATO bandwidth, voltage integration scale and sliding margin. Use a positive
+         * compensation cutoff below Nyquist and a nonnegative fault interval fitting in 32 bits of ticks.
+         * @param[in] init Motor coefficients on one set of pu bases and positive update rate in Hz.
+         * @post A zero divergence count limit marks a rejected configuration and inhibits enabling.
+         */
+        void init(const ctl_im_smo_init_t* init)
+        {
+            const parameter_gt omega_base = init->sf_v_int * init->fs;
+            const parameter_gt fault_ticks = init->fault_time_ms * init->fs / CtlScalar(1000);
+            this->disable();
+            this->clear();
+            this->diverge_limit = {};
+            if (!(init->fs > 0 && init->fc_comp_hz > 0 && init->fc_comp_hz < init->fs / 2 && init->ato_bw_hz > 0 &&
+                    omega_base > 0 && init->z_margin_pu > 0 && fault_ticks >= 0 && fault_ticks < CtlScalar(UINT32_MAX)))
+                return;
+            this->sf_cm_k1 = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_cm_k1))));
+            this->sf_cm_k2 = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_cm_k2))));
+            this->sf_rs = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_rs))));
+            this->sf_lm_over_lr = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_lm_over_lr))));
+            this->sf_sigma_ls = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_sigma_ls))));
+            this->sf_lr_over_lm = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_lr_over_lm))));
+            this->sf_v_int = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_v_int))));
+            this->sf_slip_const = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_slip_const))));
+            this->sf_torque_const = ((ctrl_gt)(CtlScalar((parameter_gt)(init->sf_torque_const))));
+            this->k_slide = ((ctrl_gt)(CtlScalar((parameter_gt)(init->k_slide_pu))));
+            this->z_margin = ((ctrl_gt)(CtlScalar((parameter_gt)(init->z_margin_pu))));
+            this->sf_z_margin_inv = ((ctrl_gt)(CtlScalar((parameter_gt)(CtlScalar(1.0) / init->z_margin_pu))));
+            this->filter_comp[0].init_filter_iir1_lpf(init->fs, init->fc_comp_hz);
+            this->filter_comp[1].init_filter_iir1_lpf(init->fs, init->fc_comp_hz);
+            this->ato_pll.init(init->ato_bw_hz,
+                (parameter_gt)(1.0),
+                omega_base,
+                init->fs,
+                (parameter_gt)(2),
+                (parameter_gt)(-2));
+            this->flux_min_limit = CtlScalar(0.001);
+            this->diverge_limit = fault_ticks >= 1 ? (uint32_t)fault_ticks : 1;
+        }
+    };
 
     /**
      * @brief Declare the optional induction motor consultant interface.
@@ -447,5 +426,7 @@ template <typename CtlScalar = float> struct acim_smo
         parameter_gt comp_bw_hz,
         parameter_gt ato_bw_hz,
         parameter_gt fault_time_ms);
+
+    using state = ctl_im_smo_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

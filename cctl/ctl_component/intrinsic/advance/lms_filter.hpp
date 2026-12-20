@@ -2,13 +2,14 @@
 /**
  * @file lms_filter.hpp
  * @brief Provides a Least Mean Squares (LMS) adaptive FIR filter.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/advance/lms_filter.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/advance/lms_filter.h.
  */
 // Implementation: ctl/component/intrinsic/advance/src/ctl_adv_lms.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a Least Mean Squares (LMS) adaptive FIR filter.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct lms_filter
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;           ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct lms_filter
     /**
      * @brief Data structure for the LMS adaptive filter.
      */
-    typedef struct _tag_lms_filter_t
+    struct ctl_lms_filter_t
     {
         /**
          * @brief Pointer to externally allocated filter coefficients array.
@@ -60,106 +60,100 @@ template <typename CtlScalar = float> struct lms_filter
          * @brief The error signal e(n).
          */
         ctrl_gt error;
-    } ctl_lms_filter_t;
 
-    /**
-     * @brief Clears the internal states (weights and buffer) of the LMS filter.
-     * @param[out] lms Pointer to the LMS filter instance.
-     */
-    static inline void ctl_clear_lms_filter(ctl_lms_filter_t* lms)
-    {
-        uint32_t i;
-        lms->buffer_index = 0;
-        lms->output = ((ctrl_gt)((CtlScalar)(0.0)));
-        lms->error = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (lms->buffer != 0 && lms->weights != 0)
+        /**
+         * @brief Clears the internal states (weights and buffer) of the LMS filter.
+         */
+        void clear()
         {
-            for (i = 0; i < lms->order; i++)
+            uint32_t i;
+            this->buffer_index = {};
+            this->output = CtlScalar(0.0);
+            this->error = CtlScalar(0.0);
+            if (this->buffer != 0 && this->weights != 0)
             {
-                lms->buffer[i] = ((ctrl_gt)((CtlScalar)(0.0)));
-                lms->weights[i] = ((ctrl_gt)((CtlScalar)(0.0)));
+                for (i = 0; i < this->order; i++)
+                {
+                    this->buffer[i] = CtlScalar(0.0);
+                    this->weights[i] = CtlScalar(0.0);
+                }
             }
         }
-    }
 
-    /**
-     * @brief Executes one step of the LMS adaptive filter algorithm.
-     * @param[in,out] lms Pointer to the LMS filter instance.
-     * @param[in] input The primary input signal to the filter, x(n).
-     * @param[in] desired The desired (reference) signal, d(n).
-     * @return ctrl_gt The calculated error signal, e(n) = d(n) - y(n).
-     */
-    static inline ctrl_gt ctl_step_lms_filter(ctl_lms_filter_t* lms, ctrl_gt input, ctrl_gt desired)
-    {
-        uint32_t i;
-        lms->buffer[lms->buffer_index] = input;
-        lms->output = ((ctrl_gt)((CtlScalar)(0.0)));
-        uint32_t j = lms->buffer_index;
-        for (i = 0; i < lms->order; i++)
+        /**
+         * @brief Executes one step of the LMS adaptive filter algorithm.
+         * @param[in] input The primary input signal to the filter, x(n).
+         * @param[in] desired The desired (reference) signal, d(n).
+         * @return ctrl_gt The calculated error signal, e(n) = d(n) - y(n).
+         */
+        ctrl_gt step(ctrl_gt input, ctrl_gt desired)
         {
-            lms->output += control_math<CtlScalar>::scalar_mul((lms->weights[i]), (lms->buffer[j]));
-            if (j == 0)
-                j = lms->order - 1;
-            else
-                j--;
+            uint32_t i;
+            this->buffer[this->buffer_index] = input;
+            this->output = CtlScalar(0.0);
+            uint32_t j = this->buffer_index;
+            for (i = 0; i < this->order; i++)
+            {
+                this->output += (this->weights[i] * this->buffer[j]);
+                if (j == 0)
+                    j = this->order - 1;
+                else
+                    j--;
+            }
+            this->error = desired - this->output;
+            j = this->buffer_index;
+            for (i = 0; i < this->order; i++)
+            {
+                ctrl_gt error_x_input = (this->error * this->buffer[j]);
+                ctrl_gt delta_w = (this->mu * error_x_input);
+                this->weights[i] += delta_w;
+                if (j == 0)
+                    j = this->order - 1;
+                else
+                    j--;
+            }
+            this->buffer_index++;
+            if (this->buffer_index >= this->order)
+            {
+                this->buffer_index = {};
+            }
+            return this->output;
         }
-        lms->error = desired - lms->output;
-        j = lms->buffer_index;
-        for (i = 0; i < lms->order; i++)
-        {
-            ctrl_gt error_x_input = control_math<CtlScalar>::scalar_mul((lms->error), (lms->buffer[j]));
-            ctrl_gt delta_w = control_math<CtlScalar>::scalar_mul((lms->mu), (error_x_input));
-            lms->weights[i] += delta_w;
-            if (j == 0)
-                j = lms->order - 1;
-            else
-                j--;
-        }
-        lms->buffer_index++;
-        if (lms->buffer_index >= lms->order)
-        {
-            lms->buffer_index = 0;
-        }
-        return lms->output;
-    }
 
-    /**
-     * @brief Initializes the LMS adaptive filter.
-     * @details Both arrays are owned by the caller and must outlive the active filter.
-     * @param[out] external_weights Storage for order coefficients.
-     * @param[out] external_buffer Storage for order history samples.
-     * @param[out] lms Pointer to the LMS filter instance.
-     * @param[in] order The number of filter taps (coefficients).
-     * @param[in] mu The step-size (learning rate). Must be chosen carefully to ensure stability.
-     * @return fast_gt Returns 1 after initialization.
-     */
-    static inline fast_gt ctl_init_lms_filter(ctl_lms_filter_t* lms,
-        uint32_t order,
-        parameter_gt mu,
-        ctrl_gt* external_weights,
-        ctrl_gt* external_buffer)
-    {
-        assert(order > 0);
-        assert(external_weights != 0);
-        assert(external_buffer != 0);
-        lms->order = order;
-        lms->weights = external_weights;
-        lms->buffer = external_buffer;
-        lms->mu = ((ctrl_gt)((CtlScalar)(mu)));
-        ctl_clear_lms_filter(lms);
-        return 1;
-    }
+        /**
+         * @brief Initializes the LMS adaptive filter.
+         * @details Both arrays are owned by the caller and must outlive the active filter.
+         * @param[out] external_weights Storage for order coefficients.
+         * @param[out] external_buffer Storage for order history samples.
+         * @param[in] order_arg The number of filter taps (coefficients).
+         * @param[in] mu_arg The step-size (learning rate). Must be chosen carefully to ensure stability.
+         * @return fast_gt Returns 1 after initialization.
+         */
+        fast_gt init(uint32_t order_arg, parameter_gt mu_arg, ctrl_gt* external_weights, ctrl_gt* external_buffer)
+        {
+            assert(order_arg > 0);
+            assert(external_weights != 0);
+            assert(external_buffer != 0);
+            this->order = order_arg;
+            this->weights = external_weights;
+            this->buffer = external_buffer;
+            this->mu = CtlScalar(mu_arg);
+            this->clear();
+            return 1;
+        }
 
-    /**
-     * @brief Detaches both caller-owned arrays. Reinitialize before the next step.
-     * @param[in,out] lms Pointer to the LMS filter instance.
-     */
-    static inline void ctl_destroy_lms_filter(ctl_lms_filter_t* lms)
-    {
-        lms->weights = 0;
-        lms->buffer = 0;
-        lms->order = 0;
-        ctl_clear_lms_filter(lms);
-    }
+        /**
+         * @brief Detaches both caller-owned arrays. Reinitialize before the next step.
+         */
+        void destroy()
+        {
+            this->weights = {};
+            this->buffer = {};
+            this->order = {};
+            this->clear();
+        }
+    };
+
+    using state = ctl_lms_filter_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

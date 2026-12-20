@@ -43,11 +43,11 @@
 
 ## 两轴 PI 与切换时序
 
-PV、ESS 的电流环和储能的两个电压环选项均调用 [CCTL 的 `dq_pi<Real>`](../../../../cctl/ctl_component/intrinsic/complex/dq_pi.hpp)。其算法源为 [CTL 的 `dq_pi.h`](../../../component/intrinsic/complex/dq_pi.h)，默认控制精度为 double，中心化版本为 float。普通 `ctl_step_dq_pi` 先积分再算输出，默认积分上下限为 $\pm0.8$，并根据最终输出回算积分状态。PVESS 的外部限幅与坐标变换需要在本拍输出和下一拍状态之间执行，因此使用同一组件中的两个分步接口。
+PV、ESS 的电流环和储能的两个电压环选项均调用 [CCTL 的 `dq_pi<Real>`](../../../../cctl/ctl_component/intrinsic/complex/dq_pi.hpp)。其逐拍运算与 [CTL 的 `dq_pi.h`](../../../component/intrinsic/complex/dq_pi.h) 做数值对照。默认控制精度为 double，中心化版本为 float。普通 `step` 先积分再算输出，默认积分上下限为 $\pm0.8$，并根据最终输出回算积分状态。PVESS 的外部限幅与坐标变换需要在本拍输出和下一拍状态之间执行，因此使用同一组件中的两个分步接口。
 
-1. `ctl_dq_pi_axis_command` 读取旧积分状态，逐轴形成 $u^*=u_{ff}+K_pe+z[k]$。电压外环先取 $u_{ff}=0$，再将 $a u^*$ 加到基准电流。
+1. `command` 读取旧积分状态，逐轴形成 $u^*=u_{ff}+K_pe+z[k]$。电压外环先取 $u_{ff}=0$，再将 $a u^*$ 加到基准电流。
 2. 在应用层完成两轴联合限幅。回算残差 $\Delta u$ 定义为施加值减去请求值，并转换回该 PI 的积分坐标系。局部 dq 电压环用补充阻尼和保护介入前的自身参考圆限幅计算残差，实际的电流给定稍后统一限幅。
-3. `ctl_step_dq_pi_axis_integral` 按 $z[k+1]=z[k]+T_s\{K_i(e_I+\Delta u/K_p)-\lambda z[k]\}$ 推进一次。电流环传入已离散化的 $K_iT_s$，调用接口时把时间步置 1。两个电压环的泄放率均为 $\lambda=(1-a)2\pi f_x$。
+3. `advance` 按 $z[k+1]=z[k]+T_s\{K_i(e_I+\Delta u/K_p)-\lambda z[k]\}$ 推进一次。电流环传入已离散化的 $K_iT_s$，调用接口时把时间步置 1。两个电压环的泄放率均为 $\lambda=(1-a)2\pi f_x$。
 
 | 控制路径 | 积分坐标系 | $e_I$ 与退备行为 |
 |---|---|---|

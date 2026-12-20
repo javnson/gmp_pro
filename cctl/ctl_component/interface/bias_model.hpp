@@ -2,12 +2,13 @@
 /**
  * @file bias_model.hpp
  * @brief Provides helper functions to calculate ADC bias values for common sensor configurations.
- * @details C++17 floating-point control API derived from ctl/component/interface/bias_model.h.
+ * @details C++17 control API derived from ctl/component/interface/bias_model.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -15,12 +16,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides helper functions to calculate ADC bias values for common sensor configurations.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct bias_model
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
 

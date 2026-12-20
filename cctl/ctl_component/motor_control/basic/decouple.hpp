@@ -2,12 +2,13 @@
 /**
  * @file decouple.hpp
  * @brief Provides voltage feed-forward decoupling functions for motor control.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/basic/decouple.h.
+ * @details C++17 control API derived from ctl/component/motor_control/basic/decouple.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -15,12 +16,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides voltage feed-forward decoupling functions for motor control.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct decouple
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;             ///< Shared type from control_math.

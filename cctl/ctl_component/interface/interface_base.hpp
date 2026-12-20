@@ -2,12 +2,13 @@
 /**
  * @file interface_base.hpp
  * @brief Defines the basic data interface types for control peripherals like ADC, DAC, and PWM.
- * @details C++17 floating-point control API derived from ctl/component/interface/interface_base.h.
+ * @details C++17 control API derived from ctl/component/interface/interface_base.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -15,12 +16,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Defines the basic data interface types for control peripherals like ADC, DAC, and PWM.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct interface_base
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                   ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;       ///< Shared type from control_math.
     using vector2_gt = typename control_math<CtlScalar>::vector2_gt; ///< Shared type from control_math.
@@ -33,13 +33,16 @@ template <typename CtlScalar = float> struct interface_base
      * - For ADC/CAP: Output result (scaled and biased).
      * - For DAC/PWM: Input target value.
      */
-    typedef struct _tag_channel_base_t
+    struct adc_ift
     {
         /**
          * @brief Signal value in the interface domain.
          */
         ctrl_gt value;
-    } adc_ift, dac_ift, pwm_ift, cap_ift;
+    };
+    using dac_ift = adc_ift; ///< Alternate name for the same state.
+    using pwm_ift = adc_ift; ///< Alternate name for the same state.
+    using cap_ift = adc_ift; ///< Alternate name for the same state.
 
     /**
      * @brief Gets the result from a single ADC channel interface.
@@ -77,33 +80,33 @@ template <typename CtlScalar = float> struct interface_base
     /**
      * @brief Base structure for a dual-channel peripheral interface.
      */
-    typedef struct _tag_dual_channel_base_t
+    struct dual_adc_ift
     {
         /**
          * @brief Signal value in the interface domain.
          */
         vector2_gt value;
-    } dual_adc_ift, dual_dac_ift, dual_pwm_ift;
 
-    /**
-     * @brief Gets the differential result from a dual ADC interface (ch0 - ch1).
-     * @param[in] adc Pointer to the `dual_adc_ift` object.
-     * @return The differential value.
-     */
-    static inline ctrl_gt ctl_get_adc_diff_result(dual_adc_ift* adc)
-    {
-        return adc->value.dat[0] - adc->value.dat[1];
-    }
+        /**
+         * @brief Gets the differential result from a dual ADC interface (ch0 - ch1).
+         * @return The differential value.
+         */
+        ctrl_gt get_adc_diff_result()
+        {
+            return this->value.dat[0] - this->value.dat[1];
+        }
 
-    /**
-     * @brief Gets the result from a dual ADC interface as a 2D vector.
-     * @param[in] adc Pointer to the `dual_adc_ift` object.
-     * @param[out] vec Pointer to a `vector2_gt` to store the result.
-     */
-    static inline void ctl_get_dual_adc_result_vec(dual_adc_ift* adc, vector2_gt* vec)
-    {
-        control_math<CtlScalar>::ctl_vector2_copy(vec, &adc->value);
-    }
+        /**
+         * @brief Gets the result from a dual ADC interface as a 2D vector.
+         * @param[out] vec Pointer to a `vector2_gt` to store the result.
+         */
+        void get_dual_adc_result_vec(vector2_gt* vec)
+        {
+            *vec = this->value;
+        }
+    };
+    using dual_dac_ift = dual_adc_ift; ///< Alternate name for the same state.
+    using dual_pwm_ift = dual_adc_ift; ///< Alternate name for the same state.
 
     /**
      * @brief Sets the targets for a dual PWM interface.
@@ -124,7 +127,7 @@ template <typename CtlScalar = float> struct interface_base
      */
     static inline void ctl_set_dual_pwm_vec(dual_pwm_ift* pwm, vector2_gt* vec)
     {
-        control_math<CtlScalar>::ctl_vector2_copy(&pwm->value, vec);
+        pwm->value = *vec;
     }
 
     /**
@@ -142,23 +145,29 @@ template <typename CtlScalar = float> struct interface_base
     /**
      * @brief Base structure for a three-channel peripheral interface.
      */
-    typedef struct _tag_tri_channel_base_t
+    struct tri_adc_ift
     {
         /**
          * @brief Signal value in the interface domain.
          */
         vector3_gt value;
-    } tri_adc_ift, tri_dac_ift, tri_pwm_ift;
+    };
+    using tri_dac_ift = tri_adc_ift; ///< Alternate name for the same state.
+    using tri_pwm_ift = tri_adc_ift; ///< Alternate name for the same state.
 
     /**
      * @brief Base structure for a four-channel peripheral interface.
      */
-    typedef struct _tag_quad_channel_base_t
+    struct quad_adc_ift
     {
         /**
          * @brief Signal value in the interface domain.
          */
         vector4_gt value;
-    } quad_adc_ift, quad_dac_ift, quad_pwm_ift;
+    };
+    using quad_dac_ift = quad_adc_ift; ///< Alternate name for the same state.
+    using quad_pwm_ift = quad_adc_ift; ///< Alternate name for the same state.
+
+    using state = dual_adc_ift; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

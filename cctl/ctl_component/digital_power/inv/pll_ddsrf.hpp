@@ -2,7 +2,7 @@
 /**
  * @file pll_ddsrf.hpp
  * @brief Decoupled dual synchronous-frame PLL for unbalanced grid voltages.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/pll_ddsrf.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/pll_ddsrf.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_pll_ddsrf.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_filter.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Decoupled dual synchronous-frame PLL for unbalanced grid voltages.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct pll_ddsrf
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_filter_IIR1_t =
         typename discrete_filter<CtlScalar>::ctl_filter_IIR1_t;            ///< Shared type from discrete_filter.
@@ -37,7 +37,7 @@ template <typename CtlScalar = float> struct pll_ddsrf
      * @details This PLL structure handles unbalanced grid conditions by decoupling the
      * positive and negative sequence components.
      */
-    typedef struct _tag_ddsrf_pll
+    struct ddsrf_pll_t
     {
         /**
          * @brief Alpha-axis voltage input in p.u.
@@ -115,142 +115,126 @@ template <typename CtlScalar = float> struct pll_ddsrf
          * @brief Negative-sequence q-axis voltage filter.
          */
         ctl_filter_IIR1_t lpf_neg_q;
-    } ddsrf_pll_t;
 
-    /**
-     * @brief Reset sequence filters and phase state to zero angle and nominal frequency.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     */
-    static inline void ctl_clear_ddsrf_pll(ddsrf_pll_t* pll)
-    {
-        pll->e_alpha = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->e_beta = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->e_error = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->theta = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->freq_pu = ((ctrl_gt)((CtlScalar)(1.0)));
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(pll->theta, &pll->phasor);
-        control_math<CtlScalar>::ctl_vector2_clear(&pll->v_pos_raw);
-        control_math<CtlScalar>::ctl_vector2_clear(&pll->v_neg_raw);
-        control_math<CtlScalar>::ctl_vector2_clear(&pll->v_pos_dc);
-        control_math<CtlScalar>::ctl_vector2_clear(&pll->v_neg_dc);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&pll->lpf_pos_d);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&pll->lpf_pos_q);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&pll->lpf_neg_d);
-        discrete_filter<CtlScalar>::ctl_clear_filter_iir1(&pll->lpf_neg_q);
-        continuous_pid<CtlScalar>::ctl_clear_pid(&pll->pid_pll);
-        pll->v_pos_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-        pll->v_neg_mag = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Reset sequence filters and phase state to zero angle and nominal frequency.
+         */
+        void clear()
+        {
+            this->e_alpha = CtlScalar(0.0);
+            this->e_beta = CtlScalar(0.0);
+            this->e_error = CtlScalar(0.0);
+            this->theta = CtlScalar(0.0);
+            this->freq_pu = CtlScalar(1.0);
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta, &this->phasor);
+            this->v_pos_raw = {};
+            this->v_neg_raw = {};
+            this->v_pos_dc = {};
+            this->v_neg_dc = {};
+            this->lpf_pos_d.clear_filter_iir1();
+            this->lpf_pos_q.clear_filter_iir1();
+            this->lpf_neg_d.clear_filter_iir1();
+            this->lpf_neg_q.clear_filter_iir1();
+            this->pid_pll.clear();
+            this->v_pos_mag = CtlScalar(0.0);
+            this->v_neg_mag = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Extract the positive sequence in two rotating frames and advance the electrical angle at f_ctrl.
-     * @details The phasor is evaluated at the start of the sample. The returned electrical angle includes the
-     * current frequency increment.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] alpha Stationary alpha-axis voltage in p.u.
-     * @param[in] beta Stationary beta-axis voltage in p.u.
-     * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
-     */
-    static inline ctrl_gt ctl_step_ddsrf_pll(ddsrf_pll_t* pll, ctrl_gt alpha, ctrl_gt beta)
-    {
-        pll->e_alpha = alpha;
-        pll->e_beta = beta;
-        ctl_vector2_t v_ab_2;
-        v_ab_2.dat[control_math<CtlScalar>::phase_alpha] = alpha;
-        v_ab_2.dat[control_math<CtlScalar>::phase_beta] = beta;
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(pll->theta, &pll->phasor);
-        control_math<CtlScalar>::ctl_set_phasor_via_angle(((CtlScalar)((CtlScalar)(pll->theta) * 2.0)),
-            &pll->phasor_2w);
-        ctrl_gt cos_2theta = pll->phasor_2w.dat[control_math<CtlScalar>::phasor_cos];
-        ctrl_gt sin_2theta = pll->phasor_2w.dat[control_math<CtlScalar>::phasor_sin];
-        control_math<CtlScalar>::ctl_ct_park2(&v_ab_2, &pll->phasor, &pll->v_pos_raw);
-        control_math<CtlScalar>::ctl_ct_park2_neg(&v_ab_2, &pll->phasor, &pll->v_neg_raw);
-        ctrl_gt term_p1 =
-            control_math<CtlScalar>::scalar_mul((pll->v_neg_dc.dat[control_math<CtlScalar>::phase_d]), (cos_2theta));
-        ctrl_gt term_p2 =
-            control_math<CtlScalar>::scalar_mul((pll->v_neg_dc.dat[control_math<CtlScalar>::phase_q]), (sin_2theta));
-        ctrl_gt term_p3 =
-            control_math<CtlScalar>::scalar_mul((pll->v_neg_dc.dat[control_math<CtlScalar>::phase_q]), (cos_2theta));
-        ctrl_gt term_p4 =
-            control_math<CtlScalar>::scalar_mul((pll->v_neg_dc.dat[control_math<CtlScalar>::phase_d]), (sin_2theta));
-        ctrl_gt v_pos_d_decoupled = pll->v_pos_raw.dat[control_math<CtlScalar>::phase_d] - (term_p1 + term_p2);
-        ctrl_gt v_pos_q_decoupled = pll->v_pos_raw.dat[control_math<CtlScalar>::phase_q] - (term_p3 - term_p4);
-        ctrl_gt term_n1 =
-            control_math<CtlScalar>::scalar_mul((pll->v_pos_dc.dat[control_math<CtlScalar>::phase_d]), (cos_2theta));
-        ctrl_gt term_n2 =
-            control_math<CtlScalar>::scalar_mul((pll->v_pos_dc.dat[control_math<CtlScalar>::phase_q]), (sin_2theta));
-        ctrl_gt term_n3 =
-            control_math<CtlScalar>::scalar_mul((pll->v_pos_dc.dat[control_math<CtlScalar>::phase_q]), (cos_2theta));
-        ctrl_gt term_n4 =
-            control_math<CtlScalar>::scalar_mul((pll->v_pos_dc.dat[control_math<CtlScalar>::phase_d]), (sin_2theta));
-        ctrl_gt v_neg_d_decoupled = pll->v_neg_raw.dat[control_math<CtlScalar>::phase_d] - (term_n1 - term_n2);
-        ctrl_gt v_neg_q_decoupled = pll->v_neg_raw.dat[control_math<CtlScalar>::phase_q] - (term_n3 + term_n4);
-        pll->v_pos_dc.dat[control_math<CtlScalar>::phase_d] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&pll->lpf_pos_d, v_pos_d_decoupled);
-        pll->v_pos_dc.dat[control_math<CtlScalar>::phase_q] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&pll->lpf_pos_q, v_pos_q_decoupled);
-        pll->v_neg_dc.dat[control_math<CtlScalar>::phase_d] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&pll->lpf_neg_d, v_neg_d_decoupled);
-        pll->v_neg_dc.dat[control_math<CtlScalar>::phase_q] =
-            discrete_filter<CtlScalar>::ctl_step_filter_iir1(&pll->lpf_neg_q, v_neg_q_decoupled);
-        pll->e_error = pll->v_pos_dc.dat[control_math<CtlScalar>::phase_q];
-        continuous_pid<CtlScalar>::ctl_step_pid_par(&pll->pid_pll, pll->e_error);
-        pll->freq_pu = ((ctrl_gt)((CtlScalar)(1.0))) + pll->pid_pll.out;
-        pll->theta += control_math<CtlScalar>::scalar_mul((pll->freq_pu), (pll->freq_sf));
-        pll->theta = ((CtlScalar)(((CtlScalar)(pll->theta)) - ((int32_t)(pll->theta))));
-        pll->v_pos_mag = pll->v_pos_dc.dat[control_math<CtlScalar>::phase_d];
-        pll->v_neg_mag = pll->v_neg_dc.dat[control_math<CtlScalar>::phase_d];
-        return pll->theta;
-    }
+        /**
+         * @brief Extract the positive sequence in two rotating frames and advance the electrical angle at f_ctrl.
+         * @details The phasor is evaluated at the start of the sample. The returned electrical angle includes the
+         * current frequency increment.
+         * @param[in] alpha Stationary alpha-axis voltage in p.u.
+         * @param[in] beta Stationary beta-axis voltage in p.u.
+         * @return Updated electrical angle in turns, 1.0 == 2*pi rad.
+         */
+        ctrl_gt step(ctrl_gt alpha, ctrl_gt beta)
+        {
+            this->e_alpha = alpha;
+            this->e_beta = beta;
+            ctl_vector2_t v_ab_2;
+            v_ab_2.dat[control_math<CtlScalar>::phase_alpha] = alpha;
+            v_ab_2.dat[control_math<CtlScalar>::phase_beta] = beta;
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(this->theta, &this->phasor);
+            control_math<CtlScalar>::ctl_set_phasor_via_angle(CtlScalar(CtlScalar(this->theta) * 2.0),
+                &this->phasor_2w);
+            ctrl_gt cos_2theta = this->phasor_2w.dat[control_math<CtlScalar>::phasor_cos];
+            ctrl_gt sin_2theta = this->phasor_2w.dat[control_math<CtlScalar>::phasor_sin];
+            this->v_pos_raw = v_ab_2.rotated(this->phasor.phasor().conj());
+            this->v_neg_raw = v_ab_2.rotated(this->phasor.phasor());
+            ctrl_gt term_p1 = (this->v_neg_dc.dat[control_math<CtlScalar>::phase_d] * cos_2theta);
+            ctrl_gt term_p2 = (this->v_neg_dc.dat[control_math<CtlScalar>::phase_q] * sin_2theta);
+            ctrl_gt term_p3 = (this->v_neg_dc.dat[control_math<CtlScalar>::phase_q] * cos_2theta);
+            ctrl_gt term_p4 = (this->v_neg_dc.dat[control_math<CtlScalar>::phase_d] * sin_2theta);
+            ctrl_gt v_pos_d_decoupled = this->v_pos_raw.dat[control_math<CtlScalar>::phase_d] - (term_p1 + term_p2);
+            ctrl_gt v_pos_q_decoupled = this->v_pos_raw.dat[control_math<CtlScalar>::phase_q] - (term_p3 - term_p4);
+            ctrl_gt term_n1 = (this->v_pos_dc.dat[control_math<CtlScalar>::phase_d] * cos_2theta);
+            ctrl_gt term_n2 = (this->v_pos_dc.dat[control_math<CtlScalar>::phase_q] * sin_2theta);
+            ctrl_gt term_n3 = (this->v_pos_dc.dat[control_math<CtlScalar>::phase_q] * cos_2theta);
+            ctrl_gt term_n4 = (this->v_pos_dc.dat[control_math<CtlScalar>::phase_d] * sin_2theta);
+            ctrl_gt v_neg_d_decoupled = this->v_neg_raw.dat[control_math<CtlScalar>::phase_d] - (term_n1 - term_n2);
+            ctrl_gt v_neg_q_decoupled = this->v_neg_raw.dat[control_math<CtlScalar>::phase_q] - (term_n3 + term_n4);
+            this->v_pos_dc.dat[control_math<CtlScalar>::phase_d] = this->lpf_pos_d.step_filter_iir1(v_pos_d_decoupled);
+            this->v_pos_dc.dat[control_math<CtlScalar>::phase_q] = this->lpf_pos_q.step_filter_iir1(v_pos_q_decoupled);
+            this->v_neg_dc.dat[control_math<CtlScalar>::phase_d] = this->lpf_neg_d.step_filter_iir1(v_neg_d_decoupled);
+            this->v_neg_dc.dat[control_math<CtlScalar>::phase_q] = this->lpf_neg_q.step_filter_iir1(v_neg_q_decoupled);
+            this->e_error = this->v_pos_dc.dat[control_math<CtlScalar>::phase_q];
+            this->pid_pll.step_par(this->e_error);
+            this->freq_pu = CtlScalar(1.0) + this->pid_pll.out;
+            this->theta += (this->freq_pu * this->freq_sf);
+            this->theta = CtlScalar(CtlScalar(this->theta) - ((int32_t)(this->theta)));
+            this->v_pos_mag = this->v_pos_dc.dat[control_math<CtlScalar>::phase_d];
+            this->v_neg_mag = this->v_neg_dc.dat[control_math<CtlScalar>::phase_d];
+            return this->theta;
+        }
 
-    /**
-     * @brief Initialize both rotating frames, decoupling filters and the PLL regulator.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] f_base Nominal electrical frequency in Hz.
-     * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
-     * @param[in] pid_ki PLL integral gain per second.
-     * @param[in] f_ctrl Positive PLL execution rate in Hz.
-     * @param[in] decoupling_fc Cutoff frequency of the sequence decoupling filters in Hz.
-     */
-    static inline void ctl_init_ddsrf_pll(ddsrf_pll_t* pll,
-        parameter_gt f_base,
-        parameter_gt pid_kp,
-        parameter_gt pid_ki,
-        parameter_gt f_ctrl,
-        parameter_gt decoupling_fc)
-    {
-        ctl_clear_ddsrf_pll(pll);
-        pll->freq_sf = ((ctrl_gt)((CtlScalar)(f_base / f_ctrl)));
-        continuous_pid<CtlScalar>::ctl_init_pid(&pll->pid_pll, pid_kp, pid_ki, 0, f_ctrl);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&pll->lpf_pos_d, f_ctrl, decoupling_fc);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&pll->lpf_pos_q, f_ctrl, decoupling_fc);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&pll->lpf_neg_d, f_ctrl, decoupling_fc);
-        discrete_filter<CtlScalar>::ctl_init_filter_iir1_lpf(&pll->lpf_neg_q, f_ctrl, decoupling_fc);
-    }
+        /**
+         * @brief Initialize both rotating frames, decoupling filters and the PLL regulator.
+         * @param[in] f_base Nominal electrical frequency in Hz.
+         * @param[in] pid_kp PLL proportional gain in p.u. frequency per p.u. voltage.
+         * @param[in] pid_ki PLL integral gain per second.
+         * @param[in] f_ctrl Positive PLL execution rate in Hz.
+         * @param[in] decoupling_fc Cutoff frequency of the sequence decoupling filters in Hz.
+         */
+        void init(parameter_gt f_base,
+            parameter_gt pid_kp,
+            parameter_gt pid_ki,
+            parameter_gt f_ctrl,
+            parameter_gt decoupling_fc)
+        {
+            this->clear();
+            this->freq_sf = CtlScalar(f_base / f_ctrl);
+            this->pid_pll.init(pid_kp, pid_ki, 0, f_ctrl);
+            this->lpf_pos_d.init_filter_iir1_lpf(f_ctrl, decoupling_fc);
+            this->lpf_pos_q.init_filter_iir1_lpf(f_ctrl, decoupling_fc);
+            this->lpf_neg_d.init_filter_iir1_lpf(f_ctrl, decoupling_fc);
+            this->lpf_neg_q.init_filter_iir1_lpf(f_ctrl, decoupling_fc);
+        }
 
-    /**
-     * @brief Derive the DDSRF regulator and decoupling filters from the design bandwidth.
-     * @param[in,out] pll PLL state, frequency estimate and electrical phase accumulator.
-     * @param[in] f_base Nominal electrical frequency in Hz.
-     * @param[in] f_ctrl Positive PLL execution rate in Hz.
-     * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
-     * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
-     */
-    static inline void ctl_init_ddsrf_pll_auto_tune(ddsrf_pll_t* pll,
-        parameter_gt f_base,
-        parameter_gt f_ctrl,
-        parameter_gt voltage_mag,
-        parameter_gt bandwidth_hz)
-    {
-        parameter_gt omega_n = ((parameter_gt)(6.283185307179586476925286766559)) * bandwidth_hz;
-        parameter_gt loop_gain_constant = ((parameter_gt)(6.283185307179586476925286766559)) * voltage_mag * f_base;
-        if (loop_gain_constant < 0.0001f)
-            loop_gain_constant = 0.0001f;
-        parameter_gt damping = 0.707f;
-        parameter_gt kp = (2.0f * damping * omega_n) / loop_gain_constant;
-        parameter_gt ki = (omega_n * omega_n) / loop_gain_constant;
-        parameter_gt decoupling_fc = f_base / 1.414f;
-        ctl_init_ddsrf_pll(pll, f_base, kp, ki, f_ctrl, decoupling_fc);
-    }
+        /**
+         * @brief Derive the DDSRF regulator and decoupling filters from the design bandwidth.
+         * @param[in] f_base Nominal electrical frequency in Hz.
+         * @param[in] f_ctrl Positive PLL execution rate in Hz.
+         * @param[in] voltage_mag Expected positive-sequence voltage magnitude in p.u.
+         * @param[in] bandwidth_hz Target PLL bandwidth in Hz.
+         */
+        void init_auto_tune(parameter_gt f_base,
+            parameter_gt f_ctrl,
+            parameter_gt voltage_mag,
+            parameter_gt bandwidth_hz)
+        {
+            parameter_gt omega_n = CtlScalar(6.283185307179586476925286766559) * bandwidth_hz;
+            parameter_gt loop_gain_constant = CtlScalar(6.283185307179586476925286766559) * voltage_mag * f_base;
+            if (loop_gain_constant < 0.0001f)
+                loop_gain_constant = 0.0001f;
+            parameter_gt damping = 0.707f;
+            parameter_gt kp = (2.0f * damping * omega_n) / loop_gain_constant;
+            parameter_gt ki = (omega_n * omega_n) / loop_gain_constant;
+            parameter_gt decoupling_fc = f_base / 1.414f;
+            this->init(f_base, kp, ki, f_ctrl, decoupling_fc);
+        }
+    };
+
+    using state = ddsrf_pll_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

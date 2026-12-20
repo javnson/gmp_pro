@@ -2,13 +2,14 @@
 /**
  * @file continuous_pid_aw.hpp
  * @brief Provides implementations for high-performance continuous-form discrete PID controllers with anti-windup.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/continuous/continuous_pid_aw.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/continuous/continuous_pid_aw.h.
  */
 // Implementation: ctl/component/intrinsic/continuous/src/ctl_continuous_pid_aw.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides implementations for high-performance continuous-form discrete PID controllers with anti-windup.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct continuous_pid_aw
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -30,7 +30,7 @@ template <typename CtlScalar = float> struct continuous_pid_aw
      * @brief Data structure for a PID controller with back-calculation anti-windup
      * and derivative low-pass filtering.
      */
-    typedef struct _tag_pid_anti_windup
+    struct ctl_pid_aw_t
     {
         /**
          * @brief Proportional gain coefficient.
@@ -80,165 +80,151 @@ template <typename CtlScalar = float> struct continuous_pid_aw
          * @brief The unsaturated output, used for back-calculation.
          */
         ctrl_gt out_without_sat;
-    } ctl_pid_aw_t;
 
-    /**
-     * @brief Executes one step of the parallel-form anti-windup PID controller.
-     * @details Math: U = Kp*e + Ki/s*e + Kd*s/(Tf*s+1)*e
-     * @param[in,out] hpid Pointer to the PID anti-windup instance.
-     * @param[in] input The current input error, e(n).
-     * @return ctrl_gt The calculated saturated controller output.
-     */
-    static inline ctrl_gt ctl_step_pid_aw_par(ctl_pid_aw_t* hpid, ctrl_gt input)
-    {
-        ctrl_gt d_raw = control_math<CtlScalar>::scalar_mul((input - hpid->dn), (hpid->kd));
-        hpid->d_term = hpid->d_term + control_math<CtlScalar>::scalar_mul((hpid->alpha_d), (d_raw - hpid->d_term));
-        hpid->out_without_sat = control_math<CtlScalar>::scalar_mul((input), (hpid->kp)) + hpid->sn + hpid->d_term;
-        hpid->out = control_math<CtlScalar>::saturation_static_inline((hpid->out_without_sat),
-            (hpid->out_max),
-            (hpid->out_min));
-        ctrl_gt back_calc_term = control_math<CtlScalar>::scalar_mul((hpid->out_without_sat - hpid->out), (hpid->kc));
-        hpid->sn = hpid->sn + control_math<CtlScalar>::scalar_mul((input), (hpid->ki)) - back_calc_term;
-        hpid->dn = input;
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one step of the parallel-form anti-windup PID controller.
+         * @details Math: U = Kp*e + Ki/s*e + Kd*s/(Tf*s+1)*e
+         * @param[in] input The current input error, e(n).
+         * @return ctrl_gt The calculated saturated controller output.
+         */
+        ctrl_gt step_par(ctrl_gt input)
+        {
+            ctrl_gt d_raw = ((input - this->dn) * this->kd);
+            this->d_term = this->d_term + (this->alpha_d * (d_raw - this->d_term));
+            this->out_without_sat = (input * this->kp) + this->sn + this->d_term;
+            this->out = control_math<CtlScalar>::saturation_static_inline((this->out_without_sat),
+                (this->out_max),
+                (this->out_min));
+            ctrl_gt back_calc_term = ((this->out_without_sat - this->out) * this->kc);
+            this->sn = this->sn + (input * this->ki) - back_calc_term;
+            this->dn = input;
+            return this->out;
+        }
 
-    /**
-     * @brief Executes one step of the series-form anti-windup PID controller.
-     * @details Math: U = Kp * [ e + 1/(Ti*s)*e + Td*s/(Tf*s+1)*e ]
-     * @param[in,out] hpid Pointer to the PID anti-windup instance.
-     * @param[in] input The current input error, e(n).
-     * @return ctrl_gt The calculated saturated controller output.
-     */
-    static inline ctrl_gt ctl_step_pid_aw_ser(ctl_pid_aw_t* hpid, ctrl_gt input)
-    {
-        ctrl_gt d_raw = control_math<CtlScalar>::scalar_mul((input - hpid->dn), (hpid->kd));
-        hpid->d_term = hpid->d_term + control_math<CtlScalar>::scalar_mul((hpid->alpha_d), (d_raw - hpid->d_term));
-        hpid->out_without_sat = control_math<CtlScalar>::scalar_mul((input + hpid->sn + hpid->d_term), (hpid->kp));
-        hpid->out = control_math<CtlScalar>::saturation_static_inline((hpid->out_without_sat),
-            (hpid->out_max),
-            (hpid->out_min));
-        ctrl_gt back_calc_term = control_math<CtlScalar>::scalar_mul((hpid->out_without_sat - hpid->out), (hpid->kc));
-        hpid->sn = hpid->sn + control_math<CtlScalar>::scalar_mul((input), (hpid->ki)) - back_calc_term;
-        hpid->dn = input;
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one step of the series-form anti-windup PID controller.
+         * @details Math: U = Kp * [ e + 1/(Ti*s)*e + Td*s/(Tf*s+1)*e ]
+         * @param[in] input The current input error, e(n).
+         * @return ctrl_gt The calculated saturated controller output.
+         */
+        ctrl_gt step_ser(ctrl_gt input)
+        {
+            ctrl_gt d_raw = ((input - this->dn) * this->kd);
+            this->d_term = this->d_term + (this->alpha_d * (d_raw - this->d_term));
+            this->out_without_sat = ((input + this->sn + this->d_term) * this->kp);
+            this->out = control_math<CtlScalar>::saturation_static_inline((this->out_without_sat),
+                (this->out_max),
+                (this->out_min));
+            ctrl_gt back_calc_term = ((this->out_without_sat - this->out) * this->kc);
+            this->sn = this->sn + (input * this->ki) - back_calc_term;
+            this->dn = input;
+            return this->out;
+        }
 
-    /**
-     * @brief Clears the internal states of the anti-windup PID controller.
-     * @param[out] hpid Pointer to the PID anti-windup instance.
-     */
-    static inline void ctl_clear_pid_aw(ctl_pid_aw_t* hpid)
-    {
-        hpid->dn = ((ctrl_gt)((CtlScalar)(0.0)));
-        hpid->sn = ((ctrl_gt)((CtlScalar)(0.0)));
-        hpid->d_term = ((ctrl_gt)((CtlScalar)(0.0)));
-        hpid->out = ((ctrl_gt)((CtlScalar)(0.0)));
-        hpid->out_without_sat = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
+        /**
+         * @brief Clears the internal states of the anti-windup PID controller.
+         */
+        void clear()
+        {
+            this->dn = CtlScalar(0.0);
+            this->sn = CtlScalar(0.0);
+            this->d_term = CtlScalar(0.0);
+            this->out = CtlScalar(0.0);
+            this->out_without_sat = CtlScalar(0.0);
+        }
 
-    /**
-     * @brief Sets the back-calculation gain for the anti-windup mechanism.
-     * @param[out] hpid Pointer to the PID anti-windup instance.
-     * @param[in] back_gain The new back-calculation gain (kc).
-     */
-    static inline void ctl_set_pid_aw_back_gain(ctl_pid_aw_t* hpid, ctrl_gt back_gain)
-    {
-        hpid->kc = back_gain;
-    }
+        /**
+         * @brief Sets the back-calculation gain for the anti-windup mechanism.
+         * @param[in] back_gain The new back-calculation gain (kc).
+         */
+        void set_back_gain(ctrl_gt back_gain)
+        {
+            this->kc = back_gain;
+        }
 
-    /**
-     * @brief Initializes a parallel-form PID controller with anti-windup.
-     * @warning MUST be used with `ctl_step_pid_aw_par` during execution.
-     * @param[out] hpid Pointer to the PID anti-windup instance.
-     * @param[in] kp Proportional gain.
-     * @param[in] Ti Integral time constant (seconds).
-     * @param[in] Td Derivative time constant (seconds).
-     * @param[in] Tf Derivative low-pass filter time constant (seconds). Set to 0 to disable filtering.
-     * @param[in] fs Sampling frequency (Hz).
-     */
-    static inline void ctl_init_pid_aw_par(ctl_pid_aw_t* hpid,
-        parameter_gt kp,
-        parameter_gt Ti,
-        parameter_gt Td,
-        parameter_gt Tf,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        hpid->kp = ((ctrl_gt)((CtlScalar)(kp)));
-        if (Ti <= 0.000001f)
+        /**
+         * @brief Initializes a parallel-form PID controller with anti-windup.
+         * @warning MUST be used with `ctl_step_pid_aw_par` during execution.
+         * @param[in] kp_arg Proportional gain.
+         * @param[in] Ti Integral time constant (seconds).
+         * @param[in] Td Derivative time constant (seconds).
+         * @param[in] Tf Derivative low-pass filter time constant (seconds). Set to 0 to disable filtering.
+         * @param[in] fs Sampling frequency (Hz).
+         */
+        void init_par(parameter_gt kp_arg, parameter_gt Ti, parameter_gt Td, parameter_gt Tf, parameter_gt fs)
         {
-            hpid->ki = ((ctrl_gt)((CtlScalar)(0.0)));
+            assert(fs > 0.0f);
+            this->kp = CtlScalar(kp_arg);
+            if (Ti <= 0.000001f)
+            {
+                this->ki = CtlScalar(0.0);
+            }
+            else
+            {
+                this->ki = ((ctrl_gt)(CtlScalar(kp_arg / (fs * Ti))));
+            }
+            this->kd = CtlScalar(kp_arg * fs * Td);
+            if (Tf <= 0.0f)
+            {
+                this->alpha_d = CtlScalar(1.0);
+            }
+            else
+            {
+                this->alpha_d = ((ctrl_gt)(CtlScalar((1.0f / fs) / (Tf + (1.0f / fs)))));
+            }
+            if (kp_arg < 0.7f)
+                this->kc = CtlScalar(1.3f);
+            else if (kp_arg > 2.0f)
+                this->kc = CtlScalar(0.5);
+            else
+                this->kc = CtlScalar(1.0f / kp_arg);
+            this->out_min = (-CtlScalar(1.0));
+            this->out_max = CtlScalar(1.0);
+            this->clear();
         }
-        else
-        {
-            hpid->ki = ((ctrl_gt)((CtlScalar)(kp / (fs * Ti))));
-        }
-        hpid->kd = ((ctrl_gt)((CtlScalar)(kp * fs * Td)));
-        if (Tf <= 0.0f)
-        {
-            hpid->alpha_d = ((ctrl_gt)((CtlScalar)(1.0)));
-        }
-        else
-        {
-            hpid->alpha_d = ((ctrl_gt)((CtlScalar)((1.0f / fs) / (Tf + (1.0f / fs)))));
-        }
-        if (kp < 0.7f)
-            hpid->kc = ((ctrl_gt)((CtlScalar)(1.3f)));
-        else if (kp > 2.0f)
-            hpid->kc = ((ctrl_gt)((CtlScalar)(0.5)));
-        else
-            hpid->kc = ((ctrl_gt)((CtlScalar)(1.0f / kp)));
-        hpid->out_min = (-((ctrl_gt)((CtlScalar)(1.0))));
-        hpid->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        ctl_clear_pid_aw(hpid);
-    }
 
-    /**
-     * @brief Initializes a series-form PID controller with anti-windup.
-     * @warning MUST be used with `ctl_step_pid_aw_ser` during execution.
-     * @param[out] hpid Pointer to the PID anti-windup instance.
-     * @param[in] kp Proportional gain.
-     * @param[in] Ti Integral time constant (seconds).
-     * @param[in] Td Derivative time constant (seconds).
-     * @param[in] Tf Derivative low-pass filter time constant (seconds). Set to 0 to disable filtering.
-     * @param[in] fs Sampling frequency (Hz).
-     */
-    static inline void ctl_init_pid_aw_ser(ctl_pid_aw_t* hpid,
-        parameter_gt kp,
-        parameter_gt Ti,
-        parameter_gt Td,
-        parameter_gt Tf,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        hpid->kp = ((ctrl_gt)((CtlScalar)(kp)));
-        if (Ti <= 0.000001f)
+        /**
+         * @brief Initializes a series-form PID controller with anti-windup.
+         * @warning MUST be used with `ctl_step_pid_aw_ser` during execution.
+         * @param[in] kp_arg Proportional gain.
+         * @param[in] Ti Integral time constant (seconds).
+         * @param[in] Td Derivative time constant (seconds).
+         * @param[in] Tf Derivative low-pass filter time constant (seconds). Set to 0 to disable filtering.
+         * @param[in] fs Sampling frequency (Hz).
+         */
+        void init_ser(parameter_gt kp_arg, parameter_gt Ti, parameter_gt Td, parameter_gt Tf, parameter_gt fs)
         {
-            hpid->ki = ((ctrl_gt)((CtlScalar)(0.0)));
+            assert(fs > 0.0f);
+            this->kp = CtlScalar(kp_arg);
+            if (Ti <= 0.000001f)
+            {
+                this->ki = CtlScalar(0.0);
+            }
+            else
+            {
+                this->ki = ((ctrl_gt)(CtlScalar(1.0f / (fs * Ti))));
+            }
+            this->kd = CtlScalar(fs * Td);
+            if (Tf <= 0.0f)
+            {
+                this->alpha_d = CtlScalar(1.0);
+            }
+            else
+            {
+                this->alpha_d = ((ctrl_gt)(CtlScalar((1.0f / fs) / (Tf + (1.0f / fs)))));
+            }
+            if (kp_arg < 0.7f)
+                this->kc = CtlScalar(1.3f);
+            else if (kp_arg > 2.0f)
+                this->kc = CtlScalar(0.5);
+            else
+                this->kc = CtlScalar(1.0f / kp_arg);
+            this->out_min = (-CtlScalar(1.0));
+            this->out_max = CtlScalar(1.0);
+            this->clear();
         }
-        else
-        {
-            hpid->ki = ((ctrl_gt)((CtlScalar)(1.0f / (fs * Ti))));
-        }
-        hpid->kd = ((ctrl_gt)((CtlScalar)(fs * Td)));
-        if (Tf <= 0.0f)
-        {
-            hpid->alpha_d = ((ctrl_gt)((CtlScalar)(1.0)));
-        }
-        else
-        {
-            hpid->alpha_d = ((ctrl_gt)((CtlScalar)((1.0f / fs) / (Tf + (1.0f / fs)))));
-        }
-        if (kp < 0.7f)
-            hpid->kc = ((ctrl_gt)((CtlScalar)(1.3f)));
-        else if (kp > 2.0f)
-            hpid->kc = ((ctrl_gt)((CtlScalar)(0.5)));
-        else
-            hpid->kc = ((ctrl_gt)((CtlScalar)(1.0f / kp)));
-        hpid->out_min = (-((ctrl_gt)((CtlScalar)(1.0))));
-        hpid->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        ctl_clear_pid_aw(hpid);
-    }
+    };
+
+    using state = ctl_pid_aw_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

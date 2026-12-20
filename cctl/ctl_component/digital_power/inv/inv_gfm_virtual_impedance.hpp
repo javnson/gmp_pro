@@ -2,13 +2,14 @@
 /**
  * @file inv_gfm_virtual_impedance.hpp
  * @brief Grid-forming d-q virtual impedance correction and voltage limits.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h.
+ * @details C++17 control API derived from ctl/component/digital_power/inv/inv_gfm_virtual_impedance.h.
  */
 // Implementation: ctl/component/digital_power/inv/src/ctl_dp_gfm_virtual_impedance.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,22 +17,23 @@
 namespace cctl::ctl_component
 {
 /** @brief Grid-forming d-q virtual impedance correction and voltage limits.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct inv_gfm_virtual_impedance
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;             ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;             ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt;   ///< Shared type from control_math.
 
+    struct inv_gfm_virtual_impedance_init_t;
+
     /**
      * @brief Runtime d-q current input and impedance-corrected voltage request.
      */
-    typedef struct _tag_inv_gfm_virtual_impedance
+    struct inv_gfm_virtual_impedance_t
     {
         /**
          * @brief Measured d-q output current in p.u.
@@ -61,12 +63,111 @@ template <typename CtlScalar = float> struct inv_gfm_virtual_impedance
          * @brief Nonzero enables the control action.
          */
         fast_gt flag_enable;
-    } inv_gfm_virtual_impedance_t;
+
+        /**
+         * @brief Bind the inverter output current in the voltage reference frame.
+         * @param[in] idq_arg Live d-q output current in p.u. in the selected electrical frame.
+         */
+        void attach(ctl_vector2_t* idq_arg)
+        {
+            this->idq = idq_arg;
+        }
+
+        /**
+         * @brief Store the d-q voltage command before the virtual drop.
+         * @param[in] vd d-axis voltage command in p.u.
+         * @param[in] vq q-axis voltage command in p.u.
+         */
+        void set_base(ctrl_gt vd, ctrl_gt vq)
+        {
+            this->vdq_base.dat[control_math<CtlScalar>::phase_d] = vd;
+            this->vdq_base.dat[control_math<CtlScalar>::phase_q] = vq;
+        }
+
+        /**
+         * @brief Restore the unmodified base voltage without erasing its reference.
+         */
+        void clear()
+        {
+            this->vdq_ref = this->vdq_base;
+        }
+
+        /**
+         * @brief Subtract the complex impedance drop on subsequent samples.
+         */
+        void enable()
+        {
+            this->flag_enable = 1;
+        }
+
+        /**
+         * @brief Bypass the impedance drop while retaining the output magnitude limit.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+        }
+
+        /**
+         * @brief Calculate the d-q voltage request once per sample, then apply the magnitude bound.
+         * @details Supply current in the same frame as the base voltage even in bypass. The enabled calculation is Vref
+         * = Vbase - (R + jX) I. A positive voltage_limit bounds the vector in either mode.
+         */
+        void step()
+        {
+            ctrl_gt magnitude_sq;
+            ctrl_gt scale;
+
+            assert(this->idq);
+            if (this->flag_enable)
+            {
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_d] =
+                    this->vdq_base.dat[control_math<CtlScalar>::phase_d] -
+                    (this->resistance_pu * this->idq->dat[control_math<CtlScalar>::phase_d]) +
+                    (this->reactance_pu * this->idq->dat[control_math<CtlScalar>::phase_q]);
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_q] =
+                    this->vdq_base.dat[control_math<CtlScalar>::phase_q] -
+                    (this->resistance_pu * this->idq->dat[control_math<CtlScalar>::phase_q]) -
+                    (this->reactance_pu * this->idq->dat[control_math<CtlScalar>::phase_d]);
+            }
+            else
+            {
+                this->vdq_ref = this->vdq_base;
+            }
+            magnitude_sq = this->vdq_ref.squared_norm();
+            if ((this->voltage_limit > 0) && (magnitude_sq > (this->voltage_limit * this->voltage_limit)))
+            {
+                scale = (CtlScalar(this->voltage_limit) / std::sqrt((magnitude_sq)));
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_d] =
+                    (this->vdq_ref.dat[control_math<CtlScalar>::phase_d] * scale);
+                this->vdq_ref.dat[control_math<CtlScalar>::phase_q] =
+                    (this->vdq_ref.dat[control_math<CtlScalar>::phase_q] * scale);
+            }
+        }
+
+        /**
+         * @brief Configure the d-q impedance and optional magnitude limit with voltage-drop correction disabled.
+         * @param[in] init Virtual resistance, reactance and voltage limit in p.u.
+         */
+        void init(const inv_gfm_virtual_impedance_init_t* init)
+        {
+            assert(init);
+            assert(init->resistance_pu >= 0.0f);
+            assert(init->voltage_limit >= 0.0f);
+            this->idq = NULL;
+            this->resistance_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(init->resistance_pu))));
+            this->reactance_pu = ((ctrl_gt)(CtlScalar((parameter_gt)(init->reactance_pu))));
+            this->voltage_limit = ((ctrl_gt)(CtlScalar((parameter_gt)(init->voltage_limit))));
+            this->vdq_base = {};
+            this->vdq_ref = {};
+            this->flag_enable = {};
+        }
+    };
 
     /**
      * @brief Series impedance and output magnitude limit.
      */
-    typedef struct _tag_inv_gfm_virtual_impedance_init
+    struct inv_gfm_virtual_impedance_init_t
     {
         /**
          * @brief Nonnegative virtual series resistance in p.u.
@@ -80,125 +181,8 @@ template <typename CtlScalar = float> struct inv_gfm_virtual_impedance
          * @brief Voltage vector magnitude limit in p.u. Zero disables the limit.
          */
         parameter_gt voltage_limit;
-    } inv_gfm_virtual_impedance_init_t;
+    };
 
-    /**
-     * @brief Bind the inverter output current in the voltage reference frame.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     * @param[in] idq Live d-q output current in p.u. in the selected electrical frame.
-     */
-    static inline void ctl_attach_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance, ctl_vector2_t* idq)
-    {
-        assert(impedance);
-        impedance->idq = idq;
-    }
-
-    /**
-     * @brief Store the d-q voltage command before the virtual drop.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     * @param[in] vd d-axis voltage command in p.u.
-     * @param[in] vq q-axis voltage command in p.u.
-     */
-    static inline void ctl_set_inv_gfm_virtual_impedance_base(inv_gfm_virtual_impedance_t* impedance,
-        ctrl_gt vd,
-        ctrl_gt vq)
-    {
-        impedance->vdq_base.dat[control_math<CtlScalar>::phase_d] = vd;
-        impedance->vdq_base.dat[control_math<CtlScalar>::phase_q] = vq;
-    }
-
-    /**
-     * @brief Restore the unmodified base voltage without erasing its reference.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     */
-    static inline void ctl_clear_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
-    {
-        control_math<CtlScalar>::ctl_vector2_copy(&impedance->vdq_ref, &impedance->vdq_base);
-    }
-
-    /**
-     * @brief Subtract the complex impedance drop on subsequent samples.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     */
-    static inline void ctl_enable_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
-    {
-        impedance->flag_enable = 1;
-    }
-
-    /**
-     * @brief Bypass the impedance drop while retaining the output magnitude limit.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     */
-    static inline void ctl_disable_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
-    {
-        impedance->flag_enable = 0;
-    }
-
-    /**
-     * @brief Calculate the d-q voltage request once per sample, then apply the magnitude bound.
-     * @details Supply current in the same frame as the base voltage even in bypass. The enabled calculation is Vref
-     * = Vbase - (R + jX) I. A positive voltage_limit bounds the vector in either mode.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     */
-    static inline void ctl_step_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance)
-    {
-        ctrl_gt magnitude_sq;
-        ctrl_gt scale;
-        assert(impedance);
-        assert(impedance->idq);
-        if (impedance->flag_enable)
-        {
-            impedance->vdq_ref.dat[control_math<CtlScalar>::phase_d] =
-                impedance->vdq_base.dat[control_math<CtlScalar>::phase_d] -
-                control_math<CtlScalar>::scalar_mul((impedance->resistance_pu),
-                    (impedance->idq->dat[control_math<CtlScalar>::phase_d])) +
-                control_math<CtlScalar>::scalar_mul((impedance->reactance_pu),
-                    (impedance->idq->dat[control_math<CtlScalar>::phase_q]));
-            impedance->vdq_ref.dat[control_math<CtlScalar>::phase_q] =
-                impedance->vdq_base.dat[control_math<CtlScalar>::phase_q] -
-                control_math<CtlScalar>::scalar_mul((impedance->resistance_pu),
-                    (impedance->idq->dat[control_math<CtlScalar>::phase_q])) -
-                control_math<CtlScalar>::scalar_mul((impedance->reactance_pu),
-                    (impedance->idq->dat[control_math<CtlScalar>::phase_d]));
-        }
-        else
-        {
-            control_math<CtlScalar>::ctl_vector2_copy(&impedance->vdq_ref, &impedance->vdq_base);
-        }
-        magnitude_sq = control_math<CtlScalar>::ctl_vector2_mag_sq(&impedance->vdq_ref);
-        if ((impedance->voltage_limit > 0) &&
-            (magnitude_sq >
-                control_math<CtlScalar>::scalar_mul((impedance->voltage_limit), (impedance->voltage_limit))))
-        {
-            scale = control_math<CtlScalar>::scalar_div((impedance->voltage_limit), (std::sqrt((magnitude_sq))));
-            impedance->vdq_ref.dat[control_math<CtlScalar>::phase_d] =
-                control_math<CtlScalar>::scalar_mul((impedance->vdq_ref.dat[control_math<CtlScalar>::phase_d]),
-                    (scale));
-            impedance->vdq_ref.dat[control_math<CtlScalar>::phase_q] =
-                control_math<CtlScalar>::scalar_mul((impedance->vdq_ref.dat[control_math<CtlScalar>::phase_q]),
-                    (scale));
-        }
-    }
-
-    /**
-     * @brief Configure the d-q impedance and optional magnitude limit with voltage-drop correction disabled.
-     * @param[in,out] impedance Virtual impedance state with stored d-q base and output voltages.
-     * @param[in] init Virtual resistance, reactance and voltage limit in p.u.
-     */
-    static inline void ctl_init_inv_gfm_virtual_impedance(inv_gfm_virtual_impedance_t* impedance,
-        const inv_gfm_virtual_impedance_init_t* init)
-    {
-        assert(impedance);
-        assert(init);
-        assert(init->resistance_pu >= 0.0f);
-        assert(init->voltage_limit >= 0.0f);
-        impedance->idq = NULL;
-        impedance->resistance_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->resistance_pu))));
-        impedance->reactance_pu = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->reactance_pu))));
-        impedance->voltage_limit = ((ctrl_gt)((CtlScalar)((parameter_gt)(init->voltage_limit))));
-        control_math<CtlScalar>::ctl_vector2_clear(&impedance->vdq_base);
-        control_math<CtlScalar>::ctl_vector2_clear(&impedance->vdq_ref);
-        impedance->flag_enable = 0;
-    }
+    using state = inv_gfm_virtual_impedance_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

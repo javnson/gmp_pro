@@ -2,7 +2,7 @@
 /**
  * @file fsbb.hpp
  * @brief Header-only library for a 4-switch non-inverting Buck-Boost duty cycle calculation.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/dcdc/fsbb.h.
+ * @details C++17 control API derived from ctl/component/digital_power/dcdc/fsbb.h.
  */
 // Implementation: ctl/component/digital_power/dcdc/src/dcdc_fsbb_hw.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/digital_power/dcdc/dcdc_core.hpp>
 #include <cctl/ctl_component/interface/pwm_channel.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Header-only library for a 4-switch non-inverting Buck-Boost duty cycle calculation.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct fsbb
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_dcdc_core_init_t = typename dcdc_core<CtlScalar>::ctl_dcdc_core_init_t; ///< Shared type from dcdc_core.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t;          ///< Shared type from control_math.
@@ -35,7 +35,7 @@ template <typename CtlScalar = float> struct fsbb
     /**
      * @brief Comprehensive asset parameters for 4-Switch Buck-Boost auto-tuning.
      */
-    typedef struct _tag_4switch_buckboost_hardware_t
+    struct ctl_4switch_buckboost_hardware_t
     {
         /**
          * @brief System sampling and loop execution frequency (Hz).
@@ -113,12 +113,32 @@ template <typename CtlScalar = float> struct fsbb
          * @brief Target desired cross-over frequency for the outer voltage loop (Hz).
          */
         parameter_gt fc_voltage_loop;
-    } ctl_4switch_buckboost_hardware_t;
+
+        /**
+         * @brief Calculates the absolute worst-case RHPZ frequency occurring in the Boost region of the 4S-BB.
+         * @return parameter_gt The lowest RHPZ frequency in Hz.
+         */
+        parameter_gt fsbb_calc_worst_rhp_zero() const
+        {
+            assert(this->v_in_min > 0.0f);
+            assert(this->v_out_max > 0.0f);
+            assert(this->L_henry > 0.0f);
+            assert(this->R_load_min > 0.0f);
+            parameter_gt max_boost_d_prime = this->v_in_min / this->v_out_max;
+            if (max_boost_d_prime > 1.0f)
+            {
+                max_boost_d_prime = 1.0f;
+            }
+            parameter_gt worst_f_rhpz = (this->R_load_min * max_boost_d_prime * max_boost_d_prime) /
+                                        (CtlScalar(6.283185307179586476925286766559) * this->L_henry);
+            return worst_f_rhpz;
+        }
+    };
 
     /**
      * @brief Data structure for the FSBB Modulator.
      */
-    typedef struct _tag_fsbb_modulator_t
+    struct fsbb_modulator_t
     {
         /**
          * @brief Ch0: Buck leg (Q1), Ch1: Boost leg (Q4).
@@ -140,93 +160,82 @@ template <typename CtlScalar = float> struct fsbb
          * @brief Upper threshold for transition zone (e.g., 1.10).
          */
         ctrl_gt m_high;
-    } fsbb_modulator_t;
 
-    /**
-     * @brief Initializes the FSBB modulator.
-     * @param[out] mod Pointer to the FSBB modulator object.
-     * @param[in] m_low Lower threshold for transition zone (V_req / V_in ratio, e.g. 0.9).
-     * @param[in] m_high Upper threshold for transition zone (V_req / V_in ratio, e.g. 1.1).
-     * @param[in] full_scale Timer count representing full modulation.
-     * @param[in] duty_max Maximum duty ratio, where one denotes a full period.
-     * @param[in] duty_min Minimum duty ratio, where one denotes a full period.
-     */
-    static inline void ctl_init_fsbb_modulator(fsbb_modulator_t* mod,
-        pwm_gt full_scale,
-        ctrl_gt duty_max,
-        ctrl_gt duty_min,
-        ctrl_gt m_low,
-        ctrl_gt m_high)
-    {
-        pwm_channel<CtlScalar>::ctl_init_pwm_dual_channel(&mod->pwm, 0, full_scale);
-        mod->duty_max = duty_max;
-        mod->duty_min = duty_min;
-        mod->m_low = m_low;
-        mod->m_high = m_high;
-    }
-
-    /**
-     * @brief Executes the FSBB modulation step with Transition Zone blending.
-     * @details Solves the Non-Inverting Buck-Boost equation: V_out / V_in = D_buck / (1 - D_boost)
-     * @param[in,out] mod FSBB modulator instance.
-     * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
-     * @param[in] v_in Measured input voltage in p.u.
-     */
-    static inline void ctl_step_fsbb_modulator(fsbb_modulator_t* mod, ctrl_gt v_req, ctrl_gt v_in)
-    {
-        ctrl_gt v_in_safe = (v_in > ((ctrl_gt)((CtlScalar)(0.1f)))) ? v_in : ((ctrl_gt)((CtlScalar)(0.1f)));
-        ctrl_gt M = control_math<CtlScalar>::scalar_div((v_req), (v_in_safe));
-        ctrl_gt d_buck = ((ctrl_gt)((CtlScalar)(0.0)));
-        ctrl_gt d_boost = ((ctrl_gt)((CtlScalar)(0.0)));
-        if (M <= mod->m_low)
+        /**
+         * @brief Initializes the FSBB modulator.
+         * @param[in] m_low_arg Lower threshold for transition zone (V_req / V_in ratio, e.g. 0.9).
+         * @param[in] m_high_arg Upper threshold for transition zone (V_req / V_in ratio, e.g. 1.1).
+         * @param[in] full_scale Timer count representing full modulation.
+         * @param[in] duty_max_arg Maximum duty ratio, where one denotes a full period.
+         * @param[in] duty_min_arg Minimum duty ratio, where one denotes a full period.
+         */
+        void init(pwm_gt full_scale, ctrl_gt duty_max_arg, ctrl_gt duty_min_arg, ctrl_gt m_low_arg, ctrl_gt m_high_arg)
         {
-            d_boost = mod->duty_min;
-            d_buck = control_math<CtlScalar>::scalar_mul((M), (((ctrl_gt)((CtlScalar)(1.0))) - d_boost));
+            this->pwm.init(0, full_scale);
+            this->duty_max = duty_max_arg;
+            this->duty_min = duty_min_arg;
+            this->m_low = m_low_arg;
+            this->m_high = m_high_arg;
         }
-        else if (M >= mod->m_high)
-        {
-            d_buck = mod->duty_max;
-            d_boost = ((ctrl_gt)((CtlScalar)(1.0))) - control_math<CtlScalar>::scalar_div((d_buck), (M));
-        }
-        else
-        {
-            ctrl_gt w = control_math<CtlScalar>::scalar_div((M - mod->m_low), (mod->m_high - mod->m_low));
-            ctrl_gt d_buck_start =
-                control_math<CtlScalar>::scalar_mul((mod->m_low), (((ctrl_gt)((CtlScalar)(1.0))) - mod->duty_min));
-            ctrl_gt d_buck_end = mod->duty_max;
-            d_buck = d_buck_start + control_math<CtlScalar>::scalar_mul((w), (d_buck_end - d_buck_start));
-            ctrl_gt d_boost_start = mod->duty_min;
-            ctrl_gt d_boost_end =
-                ((ctrl_gt)((CtlScalar)(1.0))) - control_math<CtlScalar>::scalar_div((mod->duty_max), (mod->m_high));
-            d_boost = d_boost_start + control_math<CtlScalar>::scalar_mul((w), (d_boost_end - d_boost_start));
-        }
-        d_buck = control_math<CtlScalar>::saturation_static_inline((d_buck), (mod->duty_max), (mod->duty_min));
-        d_boost = control_math<CtlScalar>::saturation_static_inline((d_boost), (mod->duty_max), (mod->duty_min));
-        ctl_vector2_t raw_duty;
-        raw_duty.dat[0] = d_buck;
-        raw_duty.dat[1] = d_boost;
-        pwm_channel<CtlScalar>::ctl_step_pwm_dual_channel(&mod->pwm, &raw_duty);
-    }
 
-    /**
-     * @brief Retrieves the actual calculated compare value for the Buck Leg.
-     * @param[in] mod FSBB modulator instance.
-     * @return PWM compare value in timer counts.
-     */
-    static inline pwm_gt ctl_get_fsbb_buck_cmp(fsbb_modulator_t* mod)
-    {
-        return mod->pwm.value[0];
-    }
+        /**
+         * @brief Executes the FSBB modulation step with Transition Zone blending.
+         * @details Solves the Non-Inverting Buck-Boost equation: V_out / V_in = D_buck / (1 - D_boost)
+         * @param[in] v_req Requested voltage in p.u. on the same base as the measured voltage.
+         * @param[in] v_in Measured input voltage in p.u.
+         */
+        void step(ctrl_gt v_req, ctrl_gt v_in)
+        {
+            ctrl_gt v_in_safe = (v_in > CtlScalar(0.1f)) ? v_in : CtlScalar(0.1f);
+            ctrl_gt M = (CtlScalar(v_req) / v_in_safe);
+            ctrl_gt d_buck = CtlScalar(0.0);
+            ctrl_gt d_boost = CtlScalar(0.0);
+            if (M <= this->m_low)
+            {
+                d_boost = this->duty_min;
+                d_buck = (M * (CtlScalar(1.0) - d_boost));
+            }
+            else if (M >= this->m_high)
+            {
+                d_buck = this->duty_max;
+                d_boost = CtlScalar(1.0) - (CtlScalar(d_buck) / M);
+            }
+            else
+            {
+                ctrl_gt w = (CtlScalar((M - this->m_low)) / (this->m_high - this->m_low));
+                ctrl_gt d_buck_start = (this->m_low * (CtlScalar(1.0) - this->duty_min));
+                ctrl_gt d_buck_end = this->duty_max;
+                d_buck = d_buck_start + (w * (d_buck_end - d_buck_start));
+                ctrl_gt d_boost_start = this->duty_min;
+                ctrl_gt d_boost_end = CtlScalar(1.0) - (CtlScalar(this->duty_max) / this->m_high);
+                d_boost = d_boost_start + (w * (d_boost_end - d_boost_start));
+            }
+            d_buck = control_math<CtlScalar>::saturation_static_inline((d_buck), (this->duty_max), (this->duty_min));
+            d_boost = control_math<CtlScalar>::saturation_static_inline((d_boost), (this->duty_max), (this->duty_min));
+            ctl_vector2_t raw_duty;
+            raw_duty.dat[0] = d_buck;
+            raw_duty.dat[1] = d_boost;
+            this->pwm.step(&raw_duty);
+        }
 
-    /**
-     * @brief Retrieves the actual calculated compare value for the Boost Leg.
-     * @param[in] mod FSBB modulator instance.
-     * @return PWM compare value in timer counts.
-     */
-    static inline pwm_gt ctl_get_fsbb_boost_cmp(fsbb_modulator_t* mod)
-    {
-        return mod->pwm.value[1];
-    }
+        /**
+         * @brief Retrieves the actual calculated compare value for the Buck Leg.
+         * @return PWM compare value in timer counts.
+         */
+        pwm_gt get_fsbb_buck_cmp()
+        {
+            return this->pwm.value[0];
+        }
+
+        /**
+         * @brief Retrieves the actual calculated compare value for the Boost Leg.
+         * @return PWM compare value in timer counts.
+         */
+        pwm_gt get_fsbb_boost_cmp()
+        {
+            return this->pwm.value[1];
+        }
+    };
 
     /**
      * @brief Clamps cutoff frequency below Nyquist limit, or forces pure bypass if limits exceeded.
@@ -249,28 +258,6 @@ template <typename CtlScalar = float> struct fsbb
     }
 
     /**
-     * @brief Calculates the absolute worst-case RHPZ frequency occurring in the Boost region of the 4S-BB.
-     * @param[in] hw Pointer to the 4-Switch Buck-Boost hardware asset structure.
-     * @return parameter_gt The lowest RHPZ frequency in Hz.
-     */
-    static inline parameter_gt ctl_fsbb_calc_worst_rhp_zero(const ctl_4switch_buckboost_hardware_t* hw)
-    {
-        assert(hw != NULL);
-        assert(hw->v_in_min > 0.0f);
-        assert(hw->v_out_max > 0.0f);
-        assert(hw->L_henry > 0.0f);
-        assert(hw->R_load_min > 0.0f);
-        parameter_gt max_boost_d_prime = hw->v_in_min / hw->v_out_max;
-        if (max_boost_d_prime > 1.0f)
-        {
-            max_boost_d_prime = 1.0f;
-        }
-        parameter_gt worst_f_rhpz = (hw->R_load_min * max_boost_d_prime * max_boost_d_prime) /
-                                    (((parameter_gt)(6.283185307179586476925286766559)) * hw->L_henry);
-        return worst_f_rhpz;
-    }
-
-    /**
      * @brief Computes the unified single PID coefficient set for the 4-Switch Buck-Boost converter.
      * @param[out] init_config Pointer to the destination configuration profile to be populated.
      * @param[in] hw Pointer to the comprehensive 4S-BB hardware asset boundary structure.
@@ -283,7 +270,7 @@ template <typename CtlScalar = float> struct fsbb
         assert(hw->fs > 0.0f);
         assert(hw->v_base > 0.0f && hw->i_base > 0.0f);
         init_config->fs = hw->fs;
-        parameter_gt limit_f_rhpz = ctl_fsbb_calc_worst_rhp_zero(hw);
+        parameter_gt limit_f_rhpz = hw->fsbb_calc_worst_rhp_zero();
         parameter_gt max_safe_v_bandwidth = limit_f_rhpz * 0.2f;
         parameter_gt actual_fc_v = hw->fc_voltage_loop;
         if (actual_fc_v > max_safe_v_bandwidth)
@@ -296,7 +283,7 @@ template <typename CtlScalar = float> struct fsbb
         init_config->fc_i_load = ctl_fsbb_calc_safe_fc(hw->fs, hw->fc_current_loop * 5.0f);
         init_config->slope_v_pu_s = hw->slope_v_pu_s;
         init_config->slope_i_pu_s = hw->slope_i_pu_s;
-        parameter_gt raw_i_kp = ((parameter_gt)(6.283185307179586476925286766559)) * hw->fc_current_loop * hw->L_henry;
+        parameter_gt raw_i_kp = CtlScalar(6.283185307179586476925286766559) * hw->fc_current_loop * hw->L_henry;
         init_config->i_kp = raw_i_kp * (hw->i_base / hw->v_base);
         init_config->i_ki = init_config->i_kp * (hw->R_esr_ohm / hw->L_henry);
         init_config->i_kd = 0.0f;
@@ -310,7 +297,7 @@ template <typename CtlScalar = float> struct fsbb
             init_config->i_out_max = hw->v_cmd_max;
             init_config->i_out_min = hw->v_cmd_min;
         }
-        parameter_gt raw_v_kp = ((parameter_gt)(6.283185307179586476925286766559)) * actual_fc_v * hw->C_farad;
+        parameter_gt raw_v_kp = CtlScalar(6.283185307179586476925286766559) * actual_fc_v * hw->C_farad;
         parameter_gt max_boost_ratio = hw->v_out_max / hw->v_in_min;
         raw_v_kp = raw_v_kp * max_boost_ratio;
         init_config->v_kp = raw_v_kp * (hw->v_base / hw->i_base);
@@ -326,5 +313,7 @@ template <typename CtlScalar = float> struct fsbb
         init_config->v_out_max = hw->i_out_max;
         init_config->v_out_min = hw->i_out_min;
     }
+
+    using state = fsbb_modulator_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

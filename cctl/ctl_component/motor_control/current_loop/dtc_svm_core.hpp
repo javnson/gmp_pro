@@ -2,7 +2,7 @@
 /**
  * @file dtc_svm_core.hpp
  * @brief Implements an advanced DTC-SVM (Direct Torque Control - Space Vector Modulation) core.
- * @details C++17 floating-point control API derived from ctl/component/motor_control/current_loop/dtc_svm_core.h.
+ * @details C++17 control API derived from ctl/component/motor_control/current_loop/dtc_svm_core.h.
  */
 // Implementation: ctl/component/motor_control/current_loop/src/ctl_mc_dtc_svm_core.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Implements an advanced DTC-SVM (Direct Torque Control - Space Vector Modulation) core.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct dtc_svm_core
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                         ///< Selected control and coefficient type.
     using ctl_pid_t = typename continuous_pid<CtlScalar>::ctl_pid_t;       ///< Shared type from continuous_pid.
     using ctl_vector2_t = typename control_math<CtlScalar>::ctl_vector2_t; ///< Shared type from control_math.
@@ -33,7 +33,7 @@ template <typename CtlScalar = float> struct dtc_svm_core
     /**
      * @brief Initialization parameters for the DTC-SVM Controller.
      */
-    typedef struct _tag_dtc_svm_init
+    struct dtc_svm_init_t
     {
         /**
          * @brief Controller execution frequency (Hz).
@@ -83,12 +83,12 @@ template <typename CtlScalar = float> struct dtc_svm_core
          * @brief Torque loop bandwidth (Hz).
          */
         parameter_gt bw_torque;
-    } dtc_svm_init_t;
+    };
 
     /**
      * @brief Main structure for the DTC-SVM controller.
      */
-    typedef struct _tag_dtc_svm_ctrl
+    struct dtc_svm_ctrl_t
     {
         /**
          * @brief Measured alpha-beta stator currents (PU).
@@ -154,134 +154,128 @@ template <typename CtlScalar = float> struct dtc_svm_core
          * @brief Nonzero enables torque and flux control.
          */
         fast_gt flag_enable;
-    } dtc_svm_ctrl_t;
 
-    /**
-     * @brief Enable the DTC SVM.
-     * @param[in,out] mc DTC SVM controller instance.
-     */
-    static inline void ctl_enable_dtc_svm(dtc_svm_ctrl_t* mc)
-    {
-        mc->flag_enable = 1;
-    }
-
-    /**
-     * @brief Disable the DTC SVM.
-     * @param[in,out] mc DTC SVM controller instance.
-     */
-    static inline void ctl_disable_dtc_svm(dtc_svm_ctrl_t* mc)
-    {
-        mc->flag_enable = 0;
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vab_out);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vxy_ctrl);
-    }
-
-    /**
-     * @brief Sets the torque and flux references.
-     * @param[in,out] mc DTC SVM controller instance.
-     * @param[in] torque_ref Electromagnetic torque command in p.u.
-     * @param[in] flux_ref Stator flux magnitude command in p.u.
-     */
-    static inline void ctl_set_dtc_svm_ref(dtc_svm_ctrl_t* mc, ctrl_gt torque_ref, ctrl_gt flux_ref)
-    {
-        mc->torque_ref_pu = torque_ref;
-        mc->flux_ref_pu = flux_ref;
-    }
-
-    /**
-     * @brief Executes one step of the DTC-SVM Controller.
-     * @details Executed entirely in PU space. Uses the previous voltage command
-     * for the flux observer (Delay compensation).
-     * @param[in,out] mc DTC SVM controller instance.
-     */
-    static inline void ctl_step_dtc_svm(dtc_svm_ctrl_t* mc)
-    {
-        if (!mc->flag_enable)
-            return;
-        ctrl_gt i_alpha = mc->iab_meas->dat[0];
-        ctrl_gt i_beta = mc->iab_meas->dat[1];
-        ctrl_gt back_emf_alpha = mc->vab_out.dat[0] - control_math<CtlScalar>::scalar_mul((mc->coef_rs_pu), (i_alpha));
-        ctrl_gt back_emf_beta = mc->vab_out.dat[1] - control_math<CtlScalar>::scalar_mul((mc->coef_rs_pu), (i_beta));
-        mc->flux_ab_pu.dat[0] = control_math<CtlScalar>::scalar_mul((mc->coef_drift_comp), (mc->flux_ab_pu.dat[0])) +
-                                control_math<CtlScalar>::scalar_mul((mc->coef_ts_wbase), (back_emf_alpha));
-        mc->flux_ab_pu.dat[1] = control_math<CtlScalar>::scalar_mul((mc->coef_drift_comp), (mc->flux_ab_pu.dat[1])) +
-                                control_math<CtlScalar>::scalar_mul((mc->coef_ts_wbase), (back_emf_beta));
-        ctrl_gt flux_sq = control_math<CtlScalar>::scalar_mul((mc->flux_ab_pu.dat[0]), (mc->flux_ab_pu.dat[0])) +
-                          control_math<CtlScalar>::scalar_mul((mc->flux_ab_pu.dat[1]), (mc->flux_ab_pu.dat[1]));
-        mc->flux_mag_pu = std::sqrt((flux_sq));
-        mc->torque_est_pu = control_math<CtlScalar>::scalar_mul((mc->flux_ab_pu.dat[0]), (i_beta)) -
-                            control_math<CtlScalar>::scalar_mul((mc->flux_ab_pu.dat[1]), (i_alpha));
-        if (mc->flux_mag_pu > ((ctrl_gt)((CtlScalar)(0.01f))))
+        /**
+         * @brief Enable the DTC SVM.
+         */
+        void enable()
         {
-            mc->flux_phasor.dat[0] = control_math<CtlScalar>::scalar_div((mc->flux_ab_pu.dat[0]), (mc->flux_mag_pu));
-            mc->flux_phasor.dat[1] = control_math<CtlScalar>::scalar_div((mc->flux_ab_pu.dat[1]), (mc->flux_mag_pu));
+            this->flag_enable = 1;
         }
-        ctrl_gt flux_err = mc->flux_ref_pu - mc->flux_mag_pu;
-        ctrl_gt torque_err = mc->torque_ref_pu - mc->torque_est_pu;
-        mc->vxy_ctrl.dat[0] = continuous_pid<CtlScalar>::ctl_step_pid_ser(&mc->flux_ctrl, flux_err);
-        mc->vxy_ctrl.dat[1] = continuous_pid<CtlScalar>::ctl_step_pid_ser(&mc->torque_ctrl, torque_err);
-        ctrl_gt v_sq = control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[0]), (mc->vxy_ctrl.dat[0])) +
-                       control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[1]), (mc->vxy_ctrl.dat[1]));
-        ctrl_gt v_max_sq = control_math<CtlScalar>::scalar_mul((mc->v_max_pu), (mc->v_max_pu));
-        if (v_sq > v_max_sq)
-        {
-            ctrl_gt v_mag = std::sqrt((v_sq));
-            ctrl_gt scale = control_math<CtlScalar>::scalar_div((mc->v_max_pu), (v_mag));
-            mc->vxy_ctrl.dat[0] = control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[0]), (scale));
-            mc->vxy_ctrl.dat[1] = control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[1]), (scale));
-            continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(&mc->flux_ctrl,
-                mc->vxy_ctrl.dat[0]);
-            continuous_pid<CtlScalar>::ctl_pid_clamping_correction_using_real_output(&mc->torque_ctrl,
-                mc->vxy_ctrl.dat[1]);
-        }
-        mc->vab_out.dat[0] = control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[0]), (mc->flux_phasor.dat[0])) -
-                             control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[1]), (mc->flux_phasor.dat[1]));
-        mc->vab_out.dat[1] = control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[0]), (mc->flux_phasor.dat[1])) +
-                             control_math<CtlScalar>::scalar_mul((mc->vxy_ctrl.dat[1]), (mc->flux_phasor.dat[0]));
-    }
 
-    /**
-     * @brief Initialize the DTC SVM.
-     * @param[out] mc DTC SVM controller instance.
-     * @param[in] init Initialization parameters read during configuration.
-     */
-    static inline void ctl_init_dtc_svm(dtc_svm_ctrl_t* mc, const dtc_svm_init_t* init)
-    {
-        parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
-        parameter_gt Ts = 1.0f / fs_safe;
-        parameter_gt omega_base_elec =
-            (init->spd_base * 1000.0f) * ((parameter_gt)(3.141592653589793238462643383279)) / 30.0f * init->pole_pairs;
-        parameter_gt flux_base = init->v_base / omega_base_elec;
-        parameter_gt coef_ts_wbase_phy = Ts * omega_base_elec;
-        parameter_gt coef_rs_pu_phy = init->mtr_Rs * (init->i_base / init->v_base);
-        parameter_gt coef_drift_phy = 1.0f - (init->flux_drift_wc * Ts);
-        mc->coef_ts_wbase = ((ctrl_gt)((CtlScalar)(coef_ts_wbase_phy)));
-        mc->coef_rs_pu = ((ctrl_gt)((CtlScalar)(coef_rs_pu_phy)));
-        mc->coef_drift_comp = ((ctrl_gt)((CtlScalar)(coef_drift_phy)));
-        parameter_gt kp_flux = ((parameter_gt)(6.283185307179586476925286766559)) * init->bw_flux;
-        parameter_gt ki_flux = kp_flux * 10.0f;
-        parameter_gt kp_torque = init->bw_torque * 0.1f;
-        parameter_gt ki_torque = kp_torque * 50.0f;
-        mc->v_max_pu = ((ctrl_gt)((CtlScalar)((init->v_phase_limit * 1.4142f) / init->v_base)));
-        continuous_pid<CtlScalar>::ctl_init_pid(&mc->flux_ctrl, kp_flux, ki_flux, ((parameter_gt)(0.0)), fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&mc->flux_ctrl, mc->v_max_pu, -mc->v_max_pu);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&mc->flux_ctrl, mc->v_max_pu, -mc->v_max_pu);
-        continuous_pid<CtlScalar>::ctl_init_pid(&mc->torque_ctrl, kp_torque, ki_torque, ((parameter_gt)(0.0)), fs_safe);
-        continuous_pid<CtlScalar>::ctl_set_pid_limit(&mc->torque_ctrl, mc->v_max_pu, -mc->v_max_pu);
-        continuous_pid<CtlScalar>::ctl_set_pid_int_limit(&mc->torque_ctrl, mc->v_max_pu, -mc->v_max_pu);
-        parameter_gt initial_flux_pu = init->mtr_Flux / flux_base;
-        if (initial_flux_pu < 0.01f)
-            initial_flux_pu = 0.01f;
-        mc->flux_ab_pu.dat[0] = ((ctrl_gt)((CtlScalar)(initial_flux_pu)));
-        mc->flux_ab_pu.dat[1] = ((ctrl_gt)((CtlScalar)(0.0)));
-        mc->flux_mag_pu = ((ctrl_gt)((CtlScalar)(initial_flux_pu)));
-        mc->torque_est_pu = ((ctrl_gt)((CtlScalar)(0.0)));
-        mc->flux_phasor.dat[0] = ((ctrl_gt)((CtlScalar)(1.0)));
-        mc->flux_phasor.dat[1] = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vxy_ctrl);
-        control_math<CtlScalar>::ctl_vector2_clear(&mc->vab_out);
-        mc->iab_meas = NULL;
-        mc->flag_enable = 0;
-    }
+        /**
+         * @brief Disable the DTC SVM.
+         */
+        void disable()
+        {
+            this->flag_enable = {};
+            this->vab_out = {};
+            this->vxy_ctrl = {};
+        }
+
+        /**
+         * @brief Sets the torque and flux references.
+         * @param[in] torque_ref Electromagnetic torque command in p.u.
+         * @param[in] flux_ref Stator flux magnitude command in p.u.
+         */
+        void set_ref(ctrl_gt torque_ref, ctrl_gt flux_ref)
+        {
+            this->torque_ref_pu = torque_ref;
+            this->flux_ref_pu = flux_ref;
+        }
+
+        /**
+         * @brief Executes one step of the DTC-SVM Controller.
+         * @details Executed entirely in PU space. Uses the previous voltage command
+         * for the flux observer (Delay compensation).
+         */
+        void step()
+        {
+            if (!this->flag_enable)
+                return;
+            ctrl_gt i_alpha = this->iab_meas->dat[0];
+            ctrl_gt i_beta = this->iab_meas->dat[1];
+            ctrl_gt back_emf_alpha = this->vab_out.dat[0] - (this->coef_rs_pu * i_alpha);
+            ctrl_gt back_emf_beta = this->vab_out.dat[1] - (this->coef_rs_pu * i_beta);
+            this->flux_ab_pu.dat[0] =
+                (this->coef_drift_comp * this->flux_ab_pu.dat[0]) + (this->coef_ts_wbase * back_emf_alpha);
+            this->flux_ab_pu.dat[1] =
+                (this->coef_drift_comp * this->flux_ab_pu.dat[1]) + (this->coef_ts_wbase * back_emf_beta);
+            ctrl_gt flux_sq = (this->flux_ab_pu.dat[0] * this->flux_ab_pu.dat[0]) +
+                              (this->flux_ab_pu.dat[1] * this->flux_ab_pu.dat[1]);
+            this->flux_mag_pu = std::sqrt((flux_sq));
+            this->torque_est_pu = (this->flux_ab_pu.dat[0] * i_beta) - (this->flux_ab_pu.dat[1] * i_alpha);
+            if (this->flux_mag_pu > CtlScalar(0.01f))
+            {
+                this->flux_phasor.dat[0] = (CtlScalar(this->flux_ab_pu.dat[0]) / this->flux_mag_pu);
+                this->flux_phasor.dat[1] = (CtlScalar(this->flux_ab_pu.dat[1]) / this->flux_mag_pu);
+            }
+            ctrl_gt flux_err = this->flux_ref_pu - this->flux_mag_pu;
+            ctrl_gt torque_err = this->torque_ref_pu - this->torque_est_pu;
+            this->vxy_ctrl.dat[0] = this->flux_ctrl.step_ser(flux_err);
+            this->vxy_ctrl.dat[1] = this->torque_ctrl.step_ser(torque_err);
+            ctrl_gt v_sq =
+                (this->vxy_ctrl.dat[0] * this->vxy_ctrl.dat[0]) + (this->vxy_ctrl.dat[1] * this->vxy_ctrl.dat[1]);
+            ctrl_gt v_max_sq = (this->v_max_pu * this->v_max_pu);
+            if (v_sq > v_max_sq)
+            {
+                ctrl_gt v_mag = std::sqrt((v_sq));
+                ctrl_gt scale = (CtlScalar(this->v_max_pu) / v_mag);
+                this->vxy_ctrl.dat[0] = (this->vxy_ctrl.dat[0] * scale);
+                this->vxy_ctrl.dat[1] = (this->vxy_ctrl.dat[1] * scale);
+                this->flux_ctrl.clamping_correction_using_real_output(this->vxy_ctrl.dat[0]);
+                this->torque_ctrl.clamping_correction_using_real_output(this->vxy_ctrl.dat[1]);
+            }
+            this->vab_out.dat[0] =
+                (this->vxy_ctrl.dat[0] * this->flux_phasor.dat[0]) - (this->vxy_ctrl.dat[1] * this->flux_phasor.dat[1]);
+            this->vab_out.dat[1] =
+                (this->vxy_ctrl.dat[0] * this->flux_phasor.dat[1]) + (this->vxy_ctrl.dat[1] * this->flux_phasor.dat[0]);
+        }
+
+        /**
+         * @brief Initialize the DTC SVM.
+         * @param[in] init Initialization parameters read during configuration.
+         */
+        void init(const dtc_svm_init_t* init)
+        {
+            parameter_gt fs_safe = (init->fs > 1e-6f) ? init->fs : 10000.0f;
+            parameter_gt Ts = 1.0f / fs_safe;
+            parameter_gt omega_base_elec =
+                (init->spd_base * 1000.0f) * CtlScalar(3.141592653589793238462643383279) / 30.0f * init->pole_pairs;
+            parameter_gt flux_base = init->v_base / omega_base_elec;
+            parameter_gt coef_ts_wbase_phy = Ts * omega_base_elec;
+            parameter_gt coef_rs_pu_phy = init->mtr_Rs * (init->i_base / init->v_base);
+            parameter_gt coef_drift_phy = 1.0f - (init->flux_drift_wc * Ts);
+            this->coef_ts_wbase = CtlScalar(coef_ts_wbase_phy);
+            this->coef_rs_pu = CtlScalar(coef_rs_pu_phy);
+            this->coef_drift_comp = CtlScalar(coef_drift_phy);
+            parameter_gt kp_flux = CtlScalar(6.283185307179586476925286766559) * init->bw_flux;
+            parameter_gt ki_flux = kp_flux * 10.0f;
+            parameter_gt kp_torque = init->bw_torque * 0.1f;
+            parameter_gt ki_torque = kp_torque * 50.0f;
+            this->v_max_pu = ((ctrl_gt)(CtlScalar((init->v_phase_limit * 1.4142f) / init->v_base)));
+            this->flux_ctrl.init(kp_flux, ki_flux, (parameter_gt)(0.0), fs_safe);
+            this->flux_ctrl.set_limit(this->v_max_pu, -this->v_max_pu);
+            this->flux_ctrl.set_int_limit(this->v_max_pu, -this->v_max_pu);
+            this->torque_ctrl.init(kp_torque, ki_torque, (parameter_gt)(0.0), fs_safe);
+            this->torque_ctrl.set_limit(this->v_max_pu, -this->v_max_pu);
+            this->torque_ctrl.set_int_limit(this->v_max_pu, -this->v_max_pu);
+            parameter_gt initial_flux_pu = init->mtr_Flux / flux_base;
+            if (initial_flux_pu < 0.01f)
+                initial_flux_pu = 0.01f;
+            this->flux_ab_pu.dat[0] = CtlScalar(initial_flux_pu);
+            this->flux_ab_pu.dat[1] = CtlScalar(0.0);
+            this->flux_mag_pu = CtlScalar(initial_flux_pu);
+            this->torque_est_pu = CtlScalar(0.0);
+            this->flux_phasor.dat[0] = CtlScalar(1.0);
+            this->flux_phasor.dat[1] = CtlScalar(0.0);
+            this->vxy_ctrl = {};
+            this->vab_out = {};
+            this->iab_meas = NULL;
+            this->flag_enable = {};
+        }
+    };
+
+    using state = dtc_svm_ctrl_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

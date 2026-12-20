@@ -52,7 +52,7 @@ def _entries(repo, registry, owners, prefix, old):
         if not header.is_file() or header.suffix.lower() != (".h" if is_float else ".hpp"):
             continue
         relative = header.relative_to(directory)
-        if relative.as_posix() in CONFIG or relative.parts[0] == "detail":
+        if relative.as_posix() in CONFIG or relative.parts[0] in ("detail", "numeric"):
             key = base_key
         else:
             key = owners.get(relative.with_suffix("").as_posix())
@@ -103,7 +103,7 @@ def _entries(repo, registry, owners, prefix, old):
         label = "Float C" if is_float else "C++17"
         title = source.get("description") or key.rsplit("|", 1)[-1]
         if key == base_key:
-            title = "Single-precision configuration" if is_float else "Typed control math"
+            title = "Single-precision configuration" if is_float else "Typed math, fixed point, complex and vector arithmetic"
         dirs = [LOCATION] if headers else []
         if is_float and key == base_key:
             dirs.insert(0, LOCATION + FLOAT_ROOT.rstrip("/"))

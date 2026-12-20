@@ -2,12 +2,13 @@
 /**
  * @file state_sequencer.hpp
  * @brief Thread-safe state life-cycle manager for split ISR/Loop architectures.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/basic/state_sequencer.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/basic/state_sequencer.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -15,12 +16,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Thread-safe state life-cycle manager for split ISR/Loop architectures.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct state_sequencer
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using fast_gt = typename control_math<CtlScalar>::fast_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -48,7 +48,7 @@ template <typename CtlScalar = float> struct state_sequencer
     /**
      * @brief Data structure for the dual-context state sequencer.
      */
-    typedef struct _tag_ctl_state_seq
+    struct ctl_state_seq_t
     {
         /**
          * @brief Internal tick counter, stepped by the ISR.
@@ -62,89 +62,86 @@ template <typename CtlScalar = float> struct state_sequencer
          * @brief Independent flag for the background loop's first entry.
          */
         fast_gt flag_is_first_loop;
-    } ctl_state_seq_t;
 
-    /**
-     * @brief Clears and arms the state sequencer for a new state.
-     * @details MUST be called exactly once before transitioning to the new state.
-     * It resets the ISR counter and arms the independent loop flag.
-     * @param[in,out] obj Pointer to the state sequencer instance.
-     * @param[in] target_ticks The total duration the state should dwell (in ISR ticks).
-     */
-    static inline void ctl_clear_state_seq(ctl_state_seq_t* obj, time_gt target_ticks)
-    {
-        obj->counter = 0;
-        obj->target_ticks = target_ticks;
-        obj->flag_is_first_loop = 1;
-    }
-
-    /**
-     * @brief Steps the state sequencer (Intended for HIGH-FREQUENCY ISR).
-     * @details Increments the internal counter and evaluates the lifecycle phase.
-     * Safely consumes the ISR-specific first entry condition without affecting the main loop.
-     * @param[in,out] obj Pointer to the state sequencer instance.
-     * @return ctl_state_seq_e Lifecycle phase for the ISR context.
-     */
-    static inline ctl_state_seq_e ctl_step_state_seq(ctl_state_seq_t* obj)
-    {
-        if (obj->counter == 0)
+        /**
+         * @brief Clears and arms the state sequencer for a new state.
+         * @details MUST be called exactly once before transitioning to the new state.
+         * It resets the ISR counter and arms the independent loop flag.
+         * @param[in] target_ticks_arg The total duration the state should dwell (in ISR ticks).
+         */
+        void clear(time_gt target_ticks_arg)
         {
-            obj->counter = 1;
-            return CTL_ST_FIRST_ENTRY;
+            this->counter = {};
+            this->target_ticks = target_ticks_arg;
+            this->flag_is_first_loop = 1;
         }
-        if (obj->counter >= obj->target_ticks)
-        {
-            return CTL_ST_LEAVE;
-        }
-        obj->counter++;
-        return CTL_ST_KEEP;
-    }
 
-    /**
-     * @brief Evaluates the state sequencer (Intended for LOW-PRIORITY MAIN LOOP).
-     * @details Does NOT increment the counter. Consumes the independent loop flag
-     * to safely guarantee a FIRST_ENTRY trigger in the background task.
-     * @param[in,out] obj Pointer to the state sequencer instance.
-     * @return ctl_state_seq_e Lifecycle phase for the Main Loop context.
-     */
-    static inline ctl_state_seq_e ctl_loop_state_seq(ctl_state_seq_t* obj)
-    {
-        if (obj->flag_is_first_loop)
+        /**
+         * @brief Steps the state sequencer (Intended for HIGH-FREQUENCY ISR).
+         * @details Increments the internal counter and evaluates the lifecycle phase.
+         * Safely consumes the ISR-specific first entry condition without affecting the main loop.
+         * @return ctl_state_seq_e Lifecycle phase for the ISR context.
+         */
+        ctl_state_seq_e step()
         {
-            obj->flag_is_first_loop = 0;
-            return CTL_ST_FIRST_ENTRY;
+            if (this->counter == 0)
+            {
+                this->counter = 1;
+                return CTL_ST_FIRST_ENTRY;
+            }
+            if (this->counter >= this->target_ticks)
+            {
+                return CTL_ST_LEAVE;
+            }
+            this->counter++;
+            return CTL_ST_KEEP;
         }
-        if (obj->counter >= obj->target_ticks)
+
+        /**
+         * @brief Evaluates the state sequencer (Intended for LOW-PRIORITY MAIN LOOP).
+         * @details Does NOT increment the counter. Consumes the independent loop flag
+         * to safely guarantee a FIRST_ENTRY trigger in the background task.
+         * @return ctl_state_seq_e Lifecycle phase for the Main Loop context.
+         */
+        ctl_state_seq_e loop()
         {
-            return CTL_ST_LEAVE;
+            if (this->flag_is_first_loop)
+            {
+                this->flag_is_first_loop = {};
+                return CTL_ST_FIRST_ENTRY;
+            }
+            if (this->counter >= this->target_ticks)
+            {
+                return CTL_ST_LEAVE;
+            }
+            return CTL_ST_KEEP;
         }
-        return CTL_ST_KEEP;
-    }
 
-    /**
-     * @brief Gets the progress of the current state.
-     * @param[in] obj Pointer to the state sequencer instance.
-     * @return parameter_gt Progress percentage ranging from 0.0f to 1.0f.
-     */
-    static inline parameter_gt ctl_get_state_seq_progress(ctl_state_seq_t* obj)
-    {
-        if (obj->target_ticks == 0)
-            return 1.0f;
-        if (obj->counter == 0)
-            return 0.0f;
-        if (obj->counter >= obj->target_ticks)
-            return 1.0f;
-        return (parameter_gt)obj->counter / (parameter_gt)obj->target_ticks;
-    }
+        /**
+         * @brief Gets the progress of the current state.
+         * @return parameter_gt Progress percentage ranging from 0.0f to 1.0f.
+         */
+        parameter_gt get_progress()
+        {
+            if (this->target_ticks == 0)
+                return 1.0f;
+            if (this->counter == 0)
+                return 0.0f;
+            if (this->counter >= this->target_ticks)
+                return 1.0f;
+            return CtlScalar(this->counter) / CtlScalar(this->target_ticks);
+        }
 
-    /**
-     * @brief Gets the current tick counter value of the state sequencer.
-     * @param[in] obj Pointer to the state sequencer instance.
-     * @return time_gt Current tick count since the state was entered.
-     */
-    static inline time_gt ctl_get_state_seq_tick(ctl_state_seq_t* obj)
-    {
-        return obj->counter;
-    }
+        /**
+         * @brief Gets the current tick counter value of the state sequencer.
+         * @return time_gt Current tick count since the state was entered.
+         */
+        time_gt get_tick()
+        {
+            return this->counter;
+        }
+    };
+
+    using state = ctl_state_seq_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

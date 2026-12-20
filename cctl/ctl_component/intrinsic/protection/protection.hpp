@@ -2,13 +2,14 @@
 /**
  * @file protection.hpp
  * @brief Provides a generic boundary protection monitoring system.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/protection/protection.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/protection/protection.h.
  */
 // Implementation: ctl/component/intrinsic/protection/src/ctl_protection.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a generic boundary protection monitoring system.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct protection
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
     using fast_gt = typename control_math<CtlScalar>::fast_gt; ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct protection
     /**
      * @brief Defines a single item to be monitored.
      */
-    typedef struct _tag_protection_item_t
+    struct ctl_protection_item_t
     {
         /**
          * @brief Pointer to the variable to be monitored.
@@ -43,12 +43,12 @@ template <typename CtlScalar = float> struct protection
          * @brief The lower limit for the variable.
          */
         ctrl_gt infimum;
-    } ctl_protection_item_t;
+    };
 
     /**
      * @brief Data structure for the protection monitor.
      */
-    typedef struct _tag_protection_monitor_t
+    struct ctl_protection_monitor_t
     {
         /**
          * @brief The number of items in the protection set.
@@ -62,78 +62,73 @@ template <typename CtlScalar = float> struct protection
          * @brief Stores the index of the first item that failed the check (-1 if no fault).
          */
         int32_t fault_index;
-    } ctl_protection_monitor_t;
 
-    /**
-     * @brief Executes one step of the protection check.
-     * @details Iterates through all monitored items. If an item's value is outside
-     * its [infimum, supremum] range, it records the index of that item and returns
-     * true. The check stops at the first fault found. If a fault already exists,
-     * it is not cleared by this function.
-     * @param[in,out] mon Pointer to the protection monitor instance.
-     * @return fast_gt Returns 1 if a new fault is detected, 0 otherwise.
-     */
-    static inline fast_gt ctl_step_protection_monitor(ctl_protection_monitor_t* mon)
-    {
-        uint32_t i;
-        if (mon->fault_index != -1)
+        /**
+         * @brief Executes one step of the protection check.
+         * @details Iterates through all monitored items. If an item's value is outside
+         * its [infimum, supremum] range, it records the index of that item and returns
+         * true. The check stops at the first fault found. If a fault already exists,
+         * it is not cleared by this function.
+         * @return fast_gt Returns 1 if a new fault is detected, 0 otherwise.
+         */
+        fast_gt step()
         {
+            uint32_t i;
+            if (this->fault_index != -1)
+            {
+                return 0;
+            }
+            for (i = 0; i < this->num_items; ++i)
+            {
+                const ctl_protection_item_t* item = &this->item_set[i];
+                if ((*item->source > item->supremum) || (*item->source < item->infimum))
+                {
+                    this->fault_index = (int32_t)i;
+                    return 1;
+                }
+            }
             return 0;
         }
-        for (i = 0; i < mon->num_items; ++i)
+
+        /**
+         * @brief Clears any latched fault in the monitor.
+         */
+        void clear_protection_fault()
         {
-            const ctl_protection_item_t* item = &mon->item_set[i];
-            if ((*item->source > item->supremum) || (*item->source < item->infimum))
-            {
-                mon->fault_index = (int32_t)i;
-                return 1;
-            }
+            this->fault_index = -1;
         }
-        return 0;
-    }
 
-    /**
-     * @brief Clears any latched fault in the monitor.
-     * @param[out] mon Pointer to the protection monitor instance.
-     */
-    static inline void ctl_clear_protection_fault(ctl_protection_monitor_t* mon)
-    {
-        mon->fault_index = -1;
-    }
+        /**
+         * @brief Checks if a fault has occurred.
+         * @return fast_gt Returns 1 if a fault is active, 0 otherwise.
+         */
+        fast_gt is_protection_fault_active() const
+        {
+            return (this->fault_index != -1);
+        }
 
-    /**
-     * @brief Checks if a fault has occurred.
-     * @param[in] mon Pointer to the protection monitor instance.
-     * @return fast_gt Returns 1 if a fault is active, 0 otherwise.
-     */
-    static inline fast_gt ctl_is_protection_fault_active(const ctl_protection_monitor_t* mon)
-    {
-        return (mon->fault_index != -1);
-    }
+        /**
+         * @brief Gets the index of the item that caused the fault.
+         * @return int32_t The index of the faulted item, or -1 if no fault is active.
+         */
+        int32_t get_protection_fault_index() const
+        {
+            return this->fault_index;
+        }
 
-    /**
-     * @brief Gets the index of the item that caused the fault.
-     * @param[in] mon Pointer to the protection monitor instance.
-     * @return int32_t The index of the faulted item, or -1 if no fault is active.
-     */
-    static inline int32_t ctl_get_protection_fault_index(const ctl_protection_monitor_t* mon)
-    {
-        return mon->fault_index;
-    }
+        /**
+         * @brief Initializes the protection monitor.
+         * @param[in] item_set_arg A pointer to an array of protection items.
+         * @param[in] num_items_arg The number of items in the item_set array.
+         */
+        void init(const ctl_protection_item_t* item_set_arg, uint32_t num_items_arg)
+        {
+            this->item_set = item_set_arg;
+            this->num_items = num_items_arg;
+            this->fault_index = -1;
+        }
+    };
 
-    /**
-     * @brief Initializes the protection monitor.
-     * @param[out] mon Pointer to the protection monitor instance.
-     * @param[in] item_set A pointer to an array of protection items.
-     * @param[in] num_items The number of items in the item_set array.
-     */
-    static inline void ctl_init_protection_monitor(ctl_protection_monitor_t* mon,
-        const ctl_protection_item_t* item_set,
-        uint32_t num_items)
-    {
-        mon->item_set = item_set;
-        mon->num_items = num_items;
-        mon->fault_index = -1;
-    }
+    using state = ctl_protection_monitor_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,13 +2,14 @@
 /**
  * @file continuous_pid.hpp
  * @brief Provides implementations for continuous-form discrete PID controllers.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/continuous/continuous_pid.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/continuous/continuous_pid.h.
  */
 // Implementation: ctl/component/intrinsic/continuous/src/ctl_continuous_pid.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides implementations for continuous-form discrete PID controllers.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct continuous_pid
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using parameter_gt = typename control_math<CtlScalar>::parameter_gt; ///< Shared type from control_math.
@@ -29,7 +29,7 @@ template <typename CtlScalar = float> struct continuous_pid
     /**
      * @brief Data structure for a standard parallel or series PID controller.
      */
-    typedef struct _tag_pid_regular_t
+    struct ctl_pid_t
     {
         /**
          * @brief Proportional gain coefficient.
@@ -79,254 +79,238 @@ template <typename CtlScalar = float> struct continuous_pid
          * @brief The previous input value for the derivative term.
          */
         ctrl_gt dn;
-    } ctl_pid_t;
 
-    /**
-     * @brief Executes one unsaturated step of the parallel-form PID controller.
-     * @details Intended for composite controllers that apply a shared multi-axis
-     * limiter and then back-calculate the individual integrators. The integrator's
-     * own limits remain active.
-     * @param[in,out] hpid Pointer to the PID controller instance.
-     * @param[in] input The current input error, e(n).
-     * @return ctrl_gt The calculated output before output saturation.
-     */
-    static inline ctrl_gt ctl_step_pid_par_raw(ctl_pid_t* hpid, ctrl_gt input)
-    {
-        hpid->p_term = control_math<CtlScalar>::scalar_mul((input), (hpid->kp));
-        hpid->i_term = control_math<CtlScalar>::saturation_static_inline(
-            (hpid->i_term + control_math<CtlScalar>::scalar_mul((input), (hpid->ki))),
-            (hpid->integral_max),
-            (hpid->integral_min));
-        hpid->d_term = control_math<CtlScalar>::scalar_mul(((input - hpid->dn)), (hpid->kd));
-        hpid->out = hpid->p_term + hpid->i_term + hpid->d_term;
-        hpid->dn = input;
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one unsaturated step of the parallel-form PID controller.
+         * @details Intended for composite controllers that apply a shared multi-axis
+         * limiter and then back-calculate the individual integrators. The integrator's
+         * own limits remain active.
+         * @param[in] input The current input error, e(n).
+         * @return ctrl_gt The calculated output before output saturation.
+         */
+        ctrl_gt step_par_raw(ctrl_gt input)
+        {
+            this->p_term = (input * this->kp);
+            this->i_term = control_math<CtlScalar>::saturation_static_inline((this->i_term + (input * this->ki)),
+                (this->integral_max),
+                (this->integral_min));
+            this->d_term = ((input - this->dn) * this->kd);
+            this->out = this->p_term + this->i_term + this->d_term;
+            this->dn = input;
+            return this->out;
+        }
 
-    /**
-     * @brief Executes one step of the parallel-form PID controller.
-     * @details Output = Kp*e(n) + Ki*sum(e(n)) + Kd*(e(n)-e(n-1)).
-     * @param[in,out] hpid Pointer to the PID controller instance.
-     * @param[in] input The current input error, e(n).
-     * @return ctrl_gt The calculated controller output.
-     */
-    static inline ctrl_gt ctl_step_pid_par(ctl_pid_t* hpid, ctrl_gt input)
-    {
-        ctrl_gt out = ctl_step_pid_par_raw(hpid, input);
-        hpid->out = control_math<CtlScalar>::saturation_static_inline((out), (hpid->out_max), (hpid->out_min));
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one step of the parallel-form PID controller.
+         * @details Output = Kp*e(n) + Ki*sum(e(n)) + Kd*(e(n)-e(n-1)).
+         * @param[in] input The current input error, e(n).
+         * @return ctrl_gt The calculated controller output.
+         */
+        ctrl_gt step_par(ctrl_gt input)
+        {
+            ctrl_gt out_local = this->step_par_raw(input);
+            this->out =
+                control_math<CtlScalar>::saturation_static_inline((out_local), (this->out_max), (this->out_min));
+            return this->out;
+        }
 
-    /**
-     * @brief Executes one step of the series-form PID controller.
-     * @details Output = Kp * [e(n) + 1/Ti * sum(e(n)) + Td * (e(n)-e(n-1))].
-     * This is approximated by applying Kp to all terms.
-     * @param[in,out] hpid Pointer to the PID controller instance.
-     * @param[in] input The current input error, e(n).
-     * @return ctrl_gt The calculated controller output.
-     */
-    static inline ctrl_gt ctl_step_pid_ser(ctl_pid_t* hpid, ctrl_gt input)
-    {
-        hpid->p_term = control_math<CtlScalar>::scalar_mul((input), (hpid->kp));
-        hpid->i_term = control_math<CtlScalar>::saturation_static_inline(
-            (hpid->i_term + control_math<CtlScalar>::scalar_mul((hpid->p_term), (hpid->ki))),
-            (hpid->integral_max),
-            (hpid->integral_min));
-        hpid->d_term = control_math<CtlScalar>::scalar_mul(((input - hpid->dn)), (hpid->kd));
-        hpid->out = hpid->p_term + hpid->i_term + hpid->d_term;
-        hpid->out = control_math<CtlScalar>::saturation_static_inline((hpid->out), (hpid->out_max), (hpid->out_min));
-        hpid->dn = input;
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one step of the series-form PID controller.
+         * @details Output = Kp * [e(n) + 1/Ti * sum(e(n)) + Td * (e(n)-e(n-1))].
+         * This is approximated by applying Kp to all terms.
+         * @param[in] input The current input error, e(n).
+         * @return ctrl_gt The calculated controller output.
+         */
+        ctrl_gt step_ser(ctrl_gt input)
+        {
+            this->p_term = (input * this->kp);
+            this->i_term = control_math<CtlScalar>::saturation_static_inline((this->i_term + (this->p_term * this->ki)),
+                (this->integral_max),
+                (this->integral_min));
+            this->d_term = ((input - this->dn) * this->kd);
+            this->out = this->p_term + this->i_term + this->d_term;
+            this->out =
+                control_math<CtlScalar>::saturation_static_inline((this->out), (this->out_max), (this->out_min));
+            this->dn = input;
+            return this->out;
+        }
 
-    /**
-     * @brief Executes one step of the parallel-form IP (Integral-Proportional) controller.
-     * @details In an IP controller, the Proportional term acts ONLY on the feedback
-     * (to prevent setpoint kick/overshoot), while the Integral term acts on the error.
-     * Output = -Kp * feedback + Ki * sum(target - feedback)
-     * @param[in,out] hpid Pointer to the PID controller instance.
-     * @param[in] target The target reference value.
-     * @param[in] feedback The current actual feedback value.
-     * @return ctrl_gt The calculated controller output.
-     */
-    static inline ctrl_gt ctl_step_ipd_par(ctl_pid_t* hpid, ctrl_gt target, ctrl_gt feedback)
-    {
-        ctrl_gt err = target - feedback;
-        hpid->p_term = control_math<CtlScalar>::scalar_mul((-feedback), (hpid->kp));
-        hpid->i_term = control_math<CtlScalar>::saturation_static_inline(
-            (hpid->i_term + control_math<CtlScalar>::scalar_mul((err), (hpid->ki))),
-            (hpid->integral_max),
-            (hpid->integral_min));
-        hpid->d_term = control_math<CtlScalar>::scalar_mul((-(feedback - hpid->dn)), (hpid->kd));
-        hpid->out = hpid->p_term + hpid->i_term + hpid->d_term;
-        hpid->out = control_math<CtlScalar>::saturation_static_inline((hpid->out), (hpid->out_max), (hpid->out_min));
-        hpid->dn = feedback;
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one step of the parallel-form IP (Integral-Proportional) controller.
+         * @details In an IP controller, the Proportional term acts ONLY on the feedback
+         * (to prevent setpoint kick/overshoot), while the Integral term acts on the error.
+         * Output = -Kp * feedback + Ki * sum(target - feedback)
+         * @param[in] target The target reference value.
+         * @param[in] feedback The current actual feedback value.
+         * @return ctrl_gt The calculated controller output.
+         */
+        ctrl_gt step_ipd_par(ctrl_gt target, ctrl_gt feedback)
+        {
+            ctrl_gt err = target - feedback;
+            this->p_term = (-feedback * this->kp);
+            this->i_term = control_math<CtlScalar>::saturation_static_inline((this->i_term + (err * this->ki)),
+                (this->integral_max),
+                (this->integral_min));
+            this->d_term = (-(feedback - this->dn) * this->kd);
+            this->out = this->p_term + this->i_term + this->d_term;
+            this->out =
+                control_math<CtlScalar>::saturation_static_inline((this->out), (this->out_max), (this->out_min));
+            this->dn = feedback;
+            return this->out;
+        }
 
-    /**
-     * @brief Executes one step of the series-form IP (Integral-Proportional) controller.
-     * @details Output = Kp * [ -feedback + 1/Ti * sum(target - feedback) ]
-     * @param[in,out] hpid Pointer to the PID controller instance.
-     * @param[in] target The target reference value.
-     * @param[in] feedback The current actual feedback value.
-     * @return ctrl_gt The calculated controller output.
-     */
-    static inline ctrl_gt ctl_step_ipd_ser(ctl_pid_t* hpid, ctrl_gt target, ctrl_gt feedback)
-    {
-        ctrl_gt err = target - feedback;
-        hpid->p_term = control_math<CtlScalar>::scalar_mul((-feedback), (hpid->kp));
-        ctrl_gt err_scaled = control_math<CtlScalar>::scalar_mul((err), (hpid->kp));
-        hpid->i_term = control_math<CtlScalar>::saturation_static_inline(
-            (hpid->i_term + control_math<CtlScalar>::scalar_mul((err_scaled), (hpid->ki))),
-            (hpid->integral_max),
-            (hpid->integral_min));
-        hpid->d_term = control_math<CtlScalar>::scalar_mul((-(feedback - hpid->dn)), (hpid->kd));
-        hpid->out = hpid->p_term + hpid->i_term + hpid->d_term;
-        hpid->out = control_math<CtlScalar>::saturation_static_inline((hpid->out), (hpid->out_max), (hpid->out_min));
-        hpid->dn = feedback;
-        return hpid->out;
-    }
+        /**
+         * @brief Executes one step of the series-form IP (Integral-Proportional) controller.
+         * @details Output = Kp * [ -feedback + 1/Ti * sum(target - feedback) ]
+         * @param[in] target The target reference value.
+         * @param[in] feedback The current actual feedback value.
+         * @return ctrl_gt The calculated controller output.
+         */
+        ctrl_gt step_ipd_ser(ctrl_gt target, ctrl_gt feedback)
+        {
+            ctrl_gt err = target - feedback;
+            this->p_term = (-feedback * this->kp);
+            ctrl_gt err_scaled = (err * this->kp);
+            this->i_term = control_math<CtlScalar>::saturation_static_inline((this->i_term + (err_scaled * this->ki)),
+                (this->integral_max),
+                (this->integral_min));
+            this->d_term = (-(feedback - this->dn) * this->kd);
+            this->out = this->p_term + this->i_term + this->d_term;
+            this->out =
+                control_math<CtlScalar>::saturation_static_inline((this->out), (this->out_max), (this->out_min));
+            this->dn = feedback;
+            return this->out;
+        }
 
-    /**
-     * @brief Clears the internal states of the PID controller.
-     * @param[out] hpid Pointer to the PID controller instance.
-     */
-    static inline void ctl_clear_pid(ctl_pid_t* hpid)
-    {
-        hpid->dn = 0;
-        hpid->p_term = 0;
-        hpid->i_term = 0;
-        hpid->d_term = 0;
-        hpid->out = 0;
-    }
+        /**
+         * @brief Clears the internal states of the PID controller.
+         */
+        void clear()
+        {
+            this->dn = {};
+            this->p_term = {};
+            this->i_term = {};
+            this->d_term = {};
+            this->out = {};
+        }
 
-    /**
-     * @brief Set PID controller PID limit
-     * @param[out] hpid Pointer to the PID controller instance.
-     * @param[in] limit_min PID output minimum.
-     * @param[in] limit_max PID output maximum.
-     */
-    static inline void ctl_set_pid_limit(ctl_pid_t* hpid, ctrl_gt limit_max, ctrl_gt limit_min)
-    {
-        hpid->out_max = limit_max;
-        hpid->out_min = limit_min;
-    }
+        /**
+         * @brief Set PID controller PID limit
+         * @param[in] limit_min PID output minimum.
+         * @param[in] limit_max PID output maximum.
+         */
+        void set_limit(ctrl_gt limit_max, ctrl_gt limit_min)
+        {
+            this->out_max = limit_max;
+            this->out_min = limit_min;
+        }
 
-    /**
-     * @brief Set PID controller PID integral limit
-     * @param[out] hpid Pointer to the PID controller instance.
-     * @param[in] limit_min PID integral minimum.
-     * @param[in] limit_max PID integral maximum.
-     */
-    static inline void ctl_set_pid_int_limit(ctl_pid_t* hpid, ctrl_gt limit_max, ctrl_gt limit_min)
-    {
-        hpid->integral_max = limit_max;
-        hpid->integral_min = limit_min;
-    }
+        /**
+         * @brief Set PID controller PID integral limit
+         * @param[in] limit_min PID integral minimum.
+         * @param[in] limit_max PID integral maximum.
+         */
+        void set_int_limit(ctrl_gt limit_max, ctrl_gt limit_min)
+        {
+            this->integral_max = limit_max;
+            this->integral_min = limit_min;
+        }
 
-    /**
-     * @brief Set PID controller PID integrator item
-     * @param[out] hpid Pointer to the PID controller instance.
-     * @param[in] integrator target integrator current value.
-     */
-    static inline void ctl_set_pid_integrator(ctl_pid_t* hpid, ctrl_gt integrator)
-    {
-        hpid->i_term = integrator;
-    }
+        /**
+         * @brief Set PID controller PID integrator item
+         * @param[in] integrator target integrator current value.
+         */
+        void set_integrator(ctrl_gt integrator)
+        {
+            this->i_term = integrator;
+        }
 
-    /**
-     * @brief Get PID controller PID output item
-     * @param[in] hpid Pointer to the PID controller instance.
-     * @return ctrl_gt The calculated controller output.
-     */
-    static inline ctrl_gt ctl_get_pid_output(ctl_pid_t* hpid)
-    {
-        return hpid->out;
-    }
+        /**
+         * @brief Get PID controller PID output item
+         * @return ctrl_gt The calculated controller output.
+         */
+        ctrl_gt get_output()
+        {
+            return this->out;
+        }
 
-    /**
-     * @brief Corrects the PID integrator state based on the actual limited output.
-     * Used for anti-windup when the output is limited by external logic (e.g., circular limitation).
-     * @param[out] hpid Pointer to the PID controller instance.
-     */
-    static inline void ctl_pid_clamping_correction(ctl_pid_t* hpid)
-    {
-        ctrl_gt sn_corrected = hpid->out - hpid->p_term - hpid->d_term;
-        hpid->i_term = control_math<CtlScalar>::saturation_static_inline((sn_corrected),
-            (hpid->integral_max),
-            (hpid->integral_min));
-    }
+        /**
+         * @brief Corrects the PID integrator state based on the actual limited output.
+         * Used for anti-windup when the output is limited by external logic (e.g., circular limitation).
+         */
+        void clamping_correction()
+        {
+            ctrl_gt sn_corrected = this->out - this->p_term - this->d_term;
+            this->i_term = control_math<CtlScalar>::saturation_static_inline((sn_corrected),
+                (this->integral_max),
+                (this->integral_min));
+        }
 
-    /**
-     * @brief Corrects the PID integrator state based on the actual limited output.
-     * Used for anti-windup when the output is limited by external logic (e.g., circular limitation).
-     * @param[out] hpid Pointer to the PID controller instance.
-     * @param[in] real_out Command actually applied after external limiting, in output units.
-     */
-    static inline void ctl_pid_clamping_correction_using_real_output(ctl_pid_t* hpid, ctrl_gt real_out)
-    {
-        ctrl_gt sn_corrected = real_out - hpid->p_term - hpid->d_term;
-        hpid->i_term = control_math<CtlScalar>::saturation_static_inline((sn_corrected),
-            (hpid->integral_max),
-            (hpid->integral_min));
-    }
+        /**
+         * @brief Corrects the PID integrator state based on the actual limited output.
+         * Used for anti-windup when the output is limited by external logic (e.g., circular limitation).
+         * @param[in] real_out Command actually applied after external limiting, in output units.
+         */
+        void clamping_correction_using_real_output(ctrl_gt real_out)
+        {
+            ctrl_gt sn_corrected = real_out - this->p_term - this->d_term;
+            this->i_term = control_math<CtlScalar>::saturation_static_inline((sn_corrected),
+                (this->integral_max),
+                (this->integral_min));
+        }
 
-    /**
-     * @brief Initializes a series-form PID controller.
-     * @details Calculates ki = Kp * T/Ti and kd = Kp * Td/T. Note that the gains are applied differently in the step function.
-     * @param[out] hpid Pointer to the PID controller instance.
-     * @param[in] kp Proportional gain.
-     * @param[in] Ti Integral time constant (seconds).
-     * @param[in] Td Derivative time constant (seconds).
-     * @param[in] fs Sampling frequency (Hz).
-     */
-    static inline void ctl_init_pid_Tmode(ctl_pid_t* hpid,
-        parameter_gt kp,
-        parameter_gt Ti,
-        parameter_gt Td,
-        parameter_gt fs)
-    {
-        parameter_gt ki;
-        parameter_gt kd;
-        assert(fs > ((parameter_gt)(0.0)));
-        ki = (Ti <= ((parameter_gt)(1.0e-12))) ? ((parameter_gt)(0.0)) : ((parameter_gt)(1.0)) / (fs * Ti);
-        kd = fs * Td;
-        hpid->kp = ((ctrl_gt)((CtlScalar)((parameter_gt)(kp))));
-        hpid->ki = ((ctrl_gt)((CtlScalar)((parameter_gt)(ki))));
-        hpid->kd = ((ctrl_gt)((CtlScalar)((parameter_gt)(kd))));
-        hpid->out_min = -((ctrl_gt)((CtlScalar)(1.0)));
-        hpid->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        hpid->integral_min = ((ctrl_gt)((CtlScalar)(-0.8)));
-        hpid->integral_max = ((ctrl_gt)((CtlScalar)(0.8)));
-        ctl_clear_pid(hpid);
-    }
+        /**
+         * @brief Initializes a series-form PID controller.
+         * @details Calculates ki = Kp * T/Ti and kd = Kp * Td/T. Note that the gains are applied differently in the step function.
+         * @param[in] kp_arg Proportional gain.
+         * @param[in] Ti Integral time constant (seconds).
+         * @param[in] Td Derivative time constant (seconds).
+         * @param[in] fs Sampling frequency (Hz).
+         */
+        void init_Tmode(parameter_gt kp_arg, parameter_gt Ti, parameter_gt Td, parameter_gt fs)
+        {
+            parameter_gt ki_local;
+            parameter_gt kd_local;
+            assert(fs > CtlScalar(0.0));
+            ki_local = (Ti <= CtlScalar(1.0e-12)) ? CtlScalar(0.0) : CtlScalar(1.0) / (fs * Ti);
+            kd_local = fs * Td;
+            this->kp = CtlScalar(kp_arg);
+            this->ki = CtlScalar(ki_local);
+            this->kd = CtlScalar(kd_local);
+            this->out_min = -CtlScalar(1.0);
+            this->out_max = CtlScalar(1.0);
+            this->integral_min = CtlScalar(-0.8);
+            this->integral_max = CtlScalar(0.8);
+            this->clear();
+        }
 
-    /**
-     * @brief Initializes a parallel-form PID controller.
-     * @details Calculates ki = Kp * Ki * T and kd = Kp * Kd/T.
-     * @param[out] hpid Pointer to the PID controller instance.
-     * @param[in] kp Proportional gain.
-     *
-     * @param[in] fs Sampling frequency (Hz).
-     * @param[in] ki Continuous integral gain.
-     * @param[in] kd Derivative gain.
-     */
-    static inline void ctl_init_pid(ctl_pid_t* hpid, parameter_gt kp, parameter_gt ki, parameter_gt kd, parameter_gt fs)
-    {
-        parameter_gt ki_per_sample;
-        parameter_gt kd_per_sample;
-        assert(fs > ((parameter_gt)(0.0)));
-        ki_per_sample = ki / fs;
-        kd_per_sample = fs * kd;
-        hpid->kp = ((ctrl_gt)((CtlScalar)((parameter_gt)(kp))));
-        hpid->ki = ((ctrl_gt)((CtlScalar)((parameter_gt)(ki_per_sample))));
-        hpid->kd = ((ctrl_gt)((CtlScalar)((parameter_gt)(kd_per_sample))));
-        hpid->out_min = -((ctrl_gt)((CtlScalar)(1.0)));
-        hpid->out_max = ((ctrl_gt)((CtlScalar)(1.0)));
-        hpid->integral_min = ((ctrl_gt)((CtlScalar)(-0.8)));
-        hpid->integral_max = ((ctrl_gt)((CtlScalar)(0.8)));
-        ctl_clear_pid(hpid);
-    }
+        /**
+         * @brief Initializes a parallel-form PID controller.
+         * @details Calculates ki = Kp * Ki * T and kd = Kp * Kd/T.
+         * @param[in] kp_arg Proportional gain.
+         *
+         * @param[in] fs Sampling frequency (Hz).
+         * @param[in] ki_arg Continuous integral gain.
+         * @param[in] kd_arg Derivative gain.
+         */
+        void init(parameter_gt kp_arg, parameter_gt ki_arg, parameter_gt kd_arg, parameter_gt fs)
+        {
+            parameter_gt ki_per_sample;
+            parameter_gt kd_per_sample;
+            assert(fs > CtlScalar(0.0));
+            ki_per_sample = ki_arg / fs;
+            kd_per_sample = fs * kd_arg;
+            this->kp = CtlScalar(kp_arg);
+            this->ki = CtlScalar(ki_per_sample);
+            this->kd = CtlScalar(kd_per_sample);
+            this->out_min = -CtlScalar(1.0);
+            this->out_max = CtlScalar(1.0);
+            this->integral_min = CtlScalar(-0.8);
+            this->integral_max = CtlScalar(0.8);
+            this->clear();
+        }
+    };
+
+    using state = ctl_pid_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

@@ -2,7 +2,7 @@
 /**
  * @file track_pid.hpp
  * @brief A composite continuous-form PID with trajectory generation and rate division.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/continuous/track_pid.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/continuous/track_pid.h.
  */
 // Implementation: ctl/component/intrinsic/continuous/src/ctl_track_pid.c
 #pragma once
@@ -12,6 +12,7 @@
 #include <cctl/ctl_component/intrinsic/basic/divider.hpp>
 #include <cctl/ctl_component/intrinsic/basic/slope_limiter.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pid_aw.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -19,12 +20,11 @@
 namespace cctl::ctl_component
 {
 /** @brief A composite continuous-form PID with trajectory generation and rate division.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct track_pid
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                    ///< Selected control and coefficient type.
     using ctl_divider_t = typename divider<CtlScalar>::ctl_divider_t; ///< Shared type from divider.
     using ctl_pid_aw_t = typename continuous_pid_aw<CtlScalar>::ctl_pid_aw_t; ///< Shared type from continuous_pid_aw.
@@ -36,7 +36,7 @@ template <typename CtlScalar = float> struct track_pid
     /**
      * @brief Data structure for the tracking continuous PID controller.
      */
-    typedef struct _tag_tracking_continuous_pid_t
+    struct ctl_tracking_continuous_pid_t
     {
         /**
          * @brief The core anti-windup PID controller instance. (Upgraded)
@@ -50,108 +50,99 @@ template <typename CtlScalar = float> struct track_pid
          * @brief The slope limiter for trajectory generation.
          */
         ctl_slope_limiter_t traj;
-    } ctl_tracking_continuous_pid_t;
 
-    /**
-     * @brief Clears the internal states of the tracking continuous PID controller.
-     * @param[in,out] tp Tracking continuous PID instance.
-     */
-    static inline void ctl_clear_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp)
-    {
-        continuous_pid_aw<CtlScalar>::ctl_clear_pid_aw(&tp->pid);
-        divider<CtlScalar>::ctl_clear_divider(&tp->div);
-        slope_limiter<CtlScalar>::ctl_clear_slope_limiter(&tp->traj);
-    }
-
-    /**
-     * @brief Executes one step of the tracking continuous PID controller.
-     * @param[in,out] tp Tracking continuous PID instance.
-     * @param[in] target Reference for this control sample.
-     * @param[in] fbk Measured output on the same scale as the reference.
-     * @return ctrl_gt The latest control output.
-     */
-    static inline ctrl_gt ctl_step_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp,
-        ctrl_gt target,
-        ctrl_gt fbk)
-    {
-        if (divider<CtlScalar>::ctl_step_divider(&tp->div))
+        /**
+         * @brief Clears the internal states of the tracking continuous PID controller.
+         */
+        void clear()
         {
-            slope_limiter<CtlScalar>::ctl_step_slope_limiter(&tp->traj, target);
-            return continuous_pid_aw<CtlScalar>::ctl_step_pid_aw_ser(&tp->pid, tp->traj.out - fbk);
+            this->pid.clear();
+            this->div.clear();
+            this->traj.clear();
         }
-        return tp->pid.out;
-    }
 
-    /**
-     * @brief Gets the current output of the tracking PID controller.
-     * @param[in] tp Tracking continuous PID instance.
-     * @return Tracking continuous PID output result.
-     */
-    static inline ctrl_gt ctl_get_tracking_continuous_pid_output(ctl_tracking_continuous_pid_t* tp)
-    {
-        return tp->pid.out;
-    }
-
-    /**
-     * @brief Initializes the tracking continuous PID controller.
-     * @note The inner PID and Trajectory are automatically configured using the EFFECTIVE
-     * sampling frequency (fs / division).
-     * @param[out] tp Pointer to the tracking PID instance.
-     * @param[in] kp Proportional gain.
-     * @param[in] Ti Integral time constant (seconds).
-     * @param[in] Td Derivative time constant (seconds).
-     * @param[in] sat_max Maximum output saturation limit for the PID.
-     * @param[in] sat_min Minimum output saturation limit for the PID.
-     * @param[in] slope_max Maximum positive rate of change for the setpoint (units/sec).
-     * @param[in] slope_min Maximum negative rate of change for the setpoint (-units/sec).
-     * @param[in] division The factor by which to divide the execution frequency.
-     * @param[in] fs The MAIN sampling frequency (Hz) of the caller loop.
-     */
-    static inline void ctl_init_tracking_continuous_pid(ctl_tracking_continuous_pid_t* tp,
-        parameter_gt kp,
-        parameter_gt Ti,
-        parameter_gt Td,
-        ctrl_gt sat_max,
-        ctrl_gt sat_min,
-        parameter_gt slope_max,
-        parameter_gt slope_min,
-        uint32_t division,
-        parameter_gt fs)
-    {
-        assert(slope_min < slope_max);
-        assert(sat_min < sat_max);
-        assert(fs > 0.0f);
-        assert(division >= 1);
-        parameter_gt effective_fs = fs / (parameter_gt)division;
-        slope_limiter<CtlScalar>::ctl_init_slope_limiter(&tp->traj, slope_max, slope_min, effective_fs);
-        divider<CtlScalar>::ctl_init_divider(&tp->div, division);
-        parameter_gt default_Tf = 5.0f / effective_fs;
-        continuous_pid_aw<CtlScalar>::ctl_init_pid_aw_ser(&tp->pid, kp, Ti, Td, default_Tf, effective_fs);
-        tp->pid.out_max = sat_max;
-        tp->pid.out_min = sat_min;
-    }
-
-    /**
-     * @brief Manually overrides the derivative low-pass filter time constant (Tf).
-     * @param[out] tp Pointer to the tracking PID instance.
-     * @param[in] Tf New derivative filter time constant (seconds). Set to 0 to disable filtering.
-     * @param[in] division The original division factor.
-     * @param[in] fs The MAIN sampling frequency (Hz).
-     */
-    static inline void ctl_set_tracking_continuous_pid_filter(ctl_tracking_continuous_pid_t* tp,
-        parameter_gt Tf,
-        uint32_t division,
-        parameter_gt fs)
-    {
-        parameter_gt effective_fs = fs / (parameter_gt)division;
-        if (Tf <= 0.0f)
+        /**
+         * @brief Executes one step of the tracking continuous PID controller.
+         * @param[in] target Reference for this control sample.
+         * @param[in] fbk Measured output on the same scale as the reference.
+         * @return ctrl_gt The latest control output.
+         */
+        ctrl_gt step(ctrl_gt target, ctrl_gt fbk)
         {
-            tp->pid.alpha_d = ((ctrl_gt)((CtlScalar)(1.0)));
+            if (this->div.step())
+            {
+                this->traj.step(target);
+                return this->pid.step_ser(this->traj.out - fbk);
+            }
+            return this->pid.out;
         }
-        else
+
+        /**
+         * @brief Gets the current output of the tracking PID controller.
+         * @return Tracking continuous PID output result.
+         */
+        ctrl_gt get_output()
         {
-            tp->pid.alpha_d = ((ctrl_gt)((CtlScalar)((1.0f / effective_fs) / (Tf + (1.0f / effective_fs)))));
+            return this->pid.out;
         }
-    }
+
+        /**
+         * @brief Initializes the tracking continuous PID controller.
+         * @note The inner PID and Trajectory are automatically configured using the EFFECTIVE
+         * sampling frequency (fs / division).
+         * @param[in] kp Proportional gain.
+         * @param[in] Ti Integral time constant (seconds).
+         * @param[in] Td Derivative time constant (seconds).
+         * @param[in] sat_max Maximum output saturation limit for the PID.
+         * @param[in] sat_min Minimum output saturation limit for the PID.
+         * @param[in] slope_max Maximum positive rate of change for the setpoint (units/sec).
+         * @param[in] slope_min Maximum negative rate of change for the setpoint (-units/sec).
+         * @param[in] division The factor by which to divide the execution frequency.
+         * @param[in] fs The MAIN sampling frequency (Hz) of the caller loop.
+         */
+        void init(parameter_gt kp,
+            parameter_gt Ti,
+            parameter_gt Td,
+            ctrl_gt sat_max,
+            ctrl_gt sat_min,
+            parameter_gt slope_max,
+            parameter_gt slope_min,
+            uint32_t division,
+            parameter_gt fs)
+        {
+            assert(slope_min < slope_max);
+            assert(sat_min < sat_max);
+            assert(fs > 0.0f);
+            assert(division >= 1);
+            parameter_gt effective_fs = fs / CtlScalar(division);
+            this->traj.init(slope_max, slope_min, effective_fs);
+            this->div.init(division);
+            parameter_gt default_Tf = 5.0f / effective_fs;
+            this->pid.init_ser(kp, Ti, Td, default_Tf, effective_fs);
+            this->pid.out_max = sat_max;
+            this->pid.out_min = sat_min;
+        }
+
+        /**
+         * @brief Manually overrides the derivative low-pass filter time constant (Tf).
+         * @param[in] Tf New derivative filter time constant (seconds). Set to 0 to disable filtering.
+         * @param[in] division The original division factor.
+         * @param[in] fs The MAIN sampling frequency (Hz).
+         */
+        void set_filter(parameter_gt Tf, uint32_t division, parameter_gt fs)
+        {
+            parameter_gt effective_fs = fs / CtlScalar(division);
+            if (Tf <= 0.0f)
+            {
+                this->pid.alpha_d = CtlScalar(1.0);
+            }
+            else
+            {
+                this->pid.alpha_d = ((ctrl_gt)(CtlScalar((1.0f / effective_fs) / (Tf + (1.0f / effective_fs)))));
+            }
+        }
+    };
+
+    using state = ctl_tracking_continuous_pid_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

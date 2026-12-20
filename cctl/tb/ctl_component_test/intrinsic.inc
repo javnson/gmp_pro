@@ -14,25 +14,29 @@ BENCH_CASE(dq_pi)
     const double kp[2] = {.5, .75}, ki[2] = {625., 1250.};
     const double fs = 20000.;
     double z[2] = {0., 0.};
-    OP(ctl_init_dq_pi)(&pi, (Real)kp[0], (Real)ki[0], (Real)kp[1], (Real)ki[1], (Real)fs);
+    CALL(pi, init, ctl_init_dq_pi, (Real)kp[0], (Real)ki[0], (Real)kp[1], (Real)ki[1], (Real)fs);
     POINT("rect default", pi.flag_enable_rect_limit, 1);
     POINT("ff default", pi.flag_enable_feedforward, 0);
     POINT("circle default", pi.flag_enable_circle_limit, 0);
+#ifdef __cplusplus
+    pi.set_rect_limit(upper, lower);
+#else
     OP(ctl_set_dq_pi_rect_limit)(&pi, &upper, &lower);
-    OP(ctl_set_dq_pi_circle_limit)(&pi, .75);
+#endif
+    CALL(pi, set_circle_limit, ctl_set_dq_pi_circle_limit, .75);
     for (int k = 0; k < 160; ++k)
     {
         if (k == 16)
-            OP(ctl_enable_dq_pi_feedforward)(&pi);
+            CALL0(pi, enable_feedforward, ctl_enable_dq_pi_feedforward);
         if (k == 32)
-            OP(ctl_enable_dq_pi_circle_limit)(&pi);
+            CALL0(pi, enable_circle_limit, ctl_enable_dq_pi_circle_limit);
         if (k == 80)
-            OP(ctl_disable_dq_pi_rect_limit)(&pi);
+            CALL0(pi, disable_rect_limit, ctl_disable_dq_pi_rect_limit);
         if (k == 96)
-            OP(ctl_disable_dq_pi_feedforward)(&pi);
+            CALL0(pi, disable_feedforward, ctl_disable_dq_pi_feedforward);
         if (k == 112)
         {
-            OP(ctl_clear_dq_pi)(&pi);
+            CALL0(pi, clear, ctl_clear_dq_pi);
             z[0] = z[1] = 0.;
             for (int j = 0; j < 2; ++j)
             {
@@ -42,9 +46,9 @@ BENCH_CASE(dq_pi)
             }
         }
         if (k == 128)
-            OP(ctl_set_dq_pi_circle_limit_sq)(&pi, 0);
+            CALL(pi, set_circle_limit_sq, ctl_set_dq_pi_circle_limit_sq, 0);
         if (k == 144)
-            OP(ctl_disable_dq_pi_circle_limit)(&pi);
+            CALL0(pi, disable_circle_limit, ctl_disable_dq_pi_circle_limit);
         ref.dat[0] = (Real)(k < 16 ? .125 : k < 64 ? 1.875 : k < 112 ? -1.5 : .375);
         ref.dat[1] = (Real)(k < 48 ? -.375 : k < 96 ? 1.5 : -.125);
         feedback.dat[0] = (Real)((k % 7 - 3) / 32.);
@@ -53,7 +57,11 @@ BENCH_CASE(dq_pi)
         ff.dat[1] = -.125;
         int use_ff = k >= 16 && k < 96;
         int return_output = k % 2;
+#ifdef __cplusplus
+        output = pi.step(ref, feedback, ff);
+#else
         OP(ctl_step_dq_pi)(&pi, &ref, &feedback, use_ff ? &ff : NULL, return_output ? &output : NULL);
+#endif
         double p[2], command[2], feed[2];
         for (int j = 0; j < 2; ++j)
         {
@@ -83,11 +91,15 @@ BENCH_CASE(dq_pi)
         }
     }
     // A true double implementation resolves a 2^-30 increment around one.
-    OP(ctl_init_dq_pi)(&pi, 1., 0., 1., 0., (Real)fs);
-    OP(ctl_disable_dq_pi_rect_limit)(&pi);
+    CALL(pi, init, ctl_init_dq_pi, 1., 0., 1., 0., (Real)fs);
+    CALL0(pi, disable_rect_limit, ctl_disable_dq_pi_rect_limit);
     ref.dat[0] = (Real)(1. + 1. / 1073741824.);
     feedback.dat[0] = 0.;
+#ifdef __cplusplus
+    output = pi.step(ref, feedback);
+#else
     OP(ctl_step_dq_pi)(&pi, &ref, &feedback, NULL, &output);
+#endif
     POINT("sub-float increment", ((double)output.dat[0] - 1.) * 1073741824., sizeof(Real) == sizeof(double));
 }
 
@@ -96,37 +108,37 @@ BENCH_CASE(continuous_pid)
     BIND(continuous_pid);
     DATA(ctl_pid_t) pid = EMPTY;
     double z = 0., prev = 0.;
-    OP(ctl_init_pid)(&pid, .5, 64., 1. / 8192., 1024.);
+    CALL(pid, init, ctl_init_pid, .5, 64., 1. / 8192., 1024.);
     for (int k = 0; k < 64; ++k)
     {
         double x = k < 20 ? 1. : k < 48 ? -1.5 : 0.;
         z = limit(z + x / 16., -.8, .8);
         double y = limit(x / 2. + z + (x - prev) / 8., -1., 1.);
         prev = x;
-        POINT("pid", OP(ctl_step_pid_par)(&pid, (Real)x), y);
+        POINT("pid", CALL(pid, step_par, ctl_step_pid_par, (Real)x), y);
         POINT("integral", pid.i_term, z);
     }
-    OP(ctl_clear_pid)(&pid);
-    POINT("clear", OP(ctl_step_pid_par)(&pid, 0), 0.);
+    CALL0(pid, clear, ctl_clear_pid);
+    POINT("clear", CALL(pid, step_par, ctl_step_pid_par, 0), 0.);
 }
 
 BENCH_CASE(direct_form)
 {
     BIND(direct_form);
     DATA(ctl_df11_t) f = EMPTY;
-    OP(ctl_init_df11)(&f, .25, .125, -.5);
+    CALL(f, init, ctl_init_df11, .25, .125, -.5);
     double y = 0., prev = 0.;
     for (int k = 0; k < 48; ++k)
     {
         const double x = k == 0 ? 1. : (k < 12 ? 0. : -.625);
         y = x * .25 + prev * .125 + .5 * y;
         prev = x;
-        POINT("df11", OP(ctl_step_df11)(&f, (Real)x), y);
+        POINT("df11", CALL(f, step, ctl_step_df11, (Real)x), y);
         POINT("output delay", f.d2, y);
     }
-    POINT("dc gain", OP(ctl_get_df11_gain)(&f, 20000., 0.), .75);
-    OP(ctl_clear_df11)(&f);
-    POINT("clear", OP(ctl_step_df11)(&f, 0), 0.);
+    POINT("dc gain", CALL(f, get_gain, ctl_get_df11_gain, 20000., 0.), .75);
+    CALL0(f, clear, ctl_clear_df11);
+    POINT("clear", CALL(f, step, ctl_step_df11, 0), 0.);
 }
 
 BENCH_CASE(paired_lut1d)
@@ -134,12 +146,12 @@ BENCH_CASE(paired_lut1d)
     BIND(paired_lut1d);
     const DATA(ctl_lut1d_pair_t) pairs[] = {{-1., .25}, {0., .75}, {2., -.25}};
     DATA(ctl_paired_lut1d_t) lut = EMPTY;
-    OP(ctl_init_paired_lut1d)(&lut, pairs, 3);
+    CALL(lut, init, ctl_init_paired_lut1d, pairs, 3);
     for (int k = -16; k <= 20; ++k)
     {
         const double x = k / 8.;
         const double y = .75 - .5 * fabs(limit(x, -1., 2.));
-        POINT("interpolation", OP(ctl_step_interpolate_paired_lut1d)(&lut, (Real)x), y);
+        POINT("interpolation", CALL(lut, step_interpolate, ctl_step_interpolate_paired_lut1d, (Real)x), y);
     }
 }
 
@@ -147,12 +159,12 @@ BENCH_CASE(slope_limiter)
 {
     BIND(slope_limiter);
     DATA(ctl_slope_limiter_t) ramp = EMPTY;
-    OP(ctl_init_slope_limiter)(&ramp, 128., -256., 1024.);
+    CALL(ramp, init, ctl_init_slope_limiter, 128., -256., 1024.);
     for (int k = 1; k <= 12; ++k)
-        POINT("rise", OP(ctl_step_slope_limiter)(&ramp, 1.), limit(k / 8., 0., 1.));
+        POINT("rise", CALL(ramp, step, ctl_step_slope_limiter, 1.), limit(k / 8., 0., 1.));
     for (int k = 1; k <= 12; ++k)
-        POINT("fall", OP(ctl_step_slope_limiter)(&ramp, -1.), limit(1. - k / 4., -1., 1.));
-    OP(ctl_clear_slope_limiter)(&ramp);
+        POINT("fall", CALL(ramp, step, ctl_step_slope_limiter, -1.), limit(1. - k / 4., -1., 1.));
+    CALL0(ramp, clear, ctl_clear_slope_limiter);
     POINT("clear", ramp.out, 0.);
 }
 
@@ -160,14 +172,14 @@ BENCH_CASE(protection_slot)
 {
     BIND(protection_slot);
     DATA(ctl_prot_single_t) p = EMPTY;
-    OP(ctl_init_prot_single)(&p, 16, .75, 3);
-    POINT("disabled", OP(ctl_step_prot_single_high_peak)(&p, 1.), 0);
+    CALL(p, init, ctl_init_prot_single, 16, .75, 3);
+    POINT("disabled", CALL(p, step_high_peak, ctl_step_prot_single_high_peak, 1.), 0);
     p.is_enabled = 1;
     const Real inputs[] = {1., 1., .75, 1., 1., 1., 1.25, 1., .5};
     const int counts[] = {1, 2, 0, 1, 2, 3, 3, 3, 0};
     for (int k = 0; k < 9; ++k)
     {
-        POINT("trip", OP(ctl_step_prot_single_high_peak)(&p, inputs[k]), counts[k] == 3 ? 16 : 0);
+        POINT("trip", CALL(p, step_high_peak, ctl_step_prot_single_high_peak, inputs[k]), counts[k] == 3 ? 16 : 0);
         POINT("delay", p.current_count, counts[k]);
         POINT("peak hold", p.fault_record_val, k < 5 ? 0. : k == 5 ? 1. : 1.25);
     }
@@ -178,17 +190,17 @@ BENCH_CASE(lms_filter)
     BIND(lms_filter);
     DATA(ctl_lms_filter_t) lms = EMPTY;
     Real weights[2] = {9., 8.}, history[2] = {7., 6.};
-    POINT("initialize", OP(ctl_init_lms_filter)(&lms, 2, .25, weights, history), 1);
+    POINT("initialize", CALL(lms, init, ctl_init_lms_filter, 2, .25, weights, history), 1);
     POINT("clear weights", weights[0], 0.);
-    POINT("first sample", OP(ctl_step_lms_filter)(&lms, 1., .5), 0.);
+    POINT("first sample", CALL(lms, step, ctl_step_lms_filter, 1., .5), 0.);
     POINT("first update", weights[0], .125);
-    POINT("prediction", OP(ctl_step_lms_filter)(&lms, .5, .0625), .0625);
-    OP(ctl_destroy_lms_filter)(&lms);
+    POINT("prediction", CALL(lms, step, ctl_step_lms_filter, .5, .0625), .0625);
+    CALL0(lms, destroy, ctl_destroy_lms_filter);
     POINT("detached", lms.weights == NULL && lms.buffer == NULL && lms.order == 0, 1);
     POINT("clear state", lms.output, 0.);
     POINT("caller-owned weights", weights[0], .125);
     POINT("caller-owned history", history[1], .5);
-    OP(ctl_destroy_lms_filter)(&lms);
+    CALL0(lms, destroy, ctl_destroy_lms_filter);
     POINT("second detach", lms.order, 0);
 }
 
@@ -220,15 +232,19 @@ BENCH_CASE(pole_zero)
     double h[128];
     for (int scenario = 0; scenario < 2; ++scenario)
     {
-        OP(ctl_init_1p1z)(&model, .75, scenario ? 64 : 192, scenario ? 192 : 64, 1024.);
+        // Feed both implementations runtime frequencies. GCC can otherwise fold
+        // tanf in the header-only controller but call libm in the out-of-line C reference.
+        const volatile Real zero_hz = scenario ? 64 : 192;
+        const volatile Real pole_hz = scenario ? 192 : 64;
+        CALL(model, init_1p1z, ctl_init_1p1z, .75, zero_hz, pole_hz, 1024.);
         for (int k = 0; k < 128; ++k)
-            h[k] = OP(ctl_step_1p1z)(&model, k == 0 ? 1 : 0);
+            h[k] = CALL(model, step_1p1z, ctl_step_1p1z, k == 0 ? 1 : 0);
         for (int k = 0; k <= 16; ++k)
         {
             double re, im;
             impulse_dft(h, 128, k / 32., &re, &im);
-            POINT("gain", OP(ctl_get_1p1z_gain)(&model, 1024., 32 * k), sqrt(re * re + im * im));
-            POINT("phase lag (rad)", OP(ctl_get_1p1z_phase_lag)(&model, 1024., 32 * k), -atan2(im, re));
+            POINT("gain", CALL(model, get_1p1z_gain, ctl_get_1p1z_gain, 1024., 32 * k), sqrt(re * re + im * im));
+            POINT("phase lag (rad)", CALL(model, get_1p1z_phase_lag, ctl_get_1p1z_phase_lag, 1024., 32 * k), -atan2(im, re));
         }
     }
 }
@@ -238,9 +254,9 @@ BENCH_CASE(biquad_filter)
     BIND(biquad_filter);
     DATA(ctl_biquad_filter_t) ap = EMPTY;
     double h[128];
-    OP(ctl_init_biquad_allpass)(&ap, 1024., 128., .75);
+    CALL(ap, init_allpass, ctl_init_biquad_allpass, 1024., 128., .75);
     for (int k = 0; k < 128; ++k)
-        h[k] = OP(ctl_step_biquad_filter)(&ap, k == 0 ? 1 : 0);
+        h[k] = CALL(ap, step, ctl_step_biquad_filter, k == 0 ? 1 : 0);
     for (int k = 0; k <= 16; ++k)
     {
         double re, im;

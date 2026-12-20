@@ -2,13 +2,14 @@
 /**
  * @file sinv_outer_loop.hpp
  * @brief Selectable active-power and DC-link voltage loops for a single-phase converter.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/sinv/sinv_outer_loop.h.
+ * @details C++17 control API derived from ctl/component/digital_power/sinv/sinv_outer_loop.h.
  */
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/continuous/continuous_pi.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Selectable active-power and DC-link voltage loops for a single-phase converter.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sinv_outer_loop
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctl_pi_t = typename continuous_pi<CtlScalar>::ctl_pi_t;        ///< Shared type from continuous_pi.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
@@ -31,7 +31,7 @@ template <typename CtlScalar = float> struct sinv_outer_loop
     /**
      * @brief Two parallel-form PI states sharing one scheduler and one active-power output.
      */
-    typedef struct _tag_sinv_outer_loop
+    struct ctl_sinv_outer_loop_t
     {
         /**
          * @brief Regulator driven by active power error in p.u.
@@ -61,149 +61,137 @@ template <typename CtlScalar = float> struct sinv_outer_loop
          * @brief Elapsed controller calls since the last PI update.
          */
         uint32_t execution_tick;
-    } ctl_sinv_outer_loop_t;
 
-    /**
-     * @brief Initialize both outer-loop PI regulators and their common divider.
-     * @details Choose an integer rate ratio. The divider truncates controller_frequency/execution_frequency
-     * and clamps the result to at least one. The PI gains use the requested execution_frequency.
-     * Call exactly one step function per controller tick. Both functions advance the same divider.
-     * @param[out] loop SINV outer loop instance.
-     * @param[in] power_kp Power-loop proportional gain in p.u. power per p.u. power.
-     * @param[in] power_ki Power-loop integral gain per second.
-     * @param[in] bus_kp Bus-loop proportional gain in p.u. power per p.u. voltage.
-     * @param[in] bus_ki Bus-loop integral gain in p.u. power per p.u. voltage per second.
-     * @param[in] execution_frequency Positive PI design frequency in Hz.
-     * @param[in] controller_frequency Rate in Hz at which the selected step function is called.
-     * @param[in] output_limit Nonnegative bound in p.u. applied to both PI outputs and integrators.
-     */
-    static inline void ctl_init_sinv_outer_loop(ctl_sinv_outer_loop_t* loop,
-        parameter_gt power_kp,
-        parameter_gt power_ki,
-        parameter_gt bus_kp,
-        parameter_gt bus_ki,
-        parameter_gt execution_frequency,
-        parameter_gt controller_frequency,
-        parameter_gt output_limit)
-    {
-        continuous_pi<CtlScalar>::ctl_init_pi(&loop->power_pi, power_kp, power_ki, execution_frequency);
-        continuous_pi<CtlScalar>::ctl_init_pi(&loop->dc_bus_pi, bus_kp, bus_ki, execution_frequency);
-        loop->output_limit = ((ctrl_gt)((CtlScalar)(output_limit)));
-        continuous_pi<CtlScalar>::ctl_set_pi_limit(&loop->power_pi, loop->output_limit, -loop->output_limit);
-        continuous_pi<CtlScalar>::ctl_set_pi_int_limit(&loop->power_pi, loop->output_limit, -loop->output_limit);
-        continuous_pi<CtlScalar>::ctl_set_pi_limit(&loop->dc_bus_pi, loop->output_limit, -loop->output_limit);
-        continuous_pi<CtlScalar>::ctl_set_pi_int_limit(&loop->dc_bus_pi, loop->output_limit, -loop->output_limit);
-        loop->execution_divider = (uint32_t)(controller_frequency / execution_frequency);
-        if (loop->execution_divider == 0U)
-            loop->execution_divider = 1U;
-        loop->execution_tick = 0U;
-        loop->dc_bus_ref = ((ctrl_gt)((CtlScalar)(0.0)));
-        loop->active_power_cmd = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Clear both PI states, divider phase and held command. Retain the DC-link reference and limits.
-     * @param[in,out] loop SINV outer loop instance.
-     */
-    static inline void ctl_clear_sinv_outer_loop(ctl_sinv_outer_loop_t* loop)
-    {
-        continuous_pi<CtlScalar>::ctl_clear_pi(&loop->power_pi);
-        continuous_pi<CtlScalar>::ctl_clear_pi(&loop->dc_bus_pi);
-        loop->execution_tick = 0U;
-        loop->active_power_cmd = ((ctrl_gt)((CtlScalar)(0.0)));
-    }
-
-    /**
-     * @brief Preload the DC-bus loop for a bumpless transition into active rectification.
-     * @details The requested active-power command is converted back through the
-     * rectifier polarity and used to initialize the PI integrator. This lets an
-     * active rectifier take over from the measured passive-rectifier operating
-     * point instead of forcing its power command to ramp from zero.
-     *
-     * @param[in,out] loop DC-bus outer-loop object.
-     * @param[in] bus_ref DC-bus reference in per unit.
-     * @param[in] bus_feedback Measured DC-bus voltage in per unit.
-     * @param[in] rectifier_polarity Active-power polarity, normally -1 for rectification.
-     * @param[in] active_power_cmd Initial signed active-power command in per unit.
-     */
-    static inline void ctl_preset_sinv_dc_bus_loop(ctl_sinv_outer_loop_t* loop,
-        ctrl_gt bus_ref,
-        ctrl_gt bus_feedback,
-        ctrl_gt rectifier_polarity,
-        ctrl_gt active_power_cmd)
-    {
-        ctrl_gt command = control_math<CtlScalar>::saturation_static_inline((active_power_cmd),
-            (loop->output_limit),
-            (-loop->output_limit));
-        ctrl_gt magnitude = control_math<CtlScalar>::scalar_div((command), (rectifier_polarity));
-        ctrl_gt error = bus_ref - bus_feedback;
-        ctrl_gt p_term = control_math<CtlScalar>::scalar_mul((error), (loop->dc_bus_pi.kp));
-        ctrl_gt i_term = control_math<CtlScalar>::saturation_static_inline((magnitude - p_term),
-            (loop->dc_bus_pi.integral_max),
-            (loop->dc_bus_pi.integral_min));
-        loop->dc_bus_ref = bus_ref;
-        loop->active_power_cmd = command;
-        loop->execution_tick = 0U;
-        loop->dc_bus_pi.p_term = p_term;
-        loop->dc_bus_pi.i_term = i_term;
-        loop->dc_bus_pi.out = control_math<CtlScalar>::saturation_static_inline((p_term + i_term),
-            (loop->dc_bus_pi.out_max),
-            (loop->dc_bus_pi.out_min));
-    }
-
-    /**
-     * @brief Advance the shared divider by one call and report whether the selected loop should run.
-     * @note Both step functions call this helper internally. A separate call advances the schedule again.
-     * @param[in,out] loop SINV outer loop instance.
-     * @return One on a scheduled outer-loop tick, otherwise zero.
-     */
-    static inline fast_gt ctl_sinv_outer_loop_due(ctl_sinv_outer_loop_t* loop)
-    {
-        if (++loop->execution_tick >= loop->execution_divider)
+        /**
+         * @brief Initialize both outer-loop PI regulators and their common divider.
+         * @details Choose an integer rate ratio. The divider truncates controller_frequency/execution_frequency
+         * and clamps the result to at least one. The PI gains use the requested execution_frequency.
+         * Call exactly one step function per controller tick. Both functions advance the same divider.
+         * @param[in] power_kp Power-loop proportional gain in p.u. power per p.u. power.
+         * @param[in] power_ki Power-loop integral gain per second.
+         * @param[in] bus_kp Bus-loop proportional gain in p.u. power per p.u. voltage.
+         * @param[in] bus_ki Bus-loop integral gain in p.u. power per p.u. voltage per second.
+         * @param[in] execution_frequency Positive PI design frequency in Hz.
+         * @param[in] controller_frequency Rate in Hz at which the selected step function is called.
+         * @param[in] output_limit_arg Nonnegative bound in p.u. applied to both PI outputs and integrators.
+         */
+        void init(parameter_gt power_kp,
+            parameter_gt power_ki,
+            parameter_gt bus_kp,
+            parameter_gt bus_ki,
+            parameter_gt execution_frequency,
+            parameter_gt controller_frequency,
+            parameter_gt output_limit_arg)
         {
-            loop->execution_tick = 0U;
-            return 1;
+            this->power_pi.init(power_kp, power_ki, execution_frequency);
+            this->dc_bus_pi.init(bus_kp, bus_ki, execution_frequency);
+            this->output_limit = CtlScalar(output_limit_arg);
+            this->power_pi.set_limit(this->output_limit, -this->output_limit);
+            this->power_pi.set_int_limit(this->output_limit, -this->output_limit);
+            this->dc_bus_pi.set_limit(this->output_limit, -this->output_limit);
+            this->dc_bus_pi.set_int_limit(this->output_limit, -this->output_limit);
+            this->execution_divider = (uint32_t)(controller_frequency / execution_frequency);
+            if (this->execution_divider == 0U)
+                this->execution_divider = 1U;
+            this->execution_tick = 0U;
+            this->dc_bus_ref = CtlScalar(0.0);
+            this->active_power_cmd = CtlScalar(0.0);
         }
-        return 0;
-    }
 
-    /**
-     * @brief Update the power PI on a scheduled tick and hold its previous command between ticks.
-     * @param[in,out] loop SINV outer loop instance.
-     * @param[in] power_ref Power reference in p.u.
-     * @param[in] power_feedback Measured power in p.u.
-     * @return Updated or held active-power request in p.u.
-     */
-    static inline ctrl_gt ctl_step_sinv_power_loop(ctl_sinv_outer_loop_t* loop,
-        ctrl_gt power_ref,
-        ctrl_gt power_feedback)
-    {
-        if (ctl_sinv_outer_loop_due(loop))
-            loop->active_power_cmd =
-                continuous_pi<CtlScalar>::ctl_step_pi_par(&loop->power_pi, power_ref - power_feedback);
-        return loop->active_power_cmd;
-    }
-
-    /**
-     * @brief Sample the DC target on every call and update its signed power command on scheduled ticks.
-     * @param[in,out] loop SINV outer loop instance.
-     * @param[in] bus_ref DC bus voltage reference in p.u.
-     * @param[in] bus_feedback Measured DC bus voltage in p.u.
-     * @param[in] rectifier_polarity Sign multiplier, normally -1 for rectification and +1 for inversion.
-     * @return Updated or held active-power request in p.u.
-     */
-    static inline ctrl_gt ctl_step_sinv_dc_bus_loop(ctl_sinv_outer_loop_t* loop,
-        ctrl_gt bus_ref,
-        ctrl_gt bus_feedback,
-        ctrl_gt rectifier_polarity)
-    {
-        loop->dc_bus_ref = bus_ref;
-        if (ctl_sinv_outer_loop_due(loop))
+        /**
+         * @brief Clear both PI states, divider phase and held command. Retain the DC-link reference and limits.
+         */
+        void clear()
         {
-            ctrl_gt magnitude = continuous_pi<CtlScalar>::ctl_step_pi_par(&loop->dc_bus_pi, bus_ref - bus_feedback);
-            loop->active_power_cmd = control_math<CtlScalar>::scalar_mul((rectifier_polarity), (magnitude));
+            this->power_pi.clear();
+            this->dc_bus_pi.clear();
+            this->execution_tick = 0U;
+            this->active_power_cmd = CtlScalar(0.0);
         }
-        return loop->active_power_cmd;
-    }
+
+        /**
+         * @brief Preload the DC-bus loop for a bumpless transition into active rectification.
+         * @details The requested active-power command is converted back through the
+         * rectifier polarity and used to initialize the PI integrator. This lets an
+         * active rectifier take over from the measured passive-rectifier operating
+         * point instead of forcing its power command to ramp from zero.
+         *
+         * @param[in] bus_ref DC-bus reference in per unit.
+         * @param[in] bus_feedback Measured DC-bus voltage in per unit.
+         * @param[in] rectifier_polarity Active-power polarity, normally -1 for rectification.
+         * @param[in] active_power_cmd_arg Initial signed active-power command in per unit.
+         */
+        void preset_sinv_dc_bus_loop(ctrl_gt bus_ref,
+            ctrl_gt bus_feedback,
+            ctrl_gt rectifier_polarity,
+            ctrl_gt active_power_cmd_arg)
+        {
+            ctrl_gt command = control_math<CtlScalar>::saturation_static_inline((active_power_cmd_arg),
+                (this->output_limit),
+                (-this->output_limit));
+            ctrl_gt magnitude = (CtlScalar(command) / rectifier_polarity);
+            ctrl_gt error = bus_ref - bus_feedback;
+            ctrl_gt p_term = (error * this->dc_bus_pi.kp);
+            ctrl_gt i_term = control_math<CtlScalar>::saturation_static_inline((magnitude - p_term),
+                (this->dc_bus_pi.integral_max),
+                (this->dc_bus_pi.integral_min));
+            this->dc_bus_ref = bus_ref;
+            this->active_power_cmd = command;
+            this->execution_tick = 0U;
+            this->dc_bus_pi.p_term = p_term;
+            this->dc_bus_pi.i_term = i_term;
+            this->dc_bus_pi.out = control_math<CtlScalar>::saturation_static_inline((p_term + i_term),
+                (this->dc_bus_pi.out_max),
+                (this->dc_bus_pi.out_min));
+        }
+
+        /**
+         * @brief Advance the shared divider by one call and report whether the selected loop should run.
+         * @note Both step functions call this helper internally. A separate call advances the schedule again.
+         * @return One on a scheduled outer-loop tick, otherwise zero.
+         */
+        fast_gt due()
+        {
+            if (++this->execution_tick >= this->execution_divider)
+            {
+                this->execution_tick = 0U;
+                return 1;
+            }
+            return 0;
+        }
+
+        /**
+         * @brief Update the power PI on a scheduled tick and hold its previous command between ticks.
+         * @param[in] power_ref Power reference in p.u.
+         * @param[in] power_feedback Measured power in p.u.
+         * @return Updated or held active-power request in p.u.
+         */
+        ctrl_gt step_sinv_power_loop(ctrl_gt power_ref, ctrl_gt power_feedback)
+        {
+            if (this->due())
+                this->active_power_cmd = this->power_pi.step_par(power_ref - power_feedback);
+            return this->active_power_cmd;
+        }
+
+        /**
+         * @brief Sample the DC target on every call and update its signed power command on scheduled ticks.
+         * @param[in] bus_ref DC bus voltage reference in p.u.
+         * @param[in] bus_feedback Measured DC bus voltage in p.u.
+         * @param[in] rectifier_polarity Sign multiplier, normally -1 for rectification and +1 for inversion.
+         * @return Updated or held active-power request in p.u.
+         */
+        ctrl_gt step_sinv_dc_bus_loop(ctrl_gt bus_ref, ctrl_gt bus_feedback, ctrl_gt rectifier_polarity)
+        {
+            this->dc_bus_ref = bus_ref;
+            if (this->due())
+            {
+                ctrl_gt magnitude = this->dc_bus_pi.step_par(bus_ref - bus_feedback);
+                this->active_power_cmd = (rectifier_polarity * magnitude);
+            }
+            return this->active_power_cmd;
+        }
+    };
+
+    using state = ctl_sinv_outer_loop_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

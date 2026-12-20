@@ -2,7 +2,7 @@
 /**
  * @file sag_swell.hpp
  * @brief Provides a detector for voltage sag and swell events on a sinusoidal signal.
- * @details C++17 floating-point control API derived from ctl/component/intrinsic/protection/sag_swell.h.
+ * @details C++17 control API derived from ctl/component/intrinsic/protection/sag_swell.h.
  */
 // Implementation: ctl/component/intrinsic/protection/src/ctl_sag_swell.c
 #pragma once
@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_sogi.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -17,12 +18,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a detector for voltage sag and swell events on a sinusoidal signal.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sag_swell
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                             ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt; ///< Shared type from control_math.
     using discrete_sogi_t = typename discrete_sogi<CtlScalar>::discrete_sogi_t; ///< Shared type from discrete_sogi.
@@ -50,7 +50,7 @@ template <typename CtlScalar = float> struct sag_swell
     /**
      * @brief Data structure for the voltage sag/swell detector.
      */
-    typedef struct _tag_voltage_event_detector_t
+    struct ctl_voltage_event_detector_t
     {
         /**
          * @brief SOGI to extract fundamental amplitude.
@@ -88,92 +88,88 @@ template <typename CtlScalar = float> struct sag_swell
          * @brief The current latched fault status.
          */
         ctl_voltage_event_status_t fault_status;
-    } ctl_voltage_event_detector_t;
 
-    /**
-     * @brief Clears the internal states and latched faults of the detector.
-     * @param[out] ved Pointer to the voltage event detector instance.
-     */
-    static inline void ctl_clear_voltage_event_detector(ctl_voltage_event_detector_t* ved)
-    {
-        discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&ved->sogi);
-        ved->sag_counter = 0;
-        ved->swell_counter = 0;
-        ved->amplitude = 0;
-        ved->fault_status = VOLTAGE_EVENT_OK;
-    }
-
-    /**
-     * @brief Executes one step of the voltage event detection logic.
-     * @param[in,out] ved Pointer to the voltage event detector instance.
-     * @param[in] input The instantaneous input voltage sample.
-     * @return ctl_voltage_event_status_t The current fault status.
-     */
-    static inline ctl_voltage_event_status_t ctl_step_voltage_event_detector(ctl_voltage_event_detector_t* ved,
-        ctrl_gt input)
-    {
-        discrete_sogi<CtlScalar>::ctl_step_discrete_sogi(&ved->sogi, input);
-        ctrl_gt d_out = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_ds(&ved->sogi);
-        ctrl_gt q_out = discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_qs(&ved->sogi);
-        ved->amplitude = std::sqrt((control_math<CtlScalar>::scalar_mul((d_out), (d_out)) +
-                                    control_math<CtlScalar>::scalar_mul((q_out), (q_out))));
-        if (ved->fault_status != VOLTAGE_EVENT_OK)
+        /**
+         * @brief Clears the internal states and latched faults of the detector.
+         */
+        void clear()
         {
-            return ved->fault_status;
+            this->sogi.clear();
+            this->sag_counter = {};
+            this->swell_counter = {};
+            this->amplitude = {};
+            this->fault_status = VOLTAGE_EVENT_OK;
         }
-        if (ved->amplitude > ved->swell_threshold)
+
+        /**
+         * @brief Executes one step of the voltage event detection logic.
+         * @param[in] input The instantaneous input voltage sample.
+         * @return ctl_voltage_event_status_t The current fault status.
+         */
+        ctl_voltage_event_status_t step(ctrl_gt input)
         {
-            ved->swell_counter++;
-            if (ved->swell_counter >= ved->swell_delay_samples)
+            this->sogi.step(input);
+            ctrl_gt d_out = this->sogi.get_ds();
+            ctrl_gt q_out = this->sogi.get_qs();
+            this->amplitude = std::sqrt(((d_out * d_out) + (q_out * q_out)));
+            if (this->fault_status != VOLTAGE_EVENT_OK)
             {
-                ved->fault_status = VOLTAGE_EVENT_SWELL;
+                return this->fault_status;
             }
-        }
-        else
-        {
-            ved->swell_counter = 0;
-        }
-        if (ved->amplitude < ved->sag_threshold)
-        {
-            ved->sag_counter++;
-            if (ved->sag_counter >= ved->sag_delay_samples)
+            if (this->amplitude > this->swell_threshold)
             {
-                ved->fault_status = VOLTAGE_EVENT_SAG;
+                this->swell_counter++;
+                if (this->swell_counter >= this->swell_delay_samples)
+                {
+                    this->fault_status = VOLTAGE_EVENT_SWELL;
+                }
             }
+            else
+            {
+                this->swell_counter = {};
+            }
+            if (this->amplitude < this->sag_threshold)
+            {
+                this->sag_counter++;
+                if (this->sag_counter >= this->sag_delay_samples)
+                {
+                    this->fault_status = VOLTAGE_EVENT_SAG;
+                }
+            }
+            else
+            {
+                this->sag_counter = {};
+            }
+            return this->fault_status;
         }
-        else
-        {
-            ved->sag_counter = 0;
-        }
-        return ved->fault_status;
-    }
 
-    /**
-     * @brief Initializes the voltage sag/swell detector.
-     * @param[out] ved Pointer to the voltage event detector instance.
-     * @param[in] sag_threshold The sag voltage threshold.
-     * @param[in] swell_threshold The swell voltage threshold.
-     * @param[in] sag_delay_ms The required duration of a sag event in milliseconds to trigger a fault.
-     * @param[in] swell_delay_ms The required duration of a swell event in milliseconds to trigger a fault.
-     * @param[in] nominal_freq The nominal frequency of the input signal in Hz.
-     * @param[in] fs The sampling frequency in Hz.
-     */
-    static inline void ctl_init_voltage_event_detector(ctl_voltage_event_detector_t* ved,
-        parameter_gt sag_threshold,
-        parameter_gt swell_threshold,
-        parameter_gt sag_delay_ms,
-        parameter_gt swell_delay_ms,
-        parameter_gt nominal_freq,
-        parameter_gt fs)
-    {
-        assert(fs > 0.0f);
-        const parameter_gt SOGI_DAMPING_FACTOR = ((parameter_gt)(1.414213562373095048801688724210));
-        discrete_sogi<CtlScalar>::ctl_init_discrete_sogi(&ved->sogi, SOGI_DAMPING_FACTOR, nominal_freq, fs);
-        ved->sag_threshold = ((ctrl_gt)((CtlScalar)(sag_threshold)));
-        ved->swell_threshold = ((ctrl_gt)((CtlScalar)(swell_threshold)));
-        ved->sag_delay_samples = (uint32_t)(sag_delay_ms * fs / 1000.0f);
-        ved->swell_delay_samples = (uint32_t)(swell_delay_ms * fs / 1000.0f);
-        ctl_clear_voltage_event_detector(ved);
-    }
+        /**
+         * @brief Initializes the voltage sag/swell detector.
+         * @param[in] sag_threshold_arg The sag voltage threshold.
+         * @param[in] swell_threshold_arg The swell voltage threshold.
+         * @param[in] sag_delay_ms The required duration of a sag event in milliseconds to trigger a fault.
+         * @param[in] swell_delay_ms The required duration of a swell event in milliseconds to trigger a fault.
+         * @param[in] nominal_freq The nominal frequency of the input signal in Hz.
+         * @param[in] fs The sampling frequency in Hz.
+         */
+        void init(parameter_gt sag_threshold_arg,
+            parameter_gt swell_threshold_arg,
+            parameter_gt sag_delay_ms,
+            parameter_gt swell_delay_ms,
+            parameter_gt nominal_freq,
+            parameter_gt fs)
+        {
+            assert(fs > 0.0f);
+            const parameter_gt SOGI_DAMPING_FACTOR = CtlScalar(1.414213562373095048801688724210);
+            this->sogi.init(SOGI_DAMPING_FACTOR, nominal_freq, fs);
+            this->sag_threshold = CtlScalar(sag_threshold_arg);
+            this->swell_threshold = CtlScalar(swell_threshold_arg);
+            this->sag_delay_samples = (uint32_t)(sag_delay_ms * fs / 1000.0f);
+            this->swell_delay_samples = (uint32_t)(swell_delay_ms * fs / 1000.0f);
+            this->clear();
+        }
+    };
+
+    using state = ctl_voltage_event_detector_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

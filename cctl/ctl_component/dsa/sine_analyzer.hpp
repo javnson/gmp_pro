@@ -2,13 +2,14 @@
 /**
  * @file sine_analyzer.hpp
  * @brief Provides a module to analyze a sine wave signal, calculating its RMS, average value, and frequency.
- * @details C++17 floating-point control API derived from ctl/component/dsa/sine_analyzer.h.
+ * @details C++17 control API derived from ctl/component/dsa/sine_analyzer.h.
  */
 // Implementation: ctl/component/dsa/src/dsa_trigger.c
 #pragma once
 
 #include <cassert>
 #include <cctl/ctl_component/detail/control_math.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -16,12 +17,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Provides a module to analyze a sine wave signal, calculating its RMS, average value, and frequency.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sine_analyzer
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar;                                       ///< Selected control and coefficient type.
     using ctrl_gt = typename control_math<CtlScalar>::ctrl_gt;           ///< Shared type from control_math.
     using fast32_gt = typename control_math<CtlScalar>::fast32_gt;       ///< Shared type from control_math.
@@ -31,7 +31,7 @@ template <typename CtlScalar = float> struct sine_analyzer
     /**
      * @brief Data structure for the sine wave analyzer.
      */
-    typedef struct _tag_sine_analyzer
+    struct sine_analyzer_t
     {
         /**
          * @brief The calculated RMS value of the wave over one cycle.
@@ -101,118 +101,113 @@ template <typename CtlScalar = float> struct sine_analyzer
          * @brief A counter to handle jitter around the zero-crossing point.
          */
         fast32_gt jitter_counter;
-    } sine_analyzer_t;
 
-    /**
-     * @brief Resets the sine analyzer's accumulators and output values.
-     * @param[in,out] sine Pointer to the `sine_analyzer_t` object.
-     */
-    static inline void ctl_sine_clear_analyzer(sine_analyzer_t* sine)
-    {
-        sine->zero_cross = 0;
-        sine->wave_avg = 0;
-        sine->wave_rms = 0;
-        sine->ac_freq_pu = 0;
-        sine->sample_index = 0;
-        sine->sumup = 0;
-        sine->sumup_sqr = 0;
-    }
-
-    /**
-     * @brief Executes one step of the sine wave analysis.
-     * @details This function should be called at a fixed rate (the controller frequency). It processes
-     * one sample of the input wave and updates the RMS, average, and frequency values upon detecting
-     * the completion of a full cycle.
-     * @param[in,out] sine Pointer to the `sine_analyzer_t` object.
-     * @param[in] wave_input The current sample of the input sine wave.
-     * @return The latest calculated RMS value.
-     */
-    static inline ctrl_gt ctl_step_sine_analyzer(sine_analyzer_t* sine, ctrl_gt wave_input)
-    {
-        sine->wave_norm = control_math<CtlScalar>::abs_static_inline(wave_input);
-        sine->curr_sign = (wave_input > sine->threshold) ? 1 : 0;
-        sine->sample_index++;
-        sine->sumup += sine->wave_norm;
-        sine->sumup_sqr += (sine->wave_norm * sine->wave_norm);
-        sine->zero_cross = 0;
-        if (sine->prev_sign != sine->curr_sign && sine->curr_sign == 1)
+        /**
+         * @brief Resets the sine analyzer's accumulators and output values.
+         */
+        void sine_clear_analyzer()
         {
-            if (sine->sample_index > sine->sample_min)
+            this->zero_cross = {};
+            this->wave_avg = {};
+            this->wave_rms = {};
+            this->ac_freq_pu = {};
+            this->sample_index = {};
+            this->sumup = {};
+            this->sumup_sqr = {};
+        }
+
+        /**
+         * @brief Executes one step of the sine wave analysis.
+         * @details This function should be called at a fixed rate (the controller frequency). It processes
+         * one sample of the input wave and updates the RMS, average, and frequency values upon detecting
+         * the completion of a full cycle.
+         * @param[in] wave_input The current sample of the input sine wave.
+         * @return The latest calculated RMS value.
+         */
+        ctrl_gt step(ctrl_gt wave_input)
+        {
+            this->wave_norm = control_math<CtlScalar>::abs_static_inline(wave_input);
+            this->curr_sign = (wave_input > this->threshold) ? 1 : 0;
+            this->sample_index++;
+            this->sumup += this->wave_norm;
+            this->sumup_sqr += (this->wave_norm * this->wave_norm);
+            this->zero_cross = {};
+            if (this->prev_sign != this->curr_sign && this->curr_sign == 1)
             {
-                sine->zero_cross = 1;
-                sine->inv_index = ((ctrl_gt)((CtlScalar)(1.0f / sine->sample_index)));
-                sine->inv_index_sqrt = std::sqrt((sine->inv_index));
-                sine->wave_avg = control_math<CtlScalar>::scalar_mul((sine->inv_index), (sine->sumup));
-                sine->wave_rms =
-                    control_math<CtlScalar>::scalar_mul((std::sqrt((sine->sumup_sqr))), (sine->inv_index_sqrt));
-                sine->ac_freq_pu = control_math<CtlScalar>::scalar_mul((sine->freq_sf), (sine->inv_index));
-                sine->sample_index = 0;
-                sine->sumup = 0;
-                sine->sumup_sqr = 0;
-            }
-            else
-            {
-                if (sine->jitter_counter <= 30)
+                if (this->sample_index > this->sample_min)
                 {
-                    sine->jitter_counter += 1;
+                    this->zero_cross = 1;
+                    this->inv_index = CtlScalar(1.0f / this->sample_index);
+                    this->inv_index_sqrt = std::sqrt((this->inv_index));
+                    this->wave_avg = (this->inv_index * this->sumup);
+                    this->wave_rms = (std::sqrt((this->sumup_sqr)) * this->inv_index_sqrt);
+                    this->ac_freq_pu = (this->freq_sf * this->inv_index);
+                    this->sample_index = {};
+                    this->sumup = {};
+                    this->sumup_sqr = {};
                 }
-                sine->sample_index = 0;
+                else
+                {
+                    if (this->jitter_counter <= 30)
+                    {
+                        this->jitter_counter += 1;
+                    }
+                    this->sample_index = {};
+                }
             }
+            if (this->sample_index > this->sample_max || this->jitter_counter > 20)
+            {
+                this->sine_clear_analyzer();
+            }
+            this->prev_sign = this->curr_sign;
+            return this->wave_rms;
         }
-        if (sine->sample_index > sine->sample_max || sine->jitter_counter > 20)
+
+        /**
+         * @brief Gets the last calculated RMS value.
+         * @return The RMS value.
+         */
+        ctrl_gt get_sa_rms()
         {
-            ctl_sine_clear_analyzer(sine);
+            return this->wave_rms;
         }
-        sine->prev_sign = sine->curr_sign;
-        return sine->wave_rms;
-    }
 
-    /**
-     * @brief Gets the last calculated RMS value.
-     * @param[in] sine Pointer to the `sine_analyzer_t` object.
-     * @return The RMS value.
-     */
-    static inline ctrl_gt ctl_get_sa_rms(sine_analyzer_t* sine)
-    {
-        return sine->wave_rms;
-    }
+        /**
+         * @brief Gets the last calculated average value.
+         * @return The average value.
+         */
+        ctrl_gt get_sa_avg()
+        {
+            return this->wave_avg;
+        }
 
-    /**
-     * @brief Gets the last calculated average value.
-     * @param[in] sine Pointer to the `sine_analyzer_t` object.
-     * @return The average value.
-     */
-    static inline ctrl_gt ctl_get_sa_avg(sine_analyzer_t* sine)
-    {
-        return sine->wave_avg;
-    }
+        /**
+         * @brief Set the period acceptance window and scale frequency estimates to the rated fundamental.
+         * @param[in] zcd_threshold Zero-crossing threshold in input units.
+         * @param[in] min_freq Lower frequency bound in Hz.
+         * @param[in] max_freq Upper frequency bound in Hz.
+         * @param[in] rated_freq Positive frequency in Hz corresponding to a 1 p.u. estimate.
+         * @param[in] f_ctrl Sampling rate in Hz. Call the analyzer once per input sample.
+         */
+        void init(parameter_gt zcd_threshold,
+            parameter_gt min_freq,
+            parameter_gt max_freq,
+            parameter_gt rated_freq,
+            parameter_gt f_ctrl)
+        {
+            this->threshold = CtlScalar(zcd_threshold);
+            this->sample_min = (fast32_gt)(f_ctrl / max_freq) - 1;
+            this->sample_max = (fast32_gt)(f_ctrl / min_freq) + 1;
+            this->freq_sf = CtlScalar(f_ctrl / rated_freq);
+            this->wave_norm = {};
+            this->curr_sign = {};
+            this->sumup = {};
+            this->sumup_sqr = {};
+            this->inv_index = 1;
+            this->inv_index_sqrt = 1;
+        }
+    };
 
-    /**
-     * @brief Set the period acceptance window and scale frequency estimates to the rated fundamental.
-     * @param[out] sine Sine analyzer instance.
-     * @param[in] zcd_threshold Zero-crossing threshold in input units.
-     * @param[in] min_freq Lower frequency bound in Hz.
-     * @param[in] max_freq Upper frequency bound in Hz.
-     * @param[in] rated_freq Positive frequency in Hz corresponding to a 1 p.u. estimate.
-     * @param[in] f_ctrl Sampling rate in Hz. Call the analyzer once per input sample.
-     */
-    static inline void ctl_init_sine_analyzer(sine_analyzer_t* sine,
-        parameter_gt zcd_threshold,
-        parameter_gt min_freq,
-        parameter_gt max_freq,
-        parameter_gt rated_freq,
-        parameter_gt f_ctrl)
-    {
-        sine->threshold = ((ctrl_gt)((CtlScalar)(zcd_threshold)));
-        sine->sample_min = (fast32_gt)(f_ctrl / max_freq) - 1;
-        sine->sample_max = (fast32_gt)(f_ctrl / min_freq) + 1;
-        sine->freq_sf = ((ctrl_gt)((CtlScalar)(f_ctrl / rated_freq)));
-        sine->wave_norm = 0;
-        sine->curr_sign = 0;
-        sine->sumup = 0;
-        sine->sumup_sqr = 0;
-        sine->inv_index = 1;
-        sine->inv_index_sqrt = 1;
-    }
+    using state = sine_analyzer_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component

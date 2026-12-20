@@ -2,7 +2,7 @@
 /**
  * @file sms_pq.hpp
  * @brief Single-Phase Measurement System PQ Single-Phase Instantaneous Active and Reactive Power Calculator.
- * @details C++17 floating-point control API derived from ctl/component/digital_power/sinv/sms_pq.h.
+ * @details C++17 control API derived from ctl/component/digital_power/sinv/sms_pq.h.
  */
 // Implementation: ctl/component/digital_power/sinv/src/ctl_dp_sms_pq.c
 #pragma once
@@ -11,6 +11,7 @@
 #include <cctl/ctl_component/detail/control_math.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/biquad_filter.hpp>
 #include <cctl/ctl_component/intrinsic/discrete/discrete_sogi.hpp>
+#include <cctl/ctl_component/numeric/vector.hpp>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -18,12 +19,11 @@
 namespace cctl::ctl_component
 {
 /** @brief Single-Phase Measurement System PQ Single-Phase Instantaneous Active and Reactive Power Calculator.
- * @tparam CtlScalar Control state and coefficient type, float or double.
+ * @tparam CtlScalar Control scalar. Fixed point requires compatible operations and range.
  */
 template <typename CtlScalar = float> struct sms_pq
 {
-    static_assert(std::is_same_v<CtlScalar, float> || std::is_same_v<CtlScalar, double>,
-        "Select float or double for the control domain.");
+    static_assert(is_control_scalar_v<CtlScalar>, "Select a floating or fixed-point control scalar.");
     using scalar_type = CtlScalar; ///< Selected control and coefficient type.
     using ctl_biquad_filter_t =
         typename biquad_filter<CtlScalar>::ctl_biquad_filter_t;                 ///< Shared type from biquad_filter.
@@ -35,7 +35,7 @@ template <typename CtlScalar = float> struct sms_pq
     /**
      * @brief Data structure for the Single-Phase PQ Calculator.
      */
-    typedef struct _tag_single_phase_pq_t
+    struct ctl_sms_pq_t
     {
         /**
          * @brief Calculated Average Active Power (P)
@@ -65,75 +65,63 @@ template <typename CtlScalar = float> struct sms_pq
          * @brief High-bandwidth Biquad LPF to remove PWM switching noise from Q.
          */
         ctl_biquad_filter_t lpf_q;
-    } ctl_sms_pq_t;
 
-    /**
-     * @brief Clears the internal states of the PQ calculator.
-     * @param[in,out] pq Pointer to the PQ calculator instance.
-     */
-    static inline void ctl_clear_sms_pq(ctl_sms_pq_t* pq)
-    {
-        discrete_sogi<CtlScalar>::ctl_clear_discrete_sogi(&pq->sogi_i);
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&pq->lpf_p);
-        biquad_filter<CtlScalar>::ctl_clear_biquad_filter(&pq->lpf_q);
-        pq->active_power_p = ((ctrl_gt)((CtlScalar)(0.0)));
-        pq->reactive_power_q = ((ctrl_gt)((CtlScalar)(0.0)));
-        pq->apparent_power_s = ((ctrl_gt)((CtlScalar)(0.0)));
-        control_math<CtlScalar>::ctl_vector2_clear(&pq->i_ab);
-    }
+        /**
+         * @brief Clears the internal states of the PQ calculator.
+         */
+        void clear()
+        {
+            this->sogi_i.clear();
+            this->lpf_p.clear();
+            this->lpf_q.clear();
+            this->active_power_p = CtlScalar(0.0);
+            this->reactive_power_q = CtlScalar(0.0);
+            this->apparent_power_s = CtlScalar(0.0);
+            this->i_ab = {};
+        }
 
-    /**
-     * @brief Executes one step of the Single-Phase Instantaneous PQ Calculation.
-     * @details
-     * Uses the pre-calculated v_alpha and v_beta from the system's PLL to save DSP cycles.
-     * Generates i_alpha and i_beta internally using an independent SOGI.
-     * @param[in,out] pq Pointer to the PQ calculator instance.
-     * @param[in] v_alpha Grid voltage alpha component (from PLL's SOGI).
-     * @param[in] v_beta Grid voltage beta component (from PLL's SOGI).
-     * @param[in] i_ac The raw instantaneous single-phase AC grid current feedback.
-     */
-    static inline void ctl_step_sms_pq(ctl_sms_pq_t* pq, ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_ac)
-    {
-        discrete_sogi<CtlScalar>::ctl_step_discrete_sogi(&pq->sogi_i, i_ac);
-        pq->i_ab.dat[control_math<CtlScalar>::phase_alpha] =
-            -discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_qs(&pq->sogi_i);
-        pq->i_ab.dat[control_math<CtlScalar>::phase_beta] =
-            discrete_sogi<CtlScalar>::ctl_get_discrete_sogi_ds(&pq->sogi_i);
-        ctrl_gt p_inst = control_math<CtlScalar>::scalar_mul((((ctrl_gt)((CtlScalar)(0.5)))),
-            (control_math<CtlScalar>::scalar_mul((v_alpha), (pq->i_ab.dat[control_math<CtlScalar>::phase_alpha])) +
-                control_math<CtlScalar>::scalar_mul((v_beta), (pq->i_ab.dat[control_math<CtlScalar>::phase_beta]))));
-        ctrl_gt q_inst = control_math<CtlScalar>::scalar_mul((((ctrl_gt)((CtlScalar)(0.5)))),
-            (control_math<CtlScalar>::scalar_mul((v_beta), (pq->i_ab.dat[control_math<CtlScalar>::phase_alpha])) -
-                control_math<CtlScalar>::scalar_mul((v_alpha), (pq->i_ab.dat[control_math<CtlScalar>::phase_beta]))));
-        pq->active_power_p = biquad_filter<CtlScalar>::ctl_step_biquad_filter(&pq->lpf_p, p_inst);
-        pq->reactive_power_q = biquad_filter<CtlScalar>::ctl_step_biquad_filter(&pq->lpf_q, q_inst);
-        ctrl_gt p_sq = control_math<CtlScalar>::scalar_mul((pq->active_power_p), (pq->active_power_p));
-        ctrl_gt q_sq = control_math<CtlScalar>::scalar_mul((pq->reactive_power_q), (pq->reactive_power_q));
-        pq->apparent_power_s = std::sqrt((p_sq + q_sq));
-    }
+        /**
+         * @brief Executes one step of the Single-Phase Instantaneous PQ Calculation.
+         * @details
+         * Uses the pre-calculated v_alpha and v_beta from the system's PLL to save DSP cycles.
+         * Generates i_alpha and i_beta internally using an independent SOGI.
+         * @param[in] v_alpha Grid voltage alpha component (from PLL's SOGI).
+         * @param[in] v_beta Grid voltage beta component (from PLL's SOGI).
+         * @param[in] i_ac The raw instantaneous single-phase AC grid current feedback.
+         */
+        void step(ctrl_gt v_alpha, ctrl_gt v_beta, ctrl_gt i_ac)
+        {
+            this->sogi_i.step(i_ac);
+            this->i_ab.dat[control_math<CtlScalar>::phase_alpha] = -this->sogi_i.get_qs();
+            this->i_ab.dat[control_math<CtlScalar>::phase_beta] = this->sogi_i.get_ds();
+            ctrl_gt p_inst =
+                ((ctrl_gt)(CtlScalar(0.5)) * ((v_alpha * this->i_ab.dat[control_math<CtlScalar>::phase_alpha]) +
+                                                 (v_beta * this->i_ab.dat[control_math<CtlScalar>::phase_beta])));
+            ctrl_gt q_inst =
+                ((ctrl_gt)(CtlScalar(0.5)) * ((v_beta * this->i_ab.dat[control_math<CtlScalar>::phase_alpha]) -
+                                                 (v_alpha * this->i_ab.dat[control_math<CtlScalar>::phase_beta])));
+            this->active_power_p = this->lpf_p.step(p_inst);
+            this->reactive_power_q = this->lpf_q.step(q_inst);
+            ctrl_gt p_sq = (this->active_power_p * this->active_power_p);
+            ctrl_gt q_sq = (this->reactive_power_q * this->reactive_power_q);
+            this->apparent_power_s = std::sqrt((p_sq + q_sq));
+        }
 
-    /**
-     * @brief Initializes the Single-Phase PQ Calculator.
-     * @param[out] pq Pointer to the PQ calculator instance.
-     * @param[in] grid_freq Nominal grid frequency in Hz (e.g., 50.0f).
-     * @param[in] fs Controller execution sampling frequency in Hz.
-     * @param[in] lpf_fc Cutoff frequency for the output noise filter in Hz (e.g., 200.0f).
-     */
-    static inline void ctl_init_sms_pq(ctl_sms_pq_t* pq, parameter_gt grid_freq, parameter_gt fs, parameter_gt lpf_fc)
-    {
-        discrete_sogi<CtlScalar>::ctl_init_discrete_sogi(&pq->sogi_i,
-            ((parameter_gt)(0.707106781186547524400844362105)),
-            grid_freq,
-            fs);
-        biquad_filter<CtlScalar>::ctl_init_biquad_lpf(&pq->lpf_p,
-            fs,
-            lpf_fc,
-            ((parameter_gt)(0.707106781186547524400844362105)));
-        biquad_filter<CtlScalar>::ctl_init_biquad_lpf(&pq->lpf_q,
-            fs,
-            lpf_fc,
-            ((parameter_gt)(0.707106781186547524400844362105)));
-        ctl_clear_sms_pq(pq);
-    }
+        /**
+         * @brief Initializes the Single-Phase PQ Calculator.
+         * @param[in] grid_freq Nominal grid frequency in Hz (e.g., 50.0f).
+         * @param[in] fs Controller execution sampling frequency in Hz.
+         * @param[in] lpf_fc Cutoff frequency for the output noise filter in Hz (e.g., 200.0f).
+         */
+        void init(parameter_gt grid_freq, parameter_gt fs, parameter_gt lpf_fc)
+        {
+            this->sogi_i.init((parameter_gt)(0.707106781186547524400844362105), grid_freq, fs);
+            this->lpf_p.init_lpf(fs, lpf_fc, (parameter_gt)(0.707106781186547524400844362105));
+            this->lpf_q.init_lpf(fs, lpf_fc, (parameter_gt)(0.707106781186547524400844362105));
+            this->clear();
+        }
+    };
+
+    using state = ctl_sms_pq_t; ///< Primary state with its control operations.
 };
 } // namespace cctl::ctl_component
